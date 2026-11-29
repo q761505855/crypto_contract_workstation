@@ -335,13 +335,17 @@ export function drawVisibleVolumeProfile({ ctx, bounding, indicator, yAxis }: In
   const columnWidth = both ? (totalWidth - 2) / 2 : totalWidth
   if (columnWidth < 4) return true
   const deltaLeft = both ? left + columnWidth + 2 : left
-  const maxVolume = showVolume ? Math.max(...rows.map(({ buy, sell }) => buy + sell)) : 0
-  const maxDelta = showDelta ? Math.max(...rows.map(({ buy, sell }) => Math.abs(buy - sell))) : 0
+  let maxVolume = 0
+  let maxDelta = 0
+  for (const { buy, sell } of rows) {
+    if (showVolume) maxVolume = Math.max(maxVolume, buy + sell)
+    if (showDelta) maxDelta = Math.max(maxDelta, Math.abs(buy - sell))
+  }
   ctx.save()
   ctx.beginPath()
   ctx.rect(left, 0, totalWidth, bounding.height)
   ctx.clip()
-  for (const { low, high, buy, sell } of rows) {
+  for (const [index, { low, high, buy, sell }] of rows.entries()) {
     if (!(buy + sell)) continue
     const y1 = yAxis.convertToPixel(low)
     const y2 = yAxis.convertToPixel(high)
@@ -350,7 +354,7 @@ export function drawVisibleVolumeProfile({ ctx, bounding, indicator, yAxis }: In
     if (top >= bounding.height || top + height <= 0) continue
     if (maxVolume > 0) {
       const volumeWidth = (buy + sell) / maxVolume * columnWidth
-      ctx.fillStyle = volumeProfileBarColor({ low, high }, prices, settings)
+      ctx.fillStyle = volumeProfileBarColor({ low, high }, prices, settings, rows[index + 1]?.low !== high)
       ctx.fillRect(left + columnWidth - volumeWidth, top, volumeWidth, height)
     }
     const delta = buy - sell

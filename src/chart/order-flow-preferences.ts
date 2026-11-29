@@ -98,7 +98,7 @@ export const orderFlowFields = {
   },
   profile: {
     ...selectionProfileFields,
-    rowSizePercent: number('档宽比例（%）', 0.01, 0.000001, 100, 'any'),
+    rowSizePercent: number('档宽比例（%）', 2, 0.000001, 100, 'any'),
     width: number('每侧最大宽度（占选区 %）', 42, 5, 100),
   },
   candleProfile: {

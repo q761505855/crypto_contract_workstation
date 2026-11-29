@@ -17,7 +17,7 @@ import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProf
 import { CandleWorkerResults, orderFlowWorkers, parallelBubbles, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
 import { runOrderFlowTask, type TradeColumns } from './order-flow-worker-tasks'
 import type { CandleProfileDisplay, CvdDisplay, FootprintDisplay, VisibleProfileDisplay, VwapDisplay } from './order-flow-indicators'
-import { cashTradeEnd, cashTradeRanges, displayCandles, isCashChart, latestDisplayCandle, readCashTradeBar } from './new-york-cash'
+import { cashTradeEnd, cashTradeRanges, displayCandles, isCashChart, readCashTradeBar } from './new-york-cash'
 
 const dataReady = 'onDataReady' as ActionType
 const visibleRangeChange = 'onVisibleRangeChange' as ActionType
@@ -99,9 +99,8 @@ export class OrderFlowChart {
   private candleProfileSettings = orderFlowSettings('candleProfile')
   private visibleProfileSettings = orderFlowSettings('visibleProfile')
   private cvdSettings = orderFlowSettings('cvd')
-  private profileReferencePrice?: number
   private footprintRows = new WeakMap<TradeBar, { open: number; precision: number; projected: boolean; targetRows: number; rows: FootprintRow[] }>()
-  private candleProfiles = new WeakMap<VolumeProfileLevels, { referencePrice: number; profile?: VolumeProfile }>()
+  private candleProfiles = new WeakMap<VolumeProfileLevels, VolumeProfileBounds & { profile?: VolumeProfile }>()
   private readonly footprintWorkers = new CandleWorkerResults<FootprintRow[]>(() => this.schedule())
   private readonly bubbleWorkers = new CandleWorkerResults<DisplayedTradeBubble[]>(() => this.schedule())
   private previousBarSpace?: number
@@ -366,15 +365,8 @@ export class OrderFlowChart {
 
   private redrawProfiles(): void {
     for (const [id, request] of this.profiles) {
-      this.showProfile(id, { profile: request.levels.profile(this.profileReferencePrice, this.profileSettings), message: request.message })
+      this.showProfile(id, { profile: request.levels.profile(this.profileSettings), message: request.message })
     }
-  }
-
-  private updateProfileReferencePrice(): void {
-    const price = latestDisplayCandle(this.chart)?.close
-    if (price === this.profileReferencePrice) return
-    this.profileReferencePrice = price
-    this.redrawProfiles()
   }
 
   private *profileCandles(fromUs: number, untilUs: number) {
@@ -433,14 +425,13 @@ export class OrderFlowChart {
   private finishProfile(id: string, request: ProfileRequest, untilUs: number, complete: boolean): void {
     request.cursor = untilUs
     request.complete &&= complete
-    const profile = request.levels.profile(this.profileReferencePrice, this.profileSettings)
+    const profile = request.levels.profile(this.profileSettings)
     this.showProfile(id, { profile, message: request.complete ? (profile ? undefined : '选区暂无成交') : '选区的逐笔成交不完整' })
     if (Math.min(this.feed.tradeCursorUs, request.range.untilUs) > untilUs) this.schedule()
   }
 
   private async updateProfile(id: string, request: ProfileRequest): Promise<void> {
     if (!this.supported || !this.hasCurrentCandles()) return
-    this.updateProfileReferencePrice()
     const untilUs = Math.min(this.feed.tradeCursorUs, request.range.untilUs)
     if (untilUs < request.cursor) {
       request.operation?.abort()
@@ -491,7 +482,7 @@ export class OrderFlowChart {
             if (price !== undefined && trade.timeUs >= request.cursor) levels.add(price, trade.side === 'buy' ? trade.size : -trade.size)
           }, operation.signal, coverage => {
             if (operation.signal.aborted || coverage.untilUs >= untilUs || performance.now() < nextPreview) return
-            const profile = levels.profile(this.profileReferencePrice, this.profileSettings)
+            const profile = levels.profile(this.profileSettings)
             if (profile) this.showProfile(id, { profile, bounds: this.profileCandleBounds(request.range), message: '正在计算区间成交…' })
             nextPreview = performance.now() + 120
           })
@@ -809,7 +800,6 @@ export class OrderFlowChart {
 
   private displayFlow(timeframe: string, mode: BigTradeMode, read: (start: number, until: number) => TradeBar | undefined,
     allTrades: boolean, message?: string): void {
-    this.updateProfileReferencePrice()
     const cursor = this.feed.tradeCursorUs
     const bars = new Map<number, TradeBar>()
     const volumes = new Map<number, number>()
@@ -836,11 +826,9 @@ export class OrderFlowChart {
       partial ||= !bar.complete
       if (candleProfileEnabled && bar.firstPrice !== undefined) {
         const levels = tradeBarProfileLevels(bar, open, projected)
-        // A candle trading only at zero still needs a positive width for its single level.
-        const referencePrice = open || Math.max(Math.abs(high), Math.abs(low)) || 1
         let cached = this.candleProfiles.get(levels)
-        if (cached?.referencePrice !== referencePrice) {
-          cached = { referencePrice, profile: levels.profile(referencePrice, this.profileSettings) }
+        if (cached?.low !== low || cached.high !== high) {
+          cached = { low, high, profile: levels.profile(this.profileSettings, { low, high }) }
           this.candleProfiles.set(levels, cached)
         }
         if (cached.profile) candleProfiles.set(timestamp, cached.profile)
@@ -888,11 +876,14 @@ export class OrderFlowChart {
       this.showCandleProfile(candleProfiles, status ?? (candleProfiles.size ? undefined : '可见 K 线暂无成交'))
     }
     if (profileEnabled) {
-      const pricedBars = visible.flatMap(({ timestamp, open }) => {
+      const bounds = { low: Infinity, high: -Infinity }
+      const pricedBars = visible.flatMap(({ timestamp, open, low, high }) => {
+        bounds.low = Math.min(bounds.low, low)
+        bounds.high = Math.max(bounds.high, high)
         const bar = bars.get(timestamp)
         return bar ? [{ bar, open }] : []
       })
-      const profile = visibleVolumeProfile(pricedBars, projected, this.profileReferencePrice, this.profileSettings)
+      const profile = visibleVolumeProfile(pricedBars, projected, this.profileSettings, bounds)
       this.showVisibleProfile(profile, status ?? (profile ? undefined : '可见范围暂无成交'))
     }
     if (allTrades && this.mainIndicator(VWAP)?.visible) {

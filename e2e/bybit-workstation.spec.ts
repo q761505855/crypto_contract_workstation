@@ -239,7 +239,7 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await expect(page.getByRole('dialog', { name: profile + '设置' })).toHaveCount(0)
   const profileDialog = await settings(profile)
   const rowSizeLabel = '档宽比例（%）'
-  await expect(profileDialog.getByLabel(rowSizeLabel)).toHaveValue('0.01')
+  await expect(profileDialog.getByLabel(rowSizeLabel)).toHaveValue('2')
   await section(profileDialog, '配色').click()
   await expect(profileDialog.getByLabel('POC 线色', { exact: true })).toHaveAttribute('type', 'color')
   await profileDialog.getByLabel('价值区成交量色', { exact: true }).fill('#a87929')

@@ -224,8 +224,9 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
     </>}>
     <form id={formId} className="order-flow-form" noValidate onSubmit={submit}>
       {group === 'profile' && <p className="order-flow-hint">适用于左侧绘图工具创建的成交分布选区。</p>}
-      {isProfile && <p className="order-flow-hint">{group === 'candleProfile' ? '逐根分布按各根 K 线自己的开盘价计算档宽。'
-        : '档宽按最新价乘以比例计算。'}三种成交分布共用档宽比例和价值区比例。</p>}
+      {isProfile && <p className="order-flow-hint">{group === 'candleProfile' ? '档宽按本根 K 线的高低价差乘以比例计算。'
+        : group === 'visibleProfile' ? '档宽按当前可见 K 线的高低价差乘以比例计算。'
+          : '档宽按框选区间的成交最高价与最低价之差乘以比例计算。'}三种成交分布共用档宽比例和价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]

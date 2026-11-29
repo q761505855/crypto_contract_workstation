@@ -3,7 +3,7 @@ import { BYBIT_DAY_MS, type BybitTrade } from '../market-data/bybit/trades'
 import { nextOpenTime } from '../market-data/intervals'
 import { cashTradeEnd } from './new-york-cash'
 import { tradeBubblePrice, tradeBubbles, type TradeBar, type TradeBubble } from './order-flow-bars'
-import { VolumeProfileLevels, type VolumeProfileCalculation } from './order-flow'
+import { VolumeProfileLevels, type VolumeProfileBounds, type VolumeProfileCalculation } from './order-flow'
 import type { orderFlowSettings } from './order-flow-preferences'
 
 type FootprintSettings = ReturnType<typeof orderFlowSettings<'footprint'>>
@@ -226,8 +226,8 @@ export function tradeBarProfileLevels(bar: TradeBar, open: number, projected: bo
   return levels
 }
 
-export function visibleVolumeProfile(bars: readonly PricedBar[], projected: boolean, referencePrice: number | undefined, settings: VolumeProfileCalculation) {
+export function visibleVolumeProfile(bars: readonly PricedBar[], projected: boolean, settings: VolumeProfileCalculation, bounds?: VolumeProfileBounds) {
   const levels = new VolumeProfileLevels()
   for (const { bar, open } of bars) levels.merge(tradeBarProfileLevels(bar, open, projected))
-  return levels.profile(referencePrice, settings)
+  return levels.profile(settings, bounds)
 }

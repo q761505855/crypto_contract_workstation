@@ -117,8 +117,9 @@ export function volumeProfilePriceLines(prices: VolumeProfilePrices, settings: {
 }
 
 export function volumeProfileBarColor(row: VolumeProfileBounds, prices: VolumeProfilePrices | undefined,
-  settings: { showValueArea: boolean; valueAreaColor: string; volumeColor: string }): string {
-  const inside = prices && row.low <= prices.vah && (row.low === row.high ? row.high >= prices.val : row.high > prices.val)
+  settings: { showValueArea: boolean; valueAreaColor: string; volumeColor: string }, inclusiveEnd = false): string {
+  const inside = prices && row.low <= prices.vah &&
+    (row.high > prices.val || (row.high === prices.val && (row.low === row.high || inclusiveEnd)))
   return settings.showValueArea && inside ? settings.valueAreaColor : settings.volumeColor
 }
 
@@ -138,7 +139,7 @@ export function paintVolumeProfileRows(
     maxDelta = Math.max(maxDelta, Math.abs(buy - sell))
     maxSide = Math.max(maxSide, buy, sell)
   }
-  for (const row of profile.rows) {
+  for (const [index, row] of profile.rows.entries()) {
     const { buy, sell } = row
     const volume = buy + sell
     if (!volume) continue
@@ -149,7 +150,8 @@ export function paintVolumeProfileRows(
     const height = Math.max(1, Math.min(paneHeight, Math.max(first, last)) - top - 0.7)
     const delta = buy - sell
     if (type === 'volume' || type === 'volumeDelta') {
-      paint(axisX, top, volume / maxVolume * barWidth, height, volumeProfileBarColor(row, profile, colors))
+      const inclusiveEnd = profile.rows[index + 1]?.low !== row.high
+      paint(axisX, top, volume / maxVolume * barWidth, height, volumeProfileBarColor(row, profile, colors, inclusiveEnd))
     }
     if ((type === 'delta' || type === 'volumeDelta') && delta !== 0) {
       const width = Math.abs(delta) / maxDelta * barWidth
@@ -165,18 +167,24 @@ export function paintVolumeProfileRows(
   }
 }
 
-/** Keep exact prices so the same trades can be regrouped whenever the reference price moves. */
+/** Keep exact prices until the selected range has been merged. */
 export class VolumeProfileLevels {
   private readonly prices = new Map<number, { buy: number; sell: number }>()
+  private low = Infinity
+  private high = -Infinity
 
   add(price: number, signedSize: number): void {
     this.addLevel(price, Math.max(0, signedSize), Math.max(0, -signedSize))
   }
 
   private addLevel(price: number, buy: number, sell: number): void {
-    if (!(buy + sell > 0)) return
+    if (!Number.isFinite(price) || !(buy + sell > 0)) return
     let level = this.prices.get(price)
-    if (!level) this.prices.set(price, level = { buy: 0, sell: 0 })
+    if (!level) {
+      this.prices.set(price, level = { buy: 0, sell: 0 })
+      this.low = Math.min(this.low, price)
+      this.high = Math.max(this.high, price)
+    }
     level.buy += buy
     level.sell += sell
   }
@@ -200,14 +208,18 @@ export class VolumeProfileLevels {
     return values
   }
 
-  profile(referencePrice: number | undefined, { rowSizePercent, valueArea }: VolumeProfileCalculation): VolumeProfile | undefined {
-    const width = Math.abs(referencePrice ?? 0) * rowSizePercent / 100
-    if (!this.prices.size || !Number.isFinite(width) || width <= 0) return
+  profile({ rowSizePercent, valueArea }: VolumeProfileCalculation,
+    { low, high }: VolumeProfileBounds = { low: this.low, high: this.high }): VolumeProfile | undefined {
+    if (!this.prices.size || !(rowSizePercent > 0)) return
+    const width = (high - low) * (rowSizePercent / 100)
+    if (!Number.isFinite(width) || width < 0) return
+    const lastIndex = Math.ceil(100 / rowSizePercent) - 1
     const groups = new Map<number, VolumeProfileRow & { peak: number; peakVolume: number }>()
     for (const [price, { buy, sell }] of this.prices) {
-      const units = price / width
-      // Prices on a boundary belong to the upper bucket despite division roundoff.
-      const index = Math.floor(units + Math.abs(units) * Number.EPSILON * 2)
+      // Interior boundaries belong to the upper bucket. The range maximum closes the final bucket.
+      const tolerance = Math.max(Math.abs(price), Math.abs(low)) * Number.EPSILON * 2
+      const bucket = width === 0 ? 0 : Math.floor((price - low) / width + Math.min(0.25, tolerance / width))
+      const index = price <= high ? Math.min(bucket, lastIndex) : bucket
       const group = groups.get(index)
       if (!group) {
         groups.set(index, { low: price, high: price, buy, sell, peak: price, peakVolume: buy + sell })
@@ -224,12 +236,11 @@ export class VolumeProfileLevels {
       }
     }
     const sorted = [...groups].sort(([a], [b]) => a - b)
-    const first = sorted[0][1].low
-    const last = sorted[sorted.length - 1][1].high
-    const rows = sorted.map(([index, { low, high, buy, sell }]) => ({
-      low: Math.min(low, Math.max(index * width, first)),
-      high: Math.max(high, Math.min((index + 1) * width, last)),
-      buy, sell,
+    const rows = sorted.map(([index, group]) => ({
+      low: Math.min(group.low, Math.max(low + index * width, this.low)),
+      high: Math.max(group.high, Math.min(low + (index + 1) * width, this.high)),
+      buy: group.buy,
+      sell: group.sell,
     }))
     const range = volumeProfileRange(rows, valueArea)
     return {
