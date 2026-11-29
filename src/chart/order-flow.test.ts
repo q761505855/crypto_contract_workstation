@@ -632,25 +632,89 @@ describe('Bybit 成交指标', () => {
       .toEqual([['0', 6, 6], ['sell', 1, undefined], ['6', 1, undefined]])
   })
 
-  it('仅将同一 CME 撮合时间同方向的扫单绘制在扫到的最远价位，且不提前显示未来成交', () => {
+  it('单次 CME 撮合扫单绘制在最远价位，且不提前显示未来成交', () => {
     const eventTimeNs = 1_770_128_780_917_408_563n
-    const first = { ...trade(25_938, 8, 'sell'), id: 'first', venue: 'CME' as const, eventTimeNs, timeUs: 1900 }
+    const first = { ...trade(25_938, 30, 'sell'), id: 'first', venue: 'CME' as const, eventTimeNs, timeUs: 1900 }
     const points = [
       { trade: first },
-      { trade: { ...first, id: 'second', price: 25_935, size: 11, timeUs: 2100 } },
+      { trade: { ...first, id: 'second', price: 25_935, size: 38, timeUs: 2100 } },
       { trade: { ...first, id: 'wick', price: 25_933.25, size: 1, timeUs: 2200 } },
-      { trade: { ...first, id: 'other-event', price: 25_933, size: 5, timeUs: 2300, eventTimeNs: eventTimeNs + 1n } },
+      { trade: { ...first, id: 'other-event', price: 25_933, size: 5, timeUs: 2300, eventTimeNs: eventTimeNs + 1_000_001n } },
       { trade: { ...first, id: 'buy', price: 25_936, size: 2, timeUs: 2400, side: 'buy' as const } },
     ]
-    const filter = { unit: 'contracts' as const, minimum: 20, maximum: 0 }
-    const bar: TradeBar = { cursor: 2200, volume: 19, complete: true, pointRanges: [{ points, from: 0, until: 2 }] }
-    expect([...filteredTradeBubbles(bar, 'aggregate', filter)]).toEqual([])
-    const after = { ...bar, cursor: 2500, volume: 27, pointRanges: [{ points, from: 0, until: points.length }] }
+    const filter = { unit: 'contracts' as const, minimum: 60, maximum: 0 }
+    const bar: TradeBar = { cursor: 2200, volume: 68, complete: true, pointRanges: [{ points, from: 0, until: 2 }] }
+    expect([...filteredTradeBubbles(bar, 'aggregate', filter)].map(point => [point.amount, point.trade.price])).toEqual([[68, 25_935]])
+    const after = { ...bar, cursor: 2500, volume: 76, pointRanges: [{ points, from: 0, until: points.length }] }
     expect([...filteredTradeBubbles(after, 'aggregate', filter)]).toEqual([
-      { trade: { ...first, price: 25_933.25, size: 20 }, amount: 20, count: 3, sweep: true },
+      { trade: { ...first, price: 25_933.25, size: 69 }, amount: 69, count: 3, sweep: true },
     ])
     expect(points[0].trade).toEqual(first)
     expect([...filteredTradeBubbles(after, 'volume', filter)]).toEqual([])
+  })
+
+  it('合并同向且撮合间隔不超过 1 毫秒的相邻 CME 扫单，遇到价格回撤或反向成交则分开', () => {
+    const eventTimeNs = 1_770_129_206_125_721_443n
+    const first = { ...trade(25_867, 8, 'sell'), id: 'first', venue: 'CME' as const, eventTimeNs, timeUs: 126_117 }
+    const second = { ...first, id: 'second', price: 25_866.5, timeUs: 128_108, eventTimeNs: eventTimeNs + 460_892n }
+    const early = [first, { ...first, id: 'a2', price: 25_866.75, size: 13 }, { ...first, id: 'a3', price: 25_866.5, size: 3 }]
+    const late = [second, { ...second, id: 'b2', price: 25_866.25, size: 13 },
+      { ...second, id: 'b3', price: 25_866, size: 7 }, { ...second, id: 'b4', price: 25_865.75, size: 10 }]
+    const read = (rows: BybitTrade[], minimum = 60) => {
+      const points = rows.map(trade => ({ trade }))
+      const bar: TradeBar = { cursor: rows.at(-1)!.timeUs + 1, volume: 0, complete: true,
+        pointRanges: [{ points, from: 0, until: early.length }, { points, from: early.length, until: points.length }] }
+      return [...filteredTradeBubbles(bar, 'aggregate', { unit: 'contracts', minimum, maximum: 0 })]
+        .map(({ trade, amount, count }) => [trade.price, amount, count])
+    }
+    expect(read(early)).toEqual([])
+    expect(read([...early, ...late])).toEqual([[25_865.75, 62, 7]])
+
+    const changedStart = [{ ...second, price: 25_866.75 }, ...late.slice(1)]
+    const delayedEvent = late.map(row => ({ ...row, eventTimeNs: eventTimeNs + 1_000_001n }))
+    const delayedReceipt = late.map(row => ({ ...row, timeUs: first.timeUs + 10_001 }))
+    const interveningBuy = { ...first, id: 'buy', side: 'buy' as const, timeUs: 127_000 }
+    for (const rows of [changedStart, delayedEvent, delayedReceipt, [interveningBuy, ...late]]) {
+      expect(read([...early, ...rows])).toEqual([])
+      expect(read([...early, ...rows], 20)).toEqual([[25_866.5, 24, 3], [25_865.75, 38, 4]])
+    }
+  })
+
+  it('CME 扫单合并同向的前序成交和中间成交，规则适用于不同时间、价位和买卖方向', () => {
+    const eventTimeNs = 1_770_129_001_351_000_000n
+    let nextId = 0
+    const event = (timeUs: number, elapsedNs: bigint, levels: [price: number, size: number][]) =>
+      levels.map(([price, size]) => ({ trade: { ...trade(price, size, 'sell'), id: String(nextId++), venue: 'CME' as const,
+        timeUs, eventTimeNs: eventTimeNs + elapsedNs } }))
+    const points = [
+      ...event(1000, 0n, [[25_924, 2]]),
+      ...event(1514, 324_220n, [[25_924, 15]]),
+      ...event(10_165, 766_864n, [[25_923.75, 31], [25_920, 32]]),
+      ...event(100_000, 100_000_000n, [[25_910.75, 40], [25_905.75, 32]]),
+      ...event(104_302, 100_881_922n, [[25_909.5, 1]]),
+      ...event(200_000, 200_000_000n, [[25_900.25, 6]]),
+      ...event(201_079, 200_739_606n, [[25_900, 104], [25_899.75, 3]]),
+      ...event(202_322, 201_298_482n, [[25_899.75, 2]]),
+      ...event(202_509, 201_298_660n, [[25_899.75, 2], [25_899.5, 1]]),
+      ...event(202_736, 201_300_582n, [[25_899.5, 1]]),
+      ...event(204_656, 201_315_148n, [[25_899.25, 90], [25_888, 101]]),
+      ...event(250_000, 250_000_000n, [[25_880, 40]]),
+      ...event(250_400, 250_400_000n, [[25_879.75, 30]]),
+    ]
+    const bubbles = (rows: typeof points, minimum: number) => {
+      const bar: TradeBar = { cursor: rows.at(-1)!.trade.timeUs + 1, volume: 0, complete: true,
+        pointRanges: [{ points: rows, from: 0, until: rows.length }] }
+      return [...filteredTradeBubbles(bar, 'aggregate', { unit: 'contracts', minimum, maximum: 0 })]
+        .map(({ trade, amount, sweep }) => [trade.price, amount, sweep])
+    }
+    expect(bubbles(points, 60)).toEqual([
+      [25_920, 80, true], [25_905.75, 72, true], [25_888, 310, true],
+    ])
+    const timeShiftUs = 86_400_000_137
+    const mirrored = points.map(({ trade }) => ({ trade: { ...trade, side: 'buy' as const, price: 30_000 - trade.price,
+      timeUs: trade.timeUs + timeShiftUs, eventTimeNs: trade.eventTimeNs + BigInt(timeShiftUs) * 1000n,
+      size: trade.size * 2 } }))
+    expect(bubbles(mirrored, 120)).toEqual([[4080, 160, true], [4094.25, 144, true], [4112, 620, true]])
   })
 
   it('成交量和 Delta 横条使用半透明颜色，保留价位线', () => {

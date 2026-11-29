@@ -51,8 +51,12 @@ export function displayedTradeBubbles(bar: TradeBar, mode: BigTradeMode, minimum
 
 export const TRADE_BUBBLE_MAX_GAP_US = 10_000
 const TRADE_BUBBLE_MAX_SPAN_US = 50_000
+const CME_SWEEP_MAX_EVENT_GAP_NS = 1_000_000n
+const CME_SWEEP_MAX_EVENT_SPAN_NS = 2_000_000n
 
-type BubbleRun = { point: TradeBubble; lastTimeUs: number }
+type BubbleRun = { point: TradeBubble; firstPrice: number; lastTimeUs: number }
+type MatchingRun = BubbleRun & { flatTrades?: BubbleRun[] }
+type CmeRun = BubbleRun & { firstEventTimeNs: bigint; lastEventTimeNs: bigint }
 
 function withinBubbleWindow(run: BubbleRun, timeUs: number): boolean {
   return timeUs - run.lastTimeUs <= TRADE_BUBBLE_MAX_GAP_US &&
@@ -68,16 +72,15 @@ function appendBubbleRun(run: BubbleRun, next: BubbleRun, price: number): void {
   run.lastTimeUs = next.lastTimeUs
 }
 
-function* tradeBubbleRuns(trades: Iterable<TradeBubble>): Iterable<BubbleRun> {
+function* matchingEventRuns(trades: Iterable<TradeBubble>): Iterable<MatchingRun> {
   let event: BubbleRun | undefined
   let samePrice: BubbleRun[] = []
   function* flushEvent() {
-    if (event?.point.sweep) yield event
-    else yield* samePrice
+    if (event) yield event.point.sweep ? event : { ...event, flatTrades: samePrice }
     samePrice = []
   }
   for (const { trade } of trades) {
-    const next = { point: { trade }, lastTimeUs: trade.timeUs }
+    const next = { point: { trade }, firstPrice: trade.price, lastTimeUs: trade.timeUs }
     const eventTime = trade.venue === 'CME' ? trade.eventTimeNs : undefined
     if (event && eventTime !== undefined && event.point.trade.eventTimeNs === eventTime &&
         event.point.trade.side === trade.side && withinBubbleWindow(event, trade.timeUs)) {
@@ -98,6 +101,49 @@ function* tradeBubbleRuns(trades: Iterable<TradeBubble>): Iterable<BubbleRun> {
     }
   }
   if (event) yield* flushEvent()
+}
+
+function extendsCmeRun(previous: CmeRun, next: BubbleRun, nextEventTimeNs: bigint): boolean {
+  const first = previous.point.trade
+  const second = next.point.trade
+  if (first.side !== second.side || !withinBubbleWindow(previous, second.timeUs) ||
+      next.lastTimeUs - first.timeUs > TRADE_BUBBLE_MAX_SPAN_US) return false
+  const eventGap = nextEventTimeNs - previous.lastEventTimeNs
+  return eventGap > 0n && eventGap <= CME_SWEEP_MAX_EVENT_GAP_NS &&
+    nextEventTimeNs - previous.firstEventTimeNs <= CME_SWEEP_MAX_EVENT_SPAN_NS &&
+    (second.side === 'buy' ? next.firstPrice >= first.price : next.firstPrice <= first.price)
+}
+
+function* tradeBubbleRuns(trades: Iterable<TradeBubble>): Iterable<BubbleRun> {
+  let cme: CmeRun | undefined
+  const flatTrades: BubbleRun[][] = []
+  function* flush() {
+    if (cme?.point.sweep) yield cme
+    else for (const rows of flatTrades) yield* rows
+    flatTrades.length = 0
+  }
+  for (const run of matchingEventRuns(trades)) {
+    const { venue, eventTimeNs } = run.point.trade
+    if (venue !== 'CME' || eventTimeNs === undefined) {
+      if (cme) yield* flush()
+      cme = undefined
+      yield run
+      continue
+    }
+    if (cme && extendsCmeRun(cme, run, eventTimeNs)) {
+      appendBubbleRun(cme, run, run.point.trade.price)
+      if (run.point.sweep) cme.point.sweep = true
+      cme.lastEventTimeNs = eventTimeNs
+    } else {
+      if (cme) yield* flush()
+      cme = { point: run.point, firstPrice: run.firstPrice, lastTimeUs: run.lastTimeUs,
+        firstEventTimeNs: eventTimeNs, lastEventTimeNs: eventTimeNs }
+    }
+    // Keep ordinary prints available to the same-price aggregator until a cross-price match is present.
+    if (cme.point.sweep) flatTrades.length = 0
+    else if (run.flatTrades) flatTrades.push(run.flatTrades)
+  }
+  if (cme) yield* flush()
 }
 
 export function* aggregateTradeBubbles(trades: Iterable<TradeBubble>, minimum: number): Iterable<TradeBubble> {

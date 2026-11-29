@@ -358,19 +358,25 @@ test('Databento filters archive results and selects all only in the current resu
   await expect.poll(async () => (await chart()).timestamps).toEqual([tradeTime('2026-10-29'), tradeTime('2026-11-02')])
 })
 
-test('filters CME bubbles by contract counts and joins cross-batch trades and same-event sweeps', async ({ page }) => {
+test('filters CME bubbles by contract counts and joins cross-batch trades and continuing sweeps', async ({ page }) => {
   const day = '2026-11-23'
   const time = Date.parse(`${day}T15:00:00Z`)
   const eventTimeNs = BigInt(time + 50) * 1_000_000n + 513n
+  const firstSweep = eventTimeNs + 50_000_000n
+  const continuingSweep = firstSweep + 460_892n
   const filler = 32_767
   const { dialog, chart } = await connectDirectory(page, {
     [filename(day)]: zstdCompressSync(tradeDbn([
       ...Array.from({ length: filler }, (): [string, number, number, number, string] => ['NQZ6', time, 26_000.5, 1, 'A']),
       ['NQZ6', time + 20, 26_000, 2, 'B'],
       ['NQZ6', time + 28, 26_000, 3, 'B'],
-      ['NQZ6', time + 50, 26_002, 8, 'A', eventTimeNs],
-      ['NQZ6', time + 51, 26_001, 11, 'A', eventTimeNs],
+      ['NQZ6', time + 50, 26_002, 30, 'A', eventTimeNs],
+      ['NQZ6', time + 51, 26_001, 38, 'A', eventTimeNs],
       ['NQZ6', time + 52, 25_999.75, 1, 'A', eventTimeNs],
+      ['NQZ6', time + 100, 26_006, 8, 'A', firstSweep],
+      ['NQZ6', time + 100, 26_005, 16, 'A', firstSweep],
+      ['NQZ6', time + 102, 26_005, 18, 'A', continuingSweep],
+      ['NQZ6', time + 102, 26_003.25, 20, 'A', continuingSweep],
       ['NQZ6', time + 1_000, 26_001, 7, 'A'],
     ])),
   })
@@ -382,7 +388,7 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and sa
   await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
   await dialog.getByRole('checkbox', { name: day }).check()
   await dialog.getByRole('button', { name: '加载所选日期' }).click()
-  await expect.poll(async () => (await chart()).last?.volume).toBe(filler + 32)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(filler + 143)
 
   await host.getByText('指标', { exact: true }).click()
   const list = page.locator('.klinecharts-pro-indicator-modal-list')
@@ -405,8 +411,12 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and sa
     return display?.points?.get(stamp)?.map(({ trade, amount, count }) => ({ venue: trade.venue, price: trade.price, amount, count }))
   }, time)
   await expect.poll(bubbles).toEqual([
-    { venue: 'CME', price: 26_002, amount: 8 },
-    { venue: 'CME', price: 26_001, amount: 11 },
+    { venue: 'CME', price: 26_002, amount: 30 },
+    { venue: 'CME', price: 26_001, amount: 38 },
+    { venue: 'CME', price: 26_006, amount: 8 },
+    { venue: 'CME', price: 26_005, amount: 16 },
+    { venue: 'CME', price: 26_005, amount: 18 },
+    { venue: 'CME', price: 26_003.25, amount: 20 },
     { venue: 'CME', price: 26_001, amount: 7 },
   ])
   await host.getByText('指标', { exact: true }).click()
@@ -431,14 +441,17 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and sa
 
   await host.getByText('指标', { exact: true }).click()
   await settingsButton.click()
-  await settings.getByLabel('最低成交张数', { exact: true }).fill('20')
-  await settings.getByLabel('最高成交张数（0 为不限）').fill('50')
+  await settings.getByLabel('最低成交张数', { exact: true }).fill('60')
+  await settings.getByLabel('最高成交张数（0 为不限）').fill('80')
   await settings.getByRole('button', { name: '保存', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
-  await expect.poll(bubbles).toEqual([{ venue: 'CME', price: 25_999.75, amount: 20, count: 3 }])
-  const sweep = await pointAtPrice(25_999.75)
+  await expect.poll(bubbles).toEqual([
+    { venue: 'CME', price: 25_999.75, amount: 69, count: 3 },
+    { venue: 'CME', price: 26_003.25, amount: 62, count: 4 },
+  ])
+  const sweep = await pointAtPrice(26_003.25)
   await page.mouse.move(sweep.x, sweep.y)
-  await expect(host.locator('.bybit-trade-tooltip')).toHaveText('CME 主动卖出 · 3 笔 · 20 张 · 扫至 25999.75')
+  await expect(host.locator('.bybit-trade-tooltip')).toHaveText('CME 主动卖出 · 4 笔 · 62 张 · 扫至 26003.25')
 })
 
 test('bins each Databento profile for its selected price range and only widens the visible range after appending data', async ({ page }) => {
