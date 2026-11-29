@@ -94,7 +94,7 @@ describe('Bybit 成交指标', () => {
   it('在整个可见范围内按筛选单位保留最大气泡，逐笔与聚合共用上限', () => {
     const bar = (start: number, sizes: number[]): TradeBar => {
       const points = sizes.map((size, index) => ({
-        trade: { ...trade(10, size, 'buy'), timeUs: start * 1000 + index * 1000, id: String(start + index) },
+        trade: { ...trade(10, size, 'buy'), timeUs: start * 1000 + index * 11_000, id: String(start + index) },
       }))
       return { cursor: Infinity, volume: 0, firstPrice: 10, complete: true, pointRanges: [{ points, from: 0, until: points.length }] }
     }
@@ -596,32 +596,61 @@ describe('Bybit 成交指标', () => {
     }
   })
 
-  it('Aggregate 只合并当前可见范围内同交易所、同毫秒、同价同向的成交', () => {
+  it('Aggregate 跨毫秒与数据段合并同来源同价同向成交，遵守回放游标与最大间隔', () => {
     const samples = new AccumulatedHour()
-    const first = { ...trade(100, 2, 'buy'), id: 'first' }
-    const second = { ...first, id: 'second', timeUs: 1100 }
+    const first = { ...trade(100, 2, 'buy'), id: 'first', timeUs: 1900 }
+    const second = { ...first, id: 'second', timeUs: 8900 }
     const otherTrades = [
       { ...second, id: 'sell', side: 'sell' as const },
       { ...second, id: 'different-price', price: 101 },
       { ...second, id: 'okx', venue: 'OKX' as const },
-      { ...second, id: 'next-ms', timeUs: 2000 },
+      { ...second, id: 'after-gap', timeUs: 18_901 },
     ]
     for (const row of [first, second, ...otherTrades]) samples.add(row, 0, 0)
     const read = (cursor: number) => {
       const bar: TradeBar = { cursor, volume: 0, pointRanges: [], complete: true }
-      // Two separate data ranges may contribute to the same millisecond.
-      includeHour(bar, samples, 0, 0, Math.min(1100, cursor))
-      if (cursor > 1100) includeHour(bar, samples, 0, 1100, cursor)
+      includeHour(bar, samples, 0, 0, Math.min(3000, cursor))
+      if (cursor > 3000) includeHour(bar, samples, 0, 3000, cursor)
       return bar
     }
-    expect([...displayedTradeBubbles(read(1100), 'aggregate', 300)]).toEqual([])
-    const bar = read(3000)
+    expect([...displayedTradeBubbles(read(8900), 'aggregate', 300)]).toEqual([])
+    const bar = read(19_000)
     expect([...displayedTradeBubbles(bar, 'aggregate', 300)]).toEqual([{ trade: { ...first, size: 4 }, count: 2 }])
     expect([...displayedTradeBubbles(bar, 'aggregate', 401)]).toEqual([])
     expect([...displayedTradeBubbles(bar, 'aggregate', 0)].map(point => point.trade.id))
       .toEqual(['first', ...otherTrades.map(row => row.id)])
     expect([...displayedTradeBubbles(bar, 'volume', 0)].map(point => point.trade)).toEqual([first, second, ...otherTrades])
     expect(bar.volume).toBe(12)
+  })
+
+  it('Aggregate 限制整组跨度，同时允许交错的价位和方向各自累计', () => {
+    const first = trade(100, 1, 'buy')
+    const points = Array.from({ length: 7 }, (_, i) => ({ trade: { ...first, id: String(i), timeUs: i * 10_000 } }))
+    points.splice(2, 0, { trade: { ...first, id: 'sell', side: 'sell', timeUs: 15_000 } })
+    const bar: TradeBar = { cursor: 61_000, volume: 8, complete: true, pointRanges: [{ points, from: 0, until: 8 }] }
+    expect([...displayedTradeBubbles(bar, 'aggregate', 0)].map(({ trade, count }) => [trade.id, trade.size, count]))
+      .toEqual([['0', 6, 6], ['sell', 1, undefined], ['6', 1, undefined]])
+  })
+
+  it('仅将同一 CME 撮合时间同方向的扫单绘制在扫到的最远价位，且不提前显示未来成交', () => {
+    const eventTimeNs = 1_770_128_780_917_408_563n
+    const first = { ...trade(25_938, 8, 'sell'), id: 'first', venue: 'CME' as const, eventTimeNs, timeUs: 1900 }
+    const points = [
+      { trade: first },
+      { trade: { ...first, id: 'second', price: 25_935, size: 11, timeUs: 2100 } },
+      { trade: { ...first, id: 'wick', price: 25_933.25, size: 1, timeUs: 2200 } },
+      { trade: { ...first, id: 'other-event', price: 25_933, size: 5, timeUs: 2300, eventTimeNs: eventTimeNs + 1n } },
+      { trade: { ...first, id: 'buy', price: 25_936, size: 2, timeUs: 2400, side: 'buy' as const } },
+    ]
+    const filter = { unit: 'contracts' as const, minimum: 20, maximum: 0 }
+    const bar: TradeBar = { cursor: 2200, volume: 19, complete: true, pointRanges: [{ points, from: 0, until: 2 }] }
+    expect([...filteredTradeBubbles(bar, 'aggregate', filter)]).toEqual([])
+    const after = { ...bar, cursor: 2500, volume: 27, pointRanges: [{ points, from: 0, until: points.length }] }
+    expect([...filteredTradeBubbles(after, 'aggregate', filter)]).toEqual([
+      { trade: { ...first, price: 25_933.25, size: 20 }, amount: 20, count: 3, sweep: true },
+    ])
+    expect(points[0].trade).toEqual(first)
+    expect([...filteredTradeBubbles(after, 'volume', filter)]).toEqual([])
   })
 
   it('成交量和 Delta 横条使用半透明颜色，保留价位线', () => {

@@ -25,13 +25,13 @@ it('uses the true low and high after merging price levels from parallel chunks',
 it('keeps OHLC price projection and exact aggregate bubble identities in a worker batch', () => {
   const values = new Float64Array([
     10, 2, 1000, 0,
-    10, 3, 1000, 0,
-    10, 4, 2000, 0,
-    13, -1, 2000, 1,
+    10, 3, 8999, 0,
+    10, 4, 19000, 0,
+    13, -1, 19000, 1,
   ])
   const bubble = runOrderFlowTask({ kind: 'bubbles', values, mode: 'aggregate', limit: 1,
     filter: { unit: 'quantity', minimum: 1, maximum: 0 } })
-  expect(bubble).toEqual([{ row: 0, size: 5, count: 2, amount: 5 }])
+  expect(bubble).toEqual([{ row: 0, price: 10, size: 5, count: 2, amount: 5 }])
   const settings = orderFlowSettings('footprint', { footprint: { grouping: 'manual' } })
   const footing = (part: Float64Array<ArrayBuffer>) => runOrderFlowTask({ kind: 'footprint', values: part, open: 20,
     firstBybitPrice: 10, projected: true, precision: 0, settings })

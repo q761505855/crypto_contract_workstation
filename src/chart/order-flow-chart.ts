@@ -1048,7 +1048,7 @@ export class OrderFlowChart {
       }
     }
     if (!nearest) { this.hideTooltip(); return }
-    const { trade, count, amount } = nearest
+    const { trade, count, amount, sweep } = nearest
     const aggregation = mode === 'aggregate' ? ` · ${count ?? 1} 笔` : ''
     let quantity = String(trade.size)
     if (trade.venue === 'CME') quantity = `${trade.size.toLocaleString('zh-CN')} 张`
@@ -1057,7 +1057,8 @@ export class OrderFlowChart {
     }
     const suffix = trade.venue === 'CME' ? '' : ` · ${notional(trade).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} USDT`
     const price = trade.venue === 'CME' ? trade.price.toFixed(DATABENTO_CHART_PRICE_PRECISION) : trade.price
-    this.tooltip.textContent = `${trade.venue ?? 'Bybit'} ${trade.side === 'buy' ? '主动买入' : '主动卖出'}${aggregation} · ${quantity} @ ${price}${suffix}`
+    const priceText = sweep ? ` · 扫至 ${price}` : ` @ ${price}`
+    this.tooltip.textContent = `${trade.venue ?? 'Bybit'} ${trade.side === 'buy' ? '主动买入' : '主动卖出'}${aggregation} · ${quantity}${priceText}${suffix}`
     this.tooltip.style.left = `${Math.max(4, Math.min(width - 260, cursorX + 12))}px`
     this.tooltip.style.top = `${Math.max(4, cursorY - 30)}px`
     this.tooltip.hidden = false

@@ -1,5 +1,5 @@
 import { CANDLE_TRADE_STRIDE, type OrderFlowTask, type OrderFlowTaskResult, type OrderFlowWorkerReply, type TradeColumns } from './order-flow-worker-tasks'
-import type { TradeBar } from './order-flow-bars'
+import { TRADE_BUBBLE_MAX_GAP_US, type TradeBar } from './order-flow-bars'
 import type { BubbleResult, BubbleTask, FootprintTask } from './order-flow-worker-tasks'
 import { largestTradeAmounts, type DisplayedTradeBubble } from './order-flow-bubbles'
 import { footprintRowsFromLevels, mergeFootprintLevels } from './order-flow-metrics'
@@ -81,7 +81,11 @@ export class OrderFlowWorkers {
       if (slot.job !== job) { release(); return }
       slot.release = release
       const task = await job.input()
-      if (slot.job === job) slot.worker.postMessage(task, [task.values.buffer])
+      if (slot.job === job) {
+        const transfer = [task.values.buffer]
+        if (task.kind === 'bubbles' && task.eventTimes) transfer.push(task.eventTimes.buffer)
+        slot.worker.postMessage(task, transfer)
+      }
     }).catch(error => finish(() => job.reject(error)))
   }
 
@@ -122,32 +126,44 @@ function candleRanges(bar: TradeBar) {
   })
 }
 
-function* candleBatches(ranges: ReturnType<typeof candleRanges>, wholeMilliseconds: boolean): Iterable<[number, number]> {
+async function candleBatches(ranges: ReturnType<typeof candleRanges>, aggregate: boolean,
+  signal: AbortSignal): Promise<[number, number][]> {
   const count = ranges.at(-1)?.end ?? 0
-  const millisecondAt = (row: number) => {
-    const range = ranges.find(item => item.end > row)!
-    return Math.floor(range.points[range.from + row - range.begin].trade.timeUs / 1000)
+  const batches: [number, number][] = []
+  let rangeIndex = 0
+  let nextYield = performance.now() + 8
+  const timeAt = (row: number) => {
+    while (ranges[rangeIndex].end <= row) rangeIndex++
+    const range = ranges[rangeIndex]
+    return range.points[range.from + row - range.begin].trade.timeUs
   }
   for (let first = 0; first < count;) {
     let end = Math.min(count, first + CANDLE_BATCH_ROWS)
-    if (wholeMilliseconds && end < count && millisecondAt(end - 1) === millisecondAt(end)) {
-      // All trades at one millisecond must stay together for exact bubble aggregation.
-      const time = millisecondAt(end)
-      let high = count
-      while (end < high) {
-        const mid = (end + high) >>> 1
-        if (millisecondAt(mid) <= time) end = mid + 1
-        else high = mid
+    if (aggregate && end < count) {
+      // A gap shared by the entire tape keeps any qualifying group in one batch.
+      let previousTime = timeAt(end - 1)
+      while (end < count) {
+        if ((end & 8191) === 0 && performance.now() >= nextYield) {
+          await new Promise(resolve => setTimeout(resolve, 0))
+          signal.throwIfAborted()
+          nextYield = performance.now() + 8
+        }
+        const time = timeAt(end)
+        if (time - previousTime > TRADE_BUBBLE_MAX_GAP_US) break
+        previousTime = time
+        end++
       }
     }
-    yield [first, end]
+    batches.push([first, end])
     first = end
   }
+  return batches
 }
 
 async function packCandleTrades(ranges: ReturnType<typeof candleRanges>, first: number, end: number,
-  signal: AbortSignal): Promise<TradeColumns> {
+  aggregate: boolean, signal: AbortSignal): Promise<{ values: TradeColumns; eventTimes?: BubbleTask['eventTimes'] }> {
   const values = new Float64Array((end - first) * CANDLE_TRADE_STRIDE)
+  let eventTimes: BubbleTask['eventTimes']
   let index = 0
   let nextYield = performance.now() + 8
   for (const range of ranges) {
@@ -160,23 +176,29 @@ async function packCandleTrades(ranges: ReturnType<typeof candleRanges>, first: 
         signal.throwIfAborted()
       }
       const { trade } = range.points[range.from + row - range.begin]
+      if (aggregate && trade.eventTimeNs !== undefined) {
+        eventTimes ??= new BigUint64Array(end - first)
+        eventTimes[row - first] = trade.eventTimeNs
+      }
       values[index++] = trade.price
       values[index++] = trade.side === 'buy' ? trade.size : -trade.size
       values[index++] = trade.timeUs
       values[index++] = trade.venue === 'CME' ? 2 : Number(trade.venue === 'OKX')
     }
   }
-  return values
+  return { values, eventTimes }
 }
 
-async function runCandleBatches<Task extends FootprintTask | BubbleTask>(bar: TradeBar, wholeMilliseconds: boolean,
-  input: (values: TradeColumns, firstRow: number) => Task, signal: AbortSignal): Promise<OrderFlowTaskResult<Task>[]> {
+async function runCandleBatches<Task extends FootprintTask | BubbleTask>(bar: TradeBar, aggregate: boolean,
+  input: (packed: Awaited<ReturnType<typeof packCandleTrades>>, firstRow: number) => Task,
+  signal: AbortSignal): Promise<OrderFlowTaskResult<Task>[]> {
   const ranges = candleRanges(bar)
   const controller = new AbortController()
   const taskSignal = AbortSignal.any([signal, controller.signal])
   try {
-    return await Promise.all([...candleBatches(ranges, wholeMilliseconds)].map(([first, end]) =>
-      orderFlowWorkers.run(async () => input(await packCandleTrades(ranges, first, end, taskSignal), first), taskSignal)))
+    const batches = await candleBatches(ranges, aggregate, taskSignal)
+    return await Promise.all(batches.map(([first, end]) =>
+      orderFlowWorkers.run(async () => input(await packCandleTrades(ranges, first, end, aggregate, taskSignal), first), taskSignal)))
   } finally {
     controller.abort()
   }
@@ -184,15 +206,15 @@ async function runCandleBatches<Task extends FootprintTask | BubbleTask>(bar: Tr
 
 export async function parallelFootprint(bar: TradeBar, input: Omit<FootprintTask, 'kind' | 'values'>,
   targetRows: number, signal: AbortSignal) {
-  const batches = await runCandleBatches(bar, false, values => ({ kind: 'footprint', values, ...input }), signal)
+  const batches = await runCandleBatches(bar, false, ({ values }) => ({ kind: 'footprint', values, ...input }), signal)
   signal.throwIfAborted()
   return footprintRowsFromLevels(mergeFootprintLevels(batches), input.settings, input.precision, targetRows)
 }
 
-export async function parallelBubbles(bar: TradeBar, input: Omit<BubbleTask, 'kind' | 'values' | 'firstRow'>,
+export async function parallelBubbles(bar: TradeBar, input: Omit<BubbleTask, 'kind' | 'values' | 'eventTimes' | 'firstRow'>,
   signal: AbortSignal): Promise<DisplayedTradeBubble[]> {
   const batches = await runCandleBatches(bar, input.mode === 'aggregate',
-    (values, firstRow) => ({ kind: 'bubbles', values, firstRow, ...input }), signal)
+    (packed, firstRow) => ({ kind: 'bubbles', ...packed, firstRow, ...input }), signal)
   signal.throwIfAborted()
   function* ranked() { for (const batch of batches) yield* batch }
   return restoreBubbleTrades(bar, largestTradeAmounts(ranked(), input.limit))
@@ -205,9 +227,9 @@ function restoreBubbleTrades(bar: TradeBar, results: BubbleResult[]): DisplayedT
   for (const { points, from, until } of bar.pointRanges) {
     const end = firstRow + until - from
     while (index < results.length && results[index].row < end) {
-      const { row, size, amount, count } = results[index++]
+      const { row, price, size, amount, count, sweep } = results[index++]
       const { trade } = points[from + row - firstRow]
-      bubbles.push({ trade: trade.size === size ? trade : { ...trade, size }, amount, count })
+      bubbles.push({ trade: trade.size === size && trade.price === price ? trade : { ...trade, price, size }, amount, count, ...(sweep && { sweep }) })
     }
     firstRow = end
   }

@@ -11,8 +11,8 @@ describe('CME Databento trades', () => {
     const result: unknown[] = []
     readDatabentoTrades(trades, 'NQ.FUT', '2026-11-23', (contract, trade) => result.push([contract, trade]))
     expect(result).toEqual([
-      ['NQZ6', { id: '0', time, price: 26000.25, size: 7, side: 'Buy' }],
-      ['NQH7', { id: '2', time, price: 26300, size: 11, side: undefined }],
+      ['NQZ6', { id: '0', time, price: 26000.25, size: 7, side: 'Buy', eventTimeNs: BigInt(time) * 1_000_000n }],
+      ['NQH7', { id: '2', time, price: 26300, size: 11, side: undefined, eventTimeNs: BigInt(time) * 1_000_000n + 2n }],
     ])
   })
 

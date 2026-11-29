@@ -12,15 +12,24 @@ export interface LocalTradeIndex {
   order?: Uint32Array<ArrayBuffer>
   textIds: Map<number, string>
   neutralRows?: Set<number>
+  eventTimes?: BigUint64Array<ArrayBuffer>
 }
 
 const compareIds = (a: string, b: string) => a.length - b.length || (a < b ? -1 : Number(a > b))
 const readId = (index: LocalTradeIndex, row: number) => index.textIds.get(row) ?? String(index.columns[row * STRIDE + ID])
 
-type IndexTrade = { id: string; time: number; price: string | number; size: string | number; side?: 'Buy' | 'Sell' }
+type IndexTrade = {
+  id: string
+  time: number
+  price: string | number
+  size: string | number
+  side?: 'Buy' | 'Sell'
+  eventTimeNs?: bigint
+}
 
 export async function buildLocalTradeIndex(scan: (accept: (trade: IndexTrade) => void) => Promise<boolean>): Promise<LocalTradeIndex | undefined> {
   let columns = new Float64Array(4096 * STRIDE)
+  let eventTimes: BigUint64Array<ArrayBuffer> | undefined
   const textIds = new Map<number, string>()
   const neutralRows = new Set<number>()
   let count = 0
@@ -32,6 +41,11 @@ export async function buildLocalTradeIndex(scan: (accept: (trade: IndexTrade) =>
       const grown = new Float64Array(columns.length * 2)
       grown.set(columns)
       columns = grown
+      if (eventTimes) {
+        const grownTimes = new BigUint64Array(columns.length / STRIDE)
+        grownTimes.set(eventTimes)
+        eventTimes = grownTimes
+      }
     }
     const time = Math.round(trade.time * 1000)
     if (ordered && count) {
@@ -43,6 +57,10 @@ export async function buildLocalTradeIndex(scan: (accept: (trade: IndexTrade) =>
     columns[offset + PRICE] = Number(trade.price)
     columns[offset + SIGNED_SIZE] = Number(trade.size) * (trade.side === 'Sell' ? -1 : 1)
     if (trade.side === undefined) neutralRows.add(count)
+    if (trade.eventTimeNs !== undefined) {
+      eventTimes ??= new BigUint64Array(columns.length / STRIDE)
+      eventTimes[count] = trade.eventTimeNs
+    }
     const id = Number(trade.id)
     if (Number.isSafeInteger(id) && String(id) === trade.id) columns[offset + ID] = id
     else textIds.set(count, trade.id)
@@ -50,9 +68,12 @@ export async function buildLocalTradeIndex(scan: (accept: (trade: IndexTrade) =>
   })
   if (!found) return
   const used = count * STRIDE
-  if (columns.length - used > used / 4) columns = columns.slice(0, used)
+  if (columns.length - used > used / 4) {
+    columns = columns.slice(0, used)
+    eventTimes = eventTimes?.slice(0, count)
+  }
   const index: LocalTradeIndex = { columns: columns.subarray(0, used), textIds,
-    ...(neutralRows.size > 0 && { neutralRows }) }
+    ...(neutralRows.size > 0 && { neutralRows }), ...(eventTimes && { eventTimes: eventTimes.subarray(0, count) }) }
   if (!ordered) {
     const order = Uint32Array.from({ length: count }, (_, row) => row)
     order.sort((a, b) => {
@@ -67,7 +88,7 @@ export async function buildLocalTradeIndex(scan: (accept: (trade: IndexTrade) =>
 }
 
 export function localTradeIndexBytes(index: LocalTradeIndex): number {
-  let bytes = index.columns.buffer.byteLength + (index.order?.byteLength ?? 0)
+  let bytes = index.columns.buffer.byteLength + (index.order?.byteLength ?? 0) + (index.eventTimes?.buffer.byteLength ?? 0)
   for (const id of index.textIds.values()) bytes += 48 + 2 * id.length
   bytes += (index.neutralRows?.size ?? 0) * 24
   return bytes
@@ -112,10 +133,13 @@ export async function visitIndexedTrades(index: LocalTradeIndex, fromUs: number,
       nextYield = performance.now() + 12
     }
     const offset = tradeOffset(index, row)
-    if (index.neutralRows?.has(offset / STRIDE)) continue
+    const sourceRow = offset / STRIDE
+    if (index.neutralRows?.has(sourceRow)) continue
     const size = columns[offset + SIGNED_SIZE]
-    const backpressure = accept({ id: readId(index, offset / STRIDE), venue, side: size > 0 ? 'buy' : 'sell',
-      timeUs: columns[offset + TIME], price: columns[offset + PRICE], size: Math.abs(size) * contractValue })
+    const eventTimeNs = index.eventTimes?.[sourceRow]
+    const backpressure = accept({ id: readId(index, sourceRow), venue, side: size > 0 ? 'buy' : 'sell',
+      timeUs: columns[offset + TIME], price: columns[offset + PRICE], size: Math.abs(size) * contractValue,
+      ...(eventTimeNs && { eventTimeNs }) })
     if (backpressure instanceof Promise) {
       await backpressure
       signal.throwIfAborted()

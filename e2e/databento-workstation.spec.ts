@@ -358,13 +358,19 @@ test('Databento filters archive results and selects all only in the current resu
   await expect.poll(async () => (await chart()).timestamps).toEqual([tradeTime('2026-10-29'), tradeTime('2026-11-02')])
 })
 
-test('filters Databento bubbles by raw CME contract counts in volume and aggregate modes', async ({ page }) => {
+test('filters CME bubbles by contract counts and joins cross-batch trades and same-event sweeps', async ({ page }) => {
   const day = '2026-11-23'
   const time = Date.parse(`${day}T15:00:00Z`)
+  const eventTimeNs = BigInt(time + 50) * 1_000_000n + 513n
+  const filler = 32_767
   const { dialog, chart } = await connectDirectory(page, {
     [filename(day)]: zstdCompressSync(tradeDbn([
-      ['NQZ6', time, 26_000, 2, 'B'],
-      ['NQZ6', time, 26_000, 3, 'B'],
+      ...Array.from({ length: filler }, (): [string, number, number, number, string] => ['NQZ6', time, 26_000.5, 1, 'A']),
+      ['NQZ6', time + 20, 26_000, 2, 'B'],
+      ['NQZ6', time + 28, 26_000, 3, 'B'],
+      ['NQZ6', time + 50, 26_002, 8, 'A', eventTimeNs],
+      ['NQZ6', time + 51, 26_001, 11, 'A', eventTimeNs],
+      ['NQZ6', time + 52, 25_999.75, 1, 'A', eventTimeNs],
       ['NQZ6', time + 1_000, 26_001, 7, 'A'],
     ])),
   })
@@ -376,7 +382,7 @@ test('filters Databento bubbles by raw CME contract counts in volume and aggrega
   await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
   await dialog.getByRole('checkbox', { name: day }).check()
   await dialog.getByRole('button', { name: '加载所选日期' }).click()
-  await expect.poll(async () => (await chart()).last?.volume).toBe(12)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(filler + 32)
 
   await host.getByText('指标', { exact: true }).click()
   const list = page.locator('.klinecharts-pro-indicator-modal-list')
@@ -396,9 +402,13 @@ test('filters Databento bubbles by raw CME contract counts in volume and aggrega
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'BIG_TRADES') as import('klinecharts').Indicator
     const display = indicator?.extendData as import('../src/chart/order-flow-renderers').BubbleDisplay | undefined
-    return display?.points?.get(stamp)?.map(({ trade, amount, count }) => ({ venue: trade.venue, amount, count }))
+    return display?.points?.get(stamp)?.map(({ trade, amount, count }) => ({ venue: trade.venue, price: trade.price, amount, count }))
   }, time)
-  await expect.poll(bubbles).toEqual([{ venue: 'CME', amount: 7 }])
+  await expect.poll(bubbles).toEqual([
+    { venue: 'CME', price: 26_002, amount: 8 },
+    { venue: 'CME', price: 26_001, amount: 11 },
+    { venue: 'CME', price: 26_001, amount: 7 },
+  ])
   await host.getByText('指标', { exact: true }).click()
   await settingsButton.click()
   await expect(unit).toHaveValue('contracts')
@@ -407,16 +417,28 @@ test('filters Databento bubbles by raw CME contract counts in volume and aggrega
   await settings.getByLabel('最高成交张数（0 为不限）').fill('5')
   await settings.getByRole('button', { name: '保存', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
-  await expect.poll(bubbles).toEqual([{ venue: 'CME', amount: 5, count: 2 }])
-  const point = await page.evaluate(stamp => {
+  await expect.poll(bubbles).toEqual([{ venue: 'CME', price: 26_000, amount: 5, count: 2 }])
+  const pointAtPrice = (price: number) => page.evaluate(({ stamp, price }) => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     const pane = coreChart.getDom('candle_pane', 'main' as import('klinecharts').DomPosition)!.getBoundingClientRect()
     const index = coreChart.getDataList().findIndex(candle => candle.timestamp === stamp)
-    const { x, y } = coreChart.convertToPixel({ dataIndex: index - 0.5, value: 26_000 }, { paneId: 'candle_pane' }) as { x: number; y: number }
+    const { x, y } = coreChart.convertToPixel({ dataIndex: index - 0.5, value: price }, { paneId: 'candle_pane' }) as { x: number; y: number }
     return { x: pane.left + x, y: pane.top + y }
-  }, time)
+  }, { stamp: time, price })
+  const point = await pointAtPrice(26_000)
   await page.mouse.move(point.x, point.y)
   await expect(host.locator('.bybit-trade-tooltip')).toHaveText('CME 主动买入 · 2 笔 · 5 张 @ 26000.00')
+
+  await host.getByText('指标', { exact: true }).click()
+  await settingsButton.click()
+  await settings.getByLabel('最低成交张数', { exact: true }).fill('20')
+  await settings.getByLabel('最高成交张数（0 为不限）').fill('50')
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(bubbles).toEqual([{ venue: 'CME', price: 25_999.75, amount: 20, count: 3 }])
+  const sweep = await pointAtPrice(25_999.75)
+  await page.mouse.move(sweep.x, sweep.y)
+  await expect(host.locator('.bybit-trade-tooltip')).toHaveText('CME 主动卖出 · 3 笔 · 20 张 · 扫至 25999.75')
 })
 
 test('bins each Databento profile for its selected price range and only widens the visible range after appending data', async ({ page }) => {

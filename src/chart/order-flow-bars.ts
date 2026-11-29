@@ -6,7 +6,7 @@ import type { OkxTradePage } from '../market-data/okx/live'
 import type { BigTradeMode } from './order-flow'
 import { cashRanges } from './new-york-cash'
 
-export interface TradeBubble { trade: BybitTrade; count?: number }
+export interface TradeBubble { trade: BybitTrade; count?: number; sweep?: true }
 
 interface BubbleRange {
   points: readonly TradeBubble[]
@@ -49,31 +49,83 @@ export function displayedTradeBubbles(bar: TradeBar, mode: BigTradeMode, minimum
   return points
 }
 
-export function* aggregateTradeBubbles(trades: Iterable<TradeBubble>, minimum: number): Iterable<TradeBubble> {
-  const groups = new Map<string, TradeBubble>()
-  let millisecond: number | undefined
-  function* flush() {
-    for (const point of groups.values()) {
-      if (minimum === 0 || point.trade.price * point.trade.size >= minimum) yield point
-    }
-    groups.clear()
+export const TRADE_BUBBLE_MAX_GAP_US = 10_000
+const TRADE_BUBBLE_MAX_SPAN_US = 50_000
+
+type BubbleRun = { point: TradeBubble; lastTimeUs: number }
+
+function withinBubbleWindow(run: BubbleRun, timeUs: number): boolean {
+  return timeUs - run.lastTimeUs <= TRADE_BUBBLE_MAX_GAP_US &&
+    timeUs - run.point.trade.timeUs <= TRADE_BUBBLE_MAX_SPAN_US
+}
+
+function appendBubbleRun(run: BubbleRun, next: BubbleRun, price: number): void {
+  const { point } = run
+  if (point.count === undefined) point.trade = { ...point.trade }
+  point.trade.size += next.point.trade.size
+  point.trade.price = price
+  point.count = (point.count ?? 1) + (next.point.count ?? 1)
+  run.lastTimeUs = next.lastTimeUs
+}
+
+function* tradeBubbleRuns(trades: Iterable<TradeBubble>): Iterable<BubbleRun> {
+  let event: BubbleRun | undefined
+  let samePrice: BubbleRun[] = []
+  function* flushEvent() {
+    if (event?.point.sweep) yield event
+    else yield* samePrice
+    samePrice = []
   }
-  // The bar has already clipped its ordered trade ranges at the replay cursor.
   for (const { trade } of trades) {
-    const time = Math.floor(trade.timeUs / 1000)
-    if (millisecond !== time) {
-      yield* flush()
-      millisecond = time
+    const next = { point: { trade }, lastTimeUs: trade.timeUs }
+    const eventTime = trade.venue === 'CME' ? trade.eventTimeNs : undefined
+    if (event && eventTime !== undefined && event.point.trade.eventTimeNs === eventTime &&
+        event.point.trade.side === trade.side && withinBubbleWindow(event, trade.timeUs)) {
+      const previousPrice = event.point.trade.price
+      const price = trade.side === 'buy' ? Math.max(previousPrice, trade.price) : Math.min(previousPrice, trade.price)
+      if (trade.price !== previousPrice) event.point.sweep = true
+      appendBubbleRun(event, next, price)
+      if (event.point.sweep) samePrice.length = 0
+      else samePrice.push(next)
+      continue
+    }
+    if (event) yield* flushEvent()
+    event = undefined
+    if (eventTime === undefined) yield next
+    else {
+      event = { ...next, point: { trade } }
+      samePrice.push(next)
+    }
+  }
+  if (event) yield* flushEvent()
+}
+
+export function* aggregateTradeBubbles(trades: Iterable<TradeBubble>, minimum: number): Iterable<TradeBubble> {
+  type Group = BubbleRun & { key: string }
+  const active = new Map<string, Group>()
+  // Preserve first-trade order for equal-size ranking and worker row lookups.
+  const pending = new Set<Group>()
+  const passesMinimum = ({ trade }: TradeBubble) => minimum === 0 || trade.price * trade.size >= minimum
+  // The input is ordered and already clipped at the replay cursor.
+  for (const run of tradeBubbleRuns(trades)) {
+    const { trade } = run.point
+    for (const group of pending) {
+      if (withinBubbleWindow(group, trade.timeUs)) break
+      pending.delete(group)
+      if (active.get(group.key) === group) active.delete(group.key)
+      if (passesMinimum(group.point)) yield group.point
     }
     const key = `${trade.venue ?? 'Bybit'}:${trade.side}:${trade.price}`
-    const point = groups.get(key)
-    if (point) {
-      if (point.count === undefined) point.trade = { ...point.trade }
-      point.trade.size += trade.size
-      point.count = (point.count ?? 1) + 1
-    } else groups.set(key, { trade })
+    const group = run.point.sweep ? undefined : active.get(key)
+    if (group && withinBubbleWindow(group, trade.timeUs)) {
+      appendBubbleRun(group, run, trade.price)
+    } else {
+      const next = { ...run, key }
+      pending.add(next)
+      if (!run.point.sweep) active.set(key, next)
+    }
   }
-  yield* flush()
+  for (const { point } of pending) if (passesMinimum(point)) yield point
 }
 
 function* tradesAboveMinimum(bar: TradeBar, minimum: number): Iterable<TradeBubble> {

@@ -12,6 +12,7 @@ export interface BybitTrade {
   price: number
   size: number
   venue?: 'OKX' | 'CME'
+  eventTimeNs?: bigint
 }
 
 export function bybitFirstDay(symbol: BybitSymbol): string { return catalog.firstDays[symbol] }

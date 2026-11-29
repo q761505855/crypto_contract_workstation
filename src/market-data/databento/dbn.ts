@@ -6,6 +6,7 @@ export interface DatabentoTrade {
   price: number
   size: number
   side: 'Buy' | 'Sell' | undefined
+  eventTimeNs?: bigint
 }
 
 const DBN_TRADE_BYTES = 48
@@ -31,6 +32,7 @@ export function readDatabentoTrades(input: Uint8Array, product: string, day: str
     if (!contract) continue
     // Historical Trades files are keyed by Databento's capture time (ts_recv).
     const ns = view.getBigUint64(at + 32, true)
+    const eventTimeNs = view.getBigUint64(at + 8, true)
     const time = Number(ns / 1000n) / 1000
     const rawPrice = view.getBigInt64(at + 16, true)
     const price = Number(rawPrice) / 1e9
@@ -39,7 +41,8 @@ export function readDatabentoTrades(input: Uint8Array, product: string, day: str
     if (ns === 0n || ns === 0xffff_ffff_ffff_ffffn || size === 0 || rawPrice === 0x7fff_ffff_ffff_ffffn) {
       throw new Error('DBN 成交时间、价格或数量无效')
     }
-    accept(contract, { id: String((at - end) / DBN_TRADE_BYTES), time, price, size, side })
+    accept(contract, { id: String((at - end) / DBN_TRADE_BYTES), time, price, size, side,
+      eventTimeNs: eventTimeNs > 0n && eventTimeNs !== 0xffff_ffff_ffff_ffffn ? eventTimeNs : undefined })
   }
   return [...new Set(mappings.values())]
 }
