@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CTRADER_PERIOD, DEFAULT_OKX_SYMBOL, DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../chart/chart-config'
 import { SHOW_CANDLE_HOVER_DETAILS_KEY, saveShowCandleHoverDetails } from '../chart/candle-hover-preferences'
+import { CANDLE_COLOR_KEYS, DEFAULT_CANDLE_COLORS, saveCandleColor } from '../chart/candle-preferences'
 import { DrawingStore } from '../chart/drawings'
 import { CHART_WINDOW_SIZE_KEY, DEFAULT_CHART_WINDOW_SIZE, saveChartWindowSize } from '../chart/chart-window-preferences'
 import { DEFAULT_PINNED_PERIODS, PINNED_PERIODS_KEY } from '../chart/period-preferences'
@@ -697,6 +698,49 @@ describe('WorkstationBackupService', () => {
       expect(await new IndexedDbMarketDataStore(name).getSymbols()).toEqual([])
     },
   )
+
+  it('round-trips both candle colors in config and full archives and preserves omitted colors', async () => {
+    const sourceStorage = new MemoryPreferences()
+    const source = new WorkstationBackupService(`candle-colors-source-${crypto.randomUUID()}`, sourceStorage)
+    expect((await source.exportPreferences()).data.preferences).toMatchObject({
+      candleUpColor: DEFAULT_CANDLE_COLORS.up, candleDownColor: DEFAULT_CANDLE_COLORS.down,
+    })
+    saveCandleColor('up', '#2266aaff', sourceStorage)
+    saveCandleColor('down', '#cc992200', sourceStorage)
+    for (const archive of [await source.exportPreferences(), await source.exportAll()]) {
+      const target = new WorkstationBackupService(`candle-colors-target-${crypto.randomUUID()}`, new MemoryPreferences())
+      expect(archive.data.preferences).toMatchObject({ candleUpColor: '#2266aaff', candleDownColor: '#cc992200' })
+      await target.import(archive)
+      expect((await target.exportPreferences()).data.preferences).toEqual(archive.data.preferences)
+      delete archive.data.preferences!.candleDownColor
+      archive.data.preferences!.candleUpColor = '#12345680'
+      await target.import(archive)
+      expect((await target.exportPreferences()).data.preferences).toMatchObject({
+        candleUpColor: '#12345680', candleDownColor: '#cc992200',
+      })
+    }
+  })
+
+  it('rejects null, empty and malformed candle colors before writing preferences or market data', async () => {
+    const storage = new MemoryPreferences()
+    storage.setItem('marketData.binanceBaseUrl', 'https://original.test')
+    const name = `candle-colors-invalid-${crypto.randomUUID()}`
+    const service = new WorkstationBackupService(name, storage)
+    const archive = await service.exportAll()
+    archive.data.symbols = [symbol()]
+    archive.data.preferences!.binanceRestBaseUrl = 'https://changed.test'
+    for (const field of ['candleUpColor', 'candleDownColor']) {
+      for (const color of [null, '', false, 0, '#12345', 'rgba(0,0,0,2)']) {
+        const invalid = structuredClone(archive)
+        Object.assign(invalid.data.preferences!, { [field]: color })
+        await expect(service.import(invalid)).rejects.toThrow(field)
+      }
+    }
+    expect(storage.getItem('marketData.binanceBaseUrl')).toBe('https://original.test')
+    expect(storage.getItem(CANDLE_COLOR_KEYS.up)).toBeNull()
+    expect(storage.getItem(CANDLE_COLOR_KEYS.down)).toBeNull()
+    expect(await new IndexedDbMarketDataStore(name).getSymbols()).toEqual([])
+  })
 
   it('round-trips chart window size in config and full archives and preserves it for legacy archives', async () => {
     const sourceStorage = new MemoryPreferences()

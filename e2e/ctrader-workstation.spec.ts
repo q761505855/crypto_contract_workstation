@@ -538,13 +538,15 @@ test('turns the candle hover details off in chart settings and remembers the cho
   await expect(details).toBeHidden()
 })
 
-test('restores K-line transparency from GitHub on startup and applies cloud changes to the open chart', async ({ page }) => {
+test('restores candle colors and transparency from GitHub on startup and updates the open chart', async ({ page }) => {
   await connectFixture(page)
   await installViewportProbe(page)
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
-  const cloudFiles = (candleTransparency: number) => {
+  const cloudFiles = (candleTransparency: number, candleUpColor: string, candleDownColor?: string) => {
     const files = new Map([
-      ['config/preferences.json', Buffer.from(JSON.stringify({ schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency }))],
+      ['config/preferences.json', Buffer.from(JSON.stringify({
+        schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
+      }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
     const updatedAt = Date.now()
@@ -556,7 +558,7 @@ test('restores K-line transparency from GitHub on startup and applies cloud chan
     })))
     return files
   }
-  const snapshots = new Map([['config-start', cloudFiles(35)], ['config-update', cloudFiles(0)]])
+  const snapshots = new Map([['config-start', cloudFiles(35, '#288ade80', '#e3713300')], ['config-update', cloudFiles(0, '#431bea')]])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
     const headers = { 'access-control-allow-origin': '*' }
@@ -569,23 +571,28 @@ test('restores K-line transparency from GitHub on startup and applies cloud chan
     return file ? route.fulfill({ headers, json: { type: 'file', path, sha: 'mock-file', encoding: 'base64', content: file.toString('base64') } })
       : route.fulfill({ headers, status: 404 })
   })
-  const readTransparency = () => page.evaluate(() => {
+  const readCandleStyles = () => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
-    return coreChart.getStyles().candle.transparency
+    const { transparency, bar } = coreChart.getStyles().candle
+    return { transparency, up: bar.upColor, down: bar.downColor }
   })
   await page.goto('./')
   await expect(page.getByLabel('最新 K 线')).toBeVisible()
-  await expect.poll(readTransparency).toBe(35)
+  await expect.poll(readCandleStyles).toEqual({ transparency: 35, up: '#288ade80', down: '#e3713300' })
   head = 'config-update'
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect.poll(readTransparency).toBe(0)
+  await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
   await page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
   await expect(page.getByRole('slider', { name: 'K 线透明度' })).toHaveValue('0')
+  await expect(page.getByLabel('阳线颜色', { exact: true })).toHaveValue('#431bea')
+  await expect(page.getByLabel('阴线颜色透明度', { exact: true })).toHaveValue('100')
 })
 
-test('applies transparency to candles, the area fill and the close-price line and restores it from an application archive', async ({ page }) => {
+test('applies candle colors and chart transparency and restores both from an application archive', async ({ page }) => {
+  const now = Date.UTC(2026, 10, 20, 14, 45, 30)
   const readChart = await installViewportProbe(page)
-  await connectFixture(page)
+  await page.clock.setFixedTime(now)
+  await connectFixture(page, false, { historyAvailable: stamp => stamp >= now - 30 * 15 * minute })
   await page.goto('./')
   await expect(page.getByLabel('最新 K 线')).toBeVisible()
   const before = await readChart()
@@ -630,6 +637,14 @@ test('applies transparency to candles, the area fill and the close-price line an
   const openSettings = () => page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
   const closeSettings = () => page.locator('.klinecharts-pro-modal .close-icon').click()
   const transparency = page.getByRole('slider', { name: 'K 线透明度' })
+  const upColor = page.getByLabel('阳线颜色', { exact: true })
+  const downColor = page.getByLabel('阴线颜色', { exact: true })
+  const upTransparency = page.getByLabel('阳线颜色透明度', { exact: true })
+  const downTransparency = page.getByLabel('阴线颜色透明度', { exact: true })
+  const readBarStyles = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    return coreChart.getStyles().candle.bar
+  })
   const selectType = async (name: string) => {
     await openSettings()
     const settings = page.locator('.klinecharts-pro-setting-modal-content')
@@ -639,6 +654,17 @@ test('applies transparency to candles, the area fill and the close-price line an
   }
   await openSettings()
   await expect(transparency).toHaveValue('0')
+  await expect(upColor).toHaveValue('#2dc08e')
+  await expect(downColor).toHaveValue('#f92855')
+  await upColor.fill('#315aba')
+  await expect.poll(async () => (await readPlotColors()).body).toEqual([49, 90, 186, 255])
+  await upTransparency.fill('100')
+  await expect.poll(async () => (await readPlotColors()).body[3]).toBe(0)
+  await upColor.fill('#15d4a7')
+  await upTransparency.fill('0')
+  await downColor.fill('#c28937')
+  await downTransparency.fill('50')
+  await expect.poll(readBarStyles).toMatchObject({ downColor: '#c2893780', downBorderColor: '#c2893780', downWickColor: '#c2893780' })
   await transparency.press('End')
   await expect.poll(async () => (await readPlotColors()).body[3]).toBe(0)
   await transparency.fill('50')
@@ -661,11 +687,19 @@ test('applies transparency to candles, the area fill and the close-price line an
   await page.setViewportSize({ width: 390, height: 844 })
   await openSettings()
   await expect(transparency).toHaveValue('50')
+  await expect(upColor).toHaveValue('#15d4a7')
+  await expect(downTransparency).toHaveValue('50')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.locator('.klinecharts-pro-modal').getByText('恢复默认', { exact: true }).click()
   await openSettings()
   await expect(transparency).toHaveValue('0')
+  await expect(upColor).toHaveValue('#2dc08e')
+  await expect(downColor).toHaveValue('#f92855')
+  await expect(downTransparency).toHaveValue('0')
   await transparency.fill('50')
+  await upColor.fill('#15d4a7')
+  await downColor.fill('#c28937')
+  await downTransparency.fill('50')
   await closeSettings()
   await page.setViewportSize({ width: 1280, height: 720 })
   await selectType('收盘价折线')
@@ -679,12 +713,16 @@ test('applies transparency to candles, the area fill and the close-price line an
   const download = page.waitForEvent('download')
   await panel.getByRole('button', { name: '导出应用配置', exact: true }).click()
   const archive = await (await download).path()
-  expect(JSON.parse(await readFile(archive!, 'utf8')).data.preferences).toMatchObject({ candleType: 'line', candleTransparency: 50 })
+  expect(JSON.parse(await readFile(archive!, 'utf8')).data.preferences).toMatchObject({
+    candleType: 'line', candleTransparency: 50, candleUpColor: '#15d4a7', candleDownColor: '#c2893780',
+  })
   await page.getByTestId('close-data-manager').click()
   await selectType('全实心')
   await expect.poll(readType).toBe('candle_solid')
   await openSettings()
   await transparency.press('Home')
+  await upColor.fill('#123456')
+  await downTransparency.fill('0')
   await closeSettings()
   await openDataManager()
   page.once('dialog', dialog => dialog.accept())
@@ -695,6 +733,9 @@ test('applies transparency to candles, the area fill and the close-price line an
   await expect.poll(readType).toBe('line')
   await openSettings()
   await expect(transparency).toHaveValue('50')
+  await expect(upColor).toHaveValue('#15d4a7')
+  await expect(downColor).toHaveValue('#c28937')
+  await expect(downTransparency).toHaveValue('50')
 })
 
 test('New York cash candles keep time slots and exclude pre-market volume from the opening hourly bar', async ({ page }) => {

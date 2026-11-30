@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js'
 import { validateDrawings, type ChartDrawing, type DrawingStore } from '../chart/drawings'
 import {
+  CANDLE_COLOR_KEYS, readCandleColor, validateCandleColor,
   CANDLE_TRANSPARENCY_KEY, readCandleTransparency, validateCandleTransparency,
   CANDLE_TYPE_KEY, readCandleType, validateCandleType, type ChartCandleType,
 } from '../chart/candle-preferences'
@@ -83,6 +84,8 @@ export type BackupKind =
 
 export interface BackupPreferences {
   candleType?: ChartCandleType
+  candleUpColor?: string
+  candleDownColor?: string
   candleTransparency?: number
   showCandleHoverDetails?: boolean
   binanceRestBaseUrl: string
@@ -218,6 +221,8 @@ function validatePreferences(value: unknown, currentIndicators?: ChartIndicatorP
     binanceRestBaseUrl,
     favoriteSymbols,
     ...(item.candleType === undefined ? {} : { candleType: validateCandleType(item.candleType) }),
+    ...(item.candleUpColor === undefined ? {} : { candleUpColor: validateCandleColor('up', item.candleUpColor) }),
+    ...(item.candleDownColor === undefined ? {} : { candleDownColor: validateCandleColor('down', item.candleDownColor) }),
     ...(item.candleTransparency === undefined ? {} : { candleTransparency: validateCandleTransparency(item.candleTransparency) }),
     ...(item.showCandleHoverDetails === undefined ? {} : { showCandleHoverDetails: validateShowCandleHoverDetails(item.showCandleHoverDetails) }),
     ...(item.pinnedPeriods === undefined ? {} : { pinnedPeriods: validatePinnedPeriods(item.pinnedPeriods) }),
@@ -967,6 +972,8 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
     priceSource: readPriceSource(storage),
     chartWindowSize: readChartWindowSize(storage),
     candleType: readCandleType(storage),
+    candleUpColor: readCandleColor('up', storage),
+    candleDownColor: readCandleColor('down', storage),
     candleTransparency: readCandleTransparency(storage),
     showCandleHoverDetails: readShowCandleHoverDetails(storage),
     workspace: loadWorkspacePreferences(storage),
@@ -1163,6 +1170,8 @@ export class WorkstationBackupService {
       chartWindowSize: CHART_WINDOW_SIZE_KEY,
       workspace: WORKSPACE_PREFERENCES_KEY,
       candleType: CANDLE_TYPE_KEY,
+      candleUpColor: CANDLE_COLOR_KEYS.up,
+      candleDownColor: CANDLE_COLOR_KEYS.down,
       candleTransparency: CANDLE_TRANSPARENCY_KEY,
       showCandleHoverDetails: SHOW_CANDLE_HOVER_DETAILS_KEY,
     } as const

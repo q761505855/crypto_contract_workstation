@@ -29,7 +29,11 @@ import {
 } from './pro-chart-adapter'
 import { SymbolPicker } from './SymbolPicker'
 import { PeriodSelector } from './PeriodSelector'
-import { DEFAULT_CANDLE_TRANSPARENCY, readCandleTransparency, saveCandleTransparency, saveCandleType } from './candle-preferences'
+import {
+  DEFAULT_CANDLE_COLORS, DEFAULT_CANDLE_TRANSPARENCY, readCandleColor,
+  readCandleTransparency, saveCandleColor, saveCandleTransparency, saveCandleType, type CandleDirection,
+} from './candle-preferences'
+import { ChartColorField } from './ChartColorField'
 import { DEFAULT_SHOW_CANDLE_HOVER_DETAILS, readShowCandleHoverDetails, saveShowCandleHoverDetails } from './candle-hover-preferences'
 import type { DrawingStore } from './drawings'
 import type { DrawingDraft, DrawingSelection } from './drawing-overlays'
@@ -171,6 +175,7 @@ export function ChartWorkspace({
   const [priceRangeAuto, setPriceRangeAuto] = useState(true)
   const [chartSettingsContainer, setChartSettingsContainer] = useState<HTMLElement | null>(null)
   const [candleTransparency, setCandleTransparency] = useState(readCandleTransparency)
+  const [candleColors, setCandleColors] = useState(() => ({ up: readCandleColor('up'), down: readCandleColor('down') }))
   const [showCandleHoverDetails, setShowCandleHoverDetails] = useState(readShowCandleHoverDetails)
   const changeCandleHoverDetails = useCallback((visible: boolean) => {
     if (!auxiliary) saveShowCandleHoverDetails(visible)
@@ -192,6 +197,14 @@ export function ChartWorkspace({
     setCandleTransparency(value)
     adapterRef.current?.setCandleTransparency?.(value)
   }, [auxiliary])
+  const applyCandleColor = useCallback((direction: CandleDirection, color: string) => {
+    setCandleColors(current => ({ ...current, [direction]: color }))
+    adapterRef.current?.setCandleColor?.(direction, color)
+  }, [])
+  const changeCandleColor = useCallback((direction: CandleDirection, color: string) => {
+    if (!auxiliary) saveCandleColor(direction, color)
+    applyCandleColor(direction, color)
+  }, [applyCandleColor, auxiliary])
   const symbolRef = useRef(symbol)
   const periodRef = useRef(period)
   const reloadKeyRef = useRef(reloadKey)
@@ -384,6 +397,16 @@ export function ChartWorkspace({
   }, [showCandleHoverDetails])
 
   useEffect(() => {
+    if (auxiliary) return
+    const restored = () => {
+      applyCandleColor('up', readCandleColor('up'))
+      applyCandleColor('down', readCandleColor('down'))
+    }
+    window.addEventListener(PREFERENCES_RESTORED, restored)
+    return () => window.removeEventListener(PREFERENCES_RESTORED, restored)
+  }, [applyCandleColor, auxiliary])
+
+  useEffect(() => {
     const host = hostRef.current
     if (!host) return
     const selector = '.klinecharts-pro-setting-modal-content'
@@ -398,6 +421,8 @@ export function ChartWorkspace({
       const target = event.target
       const button = target instanceof Element && target.closest('.button-container > button')
       if (button && button.closest('.klinecharts-pro-modal')?.querySelector(selector)) {
+        changeCandleColor('up', DEFAULT_CANDLE_COLORS.up)
+        changeCandleColor('down', DEFAULT_CANDLE_COLORS.down)
         changeCandleTransparency(DEFAULT_CANDLE_TRANSPARENCY)
         changeCandleHoverDetails(DEFAULT_SHOW_CANDLE_HOVER_DETAILS)
       }
@@ -409,7 +434,7 @@ export function ChartWorkspace({
       observer.disconnect()
       host.removeEventListener('click', restore, true)
     }
-  }, [changeCandleHoverDetails, changeCandleTransparency])
+  }, [changeCandleColor, changeCandleHoverDetails, changeCandleTransparency])
 
   useEffect(() => {
     const query = window.matchMedia?.('(max-width: 767px), (max-width: 1023px) and (max-height: 520px)')
@@ -789,6 +814,10 @@ export function ChartWorkspace({
           <div className="chart-host" data-testid="chart-host" ref={hostRef} />
           {chartSettingsContainer && createPortal(
             <div className="chart-price-settings">
+              <ChartColorField className="chart-candle-color-setting" label="阳线颜色" value={candleColors.up}
+                onChange={color => changeCandleColor('up', color)} />
+              <ChartColorField className="chart-candle-color-setting" label="阴线颜色" value={candleColors.down}
+                onChange={color => changeCandleColor('down', color)} />
               <label className="chart-candle-transparency-setting">
                 <span>K 线透明度</span>
                 <input type="range" min="0" max="100" value={candleTransparency} aria-valuetext={`${candleTransparency}%`}

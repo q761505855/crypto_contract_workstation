@@ -60,6 +60,16 @@ describe('automatic configuration sync', () => {
     expect(s.writes).toHaveLength(0)
     expect(s.auto.getStatus().phase).toBe('synced')
   })
+  it('merges changes to different candle colors and reports conflicts within a direction', () => {
+    const before = { ...base, candleUpColor: '#2dc08e', candleDownColor: '#f92855' }
+    const local = { ...before, candleUpColor: '#ff880000' }
+    expect(mergeConfig(before, local, { ...before, candleDownColor: '#7722ff80' })).toEqual({
+      preferences: { ...local, candleDownColor: '#7722ff80' }, conflicts: [],
+    })
+    const remote = { ...before, candleUpColor: '#0088ff80' }
+    expect(mergeConfig(before, local, remote)).toEqual({ preferences: local, conflicts: ['candleUpColor'] })
+    expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
+  })
   it('keeps each captured window size together when both devices edit it', () => {
     const before = { ...base, chartWindowSize: { width: 1100, height: 760 } }
     const local = { ...base, chartWindowSize: { width: 900, height: 760 } }

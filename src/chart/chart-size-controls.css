@@ -189,6 +189,7 @@
 }
 
 .chart-host .chart-hover-details-setting,
+.chart-host .chart-candle-color-setting,
 .chart-host .chart-candle-transparency-setting {
   display: flex;
   align-items: center;
@@ -202,6 +203,18 @@
   border-radius: 6px;
   text-align: left;
 }
+
+.chart-candle-color-setting > span { flex-shrink: 0; }
+.chart-candle-color-setting input {
+  height: 28px;
+  padding: 2px 5px;
+  color: inherit;
+  border: 1px solid var(--klinecharts-pro-border-color);
+  border-radius: 4px;
+  background: transparent;
+}
+.chart-candle-color-setting input[type=color] { cursor: pointer; }
+.chart-candle-color-setting input[type=number] { text-align: right; }
 
 .chart-candle-transparency-setting input {
   flex: 1;

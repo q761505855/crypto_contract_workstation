@@ -6,7 +6,7 @@ import type {
 } from '@klinecharts/pro'
 import type { ChartIndicatorPreferences } from './indicator-preferences'
 import type { CandleType, TooltipShowRule } from 'klinecharts'
-import { readCandleTransparency, readCandleType } from './candle-preferences'
+import { readCandleColor, readCandleTransparency, readCandleType, type CandleDirection } from './candle-preferences'
 import { CTRADER_TIMEFRAMES } from '../market-data/intervals'
 
 export const DEFAULT_SYMBOL: SymbolInfo = Object.freeze({
@@ -69,6 +69,12 @@ export const DEFAULT_CHART_TIMEZONE = 'Asia/Shanghai'
 export const DEFAULT_MAIN_INDICATORS = Object.freeze(['MA'])
 export const DEFAULT_SUB_INDICATORS = Object.freeze(['VOL', 'MACD'])
 
+export function candleBarColor(direction: CandleDirection, color: string) {
+  return direction === 'up'
+    ? { upColor: color, upBorderColor: color, upWickColor: color }
+    : { downColor: color, downBorderColor: color, downWickColor: color }
+}
+
 export function createChartOptions(
   container: HTMLElement,
   datafeed: Datafeed,
@@ -84,6 +90,10 @@ export function createChartOptions(
       candle: {
         type: readCandleType() as CandleType,
         transparency: readCandleTransparency(),
+        bar: {
+          ...candleBarColor('up', readCandleColor('up')),
+          ...candleBarColor('down', readCandleColor('down')),
+        },
         tooltip: { showRule: 'none' as TooltipShowRule, offsetLeft: 24, offsetTop: 26 },
       },
       indicator: { tooltip: { offsetLeft: 24 } },

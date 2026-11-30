@@ -5,11 +5,11 @@ import { PIVOTS_DEFAULT_PARAMS, pivotSettings, validatePivotParams } from './piv
 
 describe('chart colors and RSI levels', () => {
   it('accepts legacy colors, alpha hex, bounded rgba and full transparency', () => {
-    for (const color of ['#112233', '#11223300', '#aabbcc80', 'rgba(22, 119, 255, 0.15)', 'transparent']) {
+    for (const color of ['#112233', '#11223300', '#aabbcc80', 'rgba(22, 119, 255, 0.15)', 'RGBA(22, 119, 255, 0.15)', 'transparent']) {
       expect(isChartColor(color)).toBe(true)
       expect(() => validateStyleColors({ lines: [{ color, size: 0 }] })).not.toThrow()
     }
-    for (const color of [null, false, 0, '#1122330', 'red', 'rgba(300, 0, 0, 1)', 'rgba(0, 0, 0, -1)', 'rgba(0,0,0,2)']) {
+    for (const color of [null, false, 0, '#1122330', 'red', 'rgba(300, 0, 0, 1)', 'rgba(0, 0, 0, -1)', 'rgba(0,0,0,2)', 'RGBA(0,0,0)']) {
       expect(isChartColor(color)).toBe(false)
       expect(() => validateStyleColors({ bars: [{ positiveColor: color }] })).toThrow(/color/i)
     }

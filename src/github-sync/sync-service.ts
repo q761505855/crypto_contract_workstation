@@ -322,7 +322,7 @@ export class GitHubSyncService {
       const value = parseJson(file.bytes, entry.path) as Record<string, unknown> | null
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) throw new Error(`${entry.path} 格式无效`)
       if (entry.path === 'config/favorites.json') preferences.favoriteSymbols = value.favoriteSymbols
-      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'showTradeOverlays', 'chartWindowSize']) {
+      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'showTradeOverlays', 'chartWindowSize']) {
         if (value[key] !== undefined) preferences[key] = value[key]
       }
     }
@@ -670,6 +670,8 @@ export class GitHubSyncService {
           pinnedPeriods?: unknown
           workspace?: unknown
           candleType?: unknown
+          candleUpColor?: unknown
+          candleDownColor?: unknown
           candleTransparency?: unknown
           showCandleHoverDetails?: unknown
           replayStepPeriod?: unknown
@@ -685,6 +687,12 @@ export class GitHubSyncService {
         preferences.binanceRestBaseUrl = value.binanceRestBaseUrl
         if (value.candleType !== undefined) {
           preferences.candleType = value.candleType as BackupPreferences['candleType']
+        }
+        if (value.candleUpColor !== undefined) {
+          preferences.candleUpColor = value.candleUpColor as BackupPreferences['candleUpColor']
+        }
+        if (value.candleDownColor !== undefined) {
+          preferences.candleDownColor = value.candleDownColor as BackupPreferences['candleDownColor']
         }
         if (value.candleTransparency !== undefined) {
           preferences.candleTransparency = value.candleTransparency as BackupPreferences['candleTransparency']

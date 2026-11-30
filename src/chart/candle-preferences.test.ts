@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CANDLE_COLOR_KEYS, DEFAULT_CANDLE_COLORS, readCandleColor, saveCandleColor,
   CANDLE_TRANSPARENCY_KEY, readCandleTransparency, saveCandleTransparency,
   CANDLE_TYPE_KEY, CANDLE_TYPES, readCandleType, saveCandleType,
 } from './candle-preferences'
@@ -24,6 +25,23 @@ describe('candle type preferences', () => {
     expect(readCandleType(storage)).toBe('candle_solid')
     expect(() => saveCandleType(value as never, storage)).toThrow(/candleType/)
     expect(values.get(CANDLE_TYPE_KEY)).toBe(JSON.stringify(value))
+  })
+})
+
+describe('candle color preferences', () => {
+  it('persists the directions independently and falls back for damaged local color', () => {
+    const values = new Map<string, string>()
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+    expect(readCandleColor('up', storage)).toBe(DEFAULT_CANDLE_COLORS.up)
+    expect(readCandleColor('down', storage)).toBe(DEFAULT_CANDLE_COLORS.down)
+    saveCandleColor('up', '#d66affa0', storage)
+    saveCandleColor('down', '#8f42ff00', storage)
+    expect(readCandleColor('up', storage)).toBe('#d66affa0')
+    expect(readCandleColor('down', storage)).toBe('#8f42ff00')
+    expect(() => saveCandleColor('up', '', storage)).toThrow(/candleUpColor/)
+    expect(readCandleColor('up', storage)).toBe('#d66affa0')
+    values.set(CANDLE_COLOR_KEYS.down, 'null')
+    expect(readCandleColor('down', storage)).toBe(DEFAULT_CANDLE_COLORS.down)
   })
 })
 

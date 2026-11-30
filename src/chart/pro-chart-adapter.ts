@@ -44,7 +44,8 @@ import { MARKET_SESSIONS, isMarketSessionTimeframe, marketSessionForecast, marke
 import { marketSessionStyles } from './market-session-styles'
 import { readChartHistory } from '../market-data/indicator-history'
 import { replayConfirmedUntil, replayVisibleUntil, type ReplayContext } from '../replay/models'
-import { validateCandleType, type ChartCandleType } from './candle-preferences'
+import { validateCandleType, type CandleDirection, type ChartCandleType } from './candle-preferences'
+import { candleBarColor } from './chart-config'
 import {
   registerSimulationPriceLine, SIMULATION_BUY_COLOR, SIMULATION_SELL_COLOR,
   SIMULATION_PRICE_LINE, SIMULATION_TRADE_LABEL, type SimulationTradeLabel,
@@ -137,6 +138,7 @@ export interface ChartAdapterPort {
   setTimezone(timezone: string): void
   getCandleType?(): ChartCandleType
   setCandleTransparency?(transparency: number): void
+  setCandleColor?(direction: CandleDirection, color: string): void
   getIndicatorPreferences?(): ChartIndicatorPreferences
   applyIndicatorPreferences?(preferences: ChartIndicatorPreferences): void
   getRightmostVisibleCandleTime?(): number | null
@@ -566,6 +568,10 @@ export class ProChartAdapter implements ChartAdapterPort {
     const chart = this.requireCoreChart()
     if (chart.getStyles().candle.transparency === transparency) return
     chart.setStyles({ candle: { transparency } })
+  }
+
+  setCandleColor(direction: CandleDirection, color: string): void {
+    this.requireCoreChart().setStyles({ candle: { bar: candleBarColor(direction, color) } })
   }
 
   setSymbol(symbol: SymbolInfo): void {

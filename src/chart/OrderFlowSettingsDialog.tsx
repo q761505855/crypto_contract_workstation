@@ -1,10 +1,10 @@
-import { createChartColorPicker } from '@klinecharts/pro'
-import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
 import { bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, validateOrderFlowPreferences, volumeProfileColorFields, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
 import { candleProfileTitle, cvdTitle, footprintTitle, visibleProfileTitle } from './order-flow-indicators'
 import { bigTradesTitle } from './order-flow-renderers'
+import { ChartColorField } from './ChartColorField'
 import './order-flow-settings.css'
 
 const titles: Record<OrderFlowGroup, string> = {
@@ -104,36 +104,6 @@ const visibility: Record<OrderFlowGroup, Readonly<Record<string, (values: Draft)
   },
 }
 
-function OrderFlowColorField({ label, value, onChange }: {
-  label: string
-  value: string
-  onChange(value: string): void
-}) {
-  const host = useRef<HTMLDivElement>(null)
-  const picker = useRef<ReturnType<typeof createChartColorPicker> | null>(null)
-  const latest = useRef({ value, onChange })
-  latest.current = { value, onChange }
-
-  useLayoutEffect(() => {
-    const control = createChartColorPicker(label, latest.current.value, color => latest.current.onChange(color))
-    host.current?.append(control)
-    picker.current = control
-    return () => {
-      control.remove()
-      picker.current = null
-    }
-  }, [label])
-
-  useLayoutEffect(() => {
-    if (picker.current) picker.current.value = value
-  }, [value])
-
-  return <div className="order-flow-color-field">
-    <span>{label}</span>
-    <div ref={host} />
-  </div>
-}
-
 export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClose, onSave }: {
   group: OrderFlowGroup
   preferences?: OrderFlowPreferences
@@ -197,7 +167,7 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
     const value = values[key]
     const cmeThreshold = cme && key === 'thresholdUnit'
     if (field.kind === 'color') {
-      return <OrderFlowColorField key={key} label={field.label} value={String(value)} onChange={setValue} />
+      return <ChartColorField key={key} className="order-flow-color-field" label={field.label} value={String(value)} onChange={setValue} />
     }
     return <label key={key} className={field.kind === 'boolean' ? 'order-flow-toggle' : undefined}>
       <span>{field.label}</span>

@@ -71,6 +71,8 @@ function backup(): BackupEnvelope {
   // Required ensures newly introduced configuration fields need archive coverage.
   const preferences: Required<BackupPreferences> = {
     candleType: 'new_york_cash',
+    candleUpColor: '#19aaff80',
+    candleDownColor: '#ffad3500',
     candleTransparency: 37,
     showCandleHoverDetails: false,
     binanceRestBaseUrl: 'https://fapi.binance.com',
@@ -505,6 +507,15 @@ describe('GitHubSyncService', () => {
     sourceStorage.setItem('chart.candleType.v1', JSON.stringify(complete.candleType))
     sourceStorage.setItem('chart.candleTransparency.v1', JSON.stringify(complete.candleTransparency))
 
+    sourceStorage.setItem('chart.candleUpColor.v1', '"#aabbcc"')
+    await source.upload(client(remote), 'stop', selection)
+    expect((await target.readConfig(client(remote))).preferences).toEqual({ ...complete, candleUpColor: '#aabbcc' })
+    sourceStorage.setItem('chart.candleUpColor.v1', JSON.stringify(complete.candleUpColor))
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+    expect((await targetBackups.exportPreferences()).data.preferences).toEqual(complete)
+
     const changed = {
       schemaVersion: 1,
       panels: { account: false, order: false, dock: false, replay: false, status: false },
@@ -529,6 +540,8 @@ describe('GitHubSyncService', () => {
     const legacy = JSON.parse(decoder.decode(remote.files.get('config/preferences.json')!.bytes))
     delete legacy.workspace
     delete legacy.candleType
+    delete legacy.candleUpColor
+    delete legacy.candleDownColor
     delete legacy.candleTransparency
     delete legacy.showCandleHoverDetails
     delete legacy.replayStepPeriod
@@ -541,6 +554,9 @@ describe('GitHubSyncService', () => {
     expect(JSON.parse(targetStorage.getItem('workspace.layout.v1')!)).toEqual(changed)
     expect(targetStorage.getItem('chart.candleType.v1')).toBe(JSON.stringify(complete.candleType))
     expect(targetStorage.getItem('chart.candleTransparency.v1')).toBe(JSON.stringify(complete.candleTransparency))
+    expect((await targetBackups.exportPreferences()).data.preferences).toMatchObject({
+      candleUpColor: complete.candleUpColor, candleDownColor: complete.candleDownColor,
+    })
     expect(targetStorage.getItem('chart.showCandleHoverDetails.v1')).toBe('false')
     expect(targetStorage.getItem('replay.stepPeriod.v1')).toBe('"1M"')
     expect(targetStorage.getItem('chart.showTradeOverlays.v1')).toBe('false')
@@ -549,6 +565,14 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
     const before = (await targetBackups.exportAll()).data
+    for (const field of ['candleUpColor', 'candleDownColor']) {
+      for (const color of [null, '', 0, '#abcz', 'rgba(0,0,0,2)']) {
+        await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', [field]: color })
+        await expect(target.readConfig(client(remote))).rejects.toThrow(field)
+        await expect(target.pull(client(remote))).rejects.toThrow(field)
+        expect((await targetBackups.exportAll()).data).toEqual(before)
+      }
+    }
     for (const candleTransparency of [null, '', false, '50', -1, 101, 50.5, {}, []]) {
       await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', candleTransparency })
       await expect(target.readConfig(client(remote))).rejects.toThrow(/candleTransparency/)
