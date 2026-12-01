@@ -24,6 +24,8 @@
 
 新建 Databento-CME 回放采用 NinjaTrader Free 的单边总手续费，包含佣金、交易所、NFA 和清算费用。每次开仓、加仓、减仓、平仓、止盈止损或强平成交，按实际成交张数以 USD 扣费。NQ 和 ES 每张单边 2.87 USD，MNQ 和 MES 每张单边 0.94 USD。未内置费率的品种可在「回放设置」填写券商每张的单边总手续费，留空时仅回放行情。费率随会话、完整 JSON 和 GitHub「会话与交易」保存，旧会话继续使用创建时的手续费规则。[NinjaTrader 官方费率](https://ninjatrader.com/pricing/commissions/)
 
+新建 NQ 和 MNQ 回放按每张每点分别 20 USD 和 2 USD 计算名义价值、盈亏和滑点成本。模拟保证金为名义价值除以模拟杠杆。旧会话沿用原计算口径，想用实际合约点值复盘时需新建会话。[CME 纳指期货规格](https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-futures.html)
+
 ### OKX
 
 OKX 模拟使用 USDT 逐仓双向持仓。市价单可按张数或保证金下单，合约面值、最小数量、数量／价格步长、市价单上限和持仓档位来自 OKX 公开接口。默认 10× 杠杆受品种上限约束，模拟市价吃单和强平费用按公开 Lv.1 吃单费率 0.05% 计，滑点可调。强平触发优先使用同周期 OKX 标记价格，成交价和区间内的成交顺序仍按 K 线估算。可查询的历史资金费按结算标记价计入逐仓保证金与账户流水。资金费率公开历史约三个月，缺少数据时界面提示。 [OKX API](https://www.okx.com/docs-v5/zh/) [OKX 合约手续费](https://www.okx.com/help/how-to-calculate-the-contract-transaction-fee) [OKX 资金费规则](https://www.okx.com/help/perps-funding-fee-mechanism)

@@ -1,10 +1,12 @@
 import Decimal from 'decimal.js'
+import type { ReplayTradingConfig } from '../replay/models'
 import { quoteToAccount } from './ctrader-trading'
 import { tradingCommission, type CommissionConfig } from './trading-commission'
 import type { PositionSide, SimulationPosition } from './models'
 
 export type RiskPriceTarget = 'take-profit' | 'stop-loss'
 export type RiskInputMode = 'price' | 'percent'
+export type RiskPnlConfig = CommissionConfig & Pick<ReplayTradingConfig, 'cmeContractMultiplier'>
 
 function riskDirection(side: PositionSide, target: RiskPriceTarget): number {
   return (side === 'long') === (target === 'take-profit') ? 1 : -1
@@ -26,10 +28,10 @@ export function riskPricePercent(price: Decimal, position: SimulationPosition, t
   return price.div(position.entryPrice).minus(1).mul(100 * riskDirection(position.side, target)).toString()
 }
 
-export function estimateRiskPnl(position: SimulationPosition, price: Decimal, config: CommissionConfig): Decimal {
+export function estimateRiskPnl(position: SimulationPosition, price: Decimal, config: RiskPnlConfig): Decimal {
   const direction = position.side === 'long' ? 1 : -1
   const quantity = new Decimal(position.quantity)
-  const pnl = price.minus(position.entryPrice).mul(direction).mul(quantity)
+  const pnl = price.minus(position.entryPrice).mul(direction).mul(quantity).mul(config.cmeContractMultiplier ?? 1)
   const fee = tradingCommission(config, quantity, price)
   const terms = config.ctrader
   if (terms) {

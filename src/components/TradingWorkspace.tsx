@@ -3,9 +3,9 @@ import Decimal from 'decimal.js'
 import { formatDisplayTime } from '../format-display-time'
 import { displayAmount, displayRate as rate } from '../format-amount'
 import type { ReplaySession } from '../replay/models'
-import type { CommissionConfig } from '../simulation/trading-commission'
+import { cmeContractMultiplier } from '../simulation/cme-fees'
 import type { PositionSide, OrderPreview, SimulationPosition, SimulationState } from '../simulation/models'
-import { estimateRiskPnl, riskPricePercent, riskTriggerPrice, type RiskInputMode, type RiskPriceTarget } from '../simulation/risk-price'
+import { estimateRiskPnl, riskPricePercent, riskTriggerPrice, type RiskInputMode, type RiskPnlConfig, type RiskPriceTarget } from '../simulation/risk-price'
 import type { SimulationController } from '../simulation/useSimulationController'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { PanelToggle } from './PanelToggle'
@@ -54,6 +54,7 @@ export function SimulationOrder({ session, simulation, requestedSide, onClose }:
   const terms = session?.tradingConfig.ctrader
   const okx = session?.tradingConfig.okx
   const cmeFee = session?.tradingConfig.cmeFeePerContractSide
+  const multiplier = session?.tradingConfig.cmeContractMultiplier
   const cme = cmeFee !== undefined
   const currency = cme ? 'USD' : terms?.accountCurrency ?? session?.symbol.priceCurrency ?? ''
   const minimumLots = cme ? '1' : okx?.minContracts ?? (terms ? new Decimal(terms.minQuantity).div(terms.lotSize).toString() : undefined)
@@ -73,6 +74,9 @@ export function SimulationOrder({ session, simulation, requestedSide, onClose }:
         <span>{state.symbol}</span>
         <span>{terms ? '模拟杠杆' : '逐仓'} · {state.config.leverage}×</span>
       </div>
+      {multiplier !== undefined ? <p className="muted-text">每张每点 {multiplier} USD</p>
+        : session.marketSource === 'databento-cme' && cmeContractMultiplier(state.symbol) !== undefined &&
+          <p className="muted-text">旧会话沿用每张每点 1 的计算口径。新建回放可使用合约乘数。</p>}
       <div className="segmented-control" aria-label="下单方向">{(['long', 'short'] as const).map(side => <button key={side} type="button" aria-pressed={direction === side} onClick={() => { setDirection(side); setPreview(null) }}>{side === 'long' ? '多' : '空'}</button>)}</div>
       <label className="panel-field">下单方式<select value={mode} onChange={event => {
         const next = event.target.value as typeof mode
@@ -89,6 +93,7 @@ export function SimulationOrder({ session, simulation, requestedSide, onClose }:
         okx ? ['预计张数', new Decimal(preview.quantity).div(okx.contractValue).toString()]
           : terms ? ['预计手数', new Decimal(preview.quantity).div(terms.lotSize).toString()] : [cme ? '预计张数' : '预计数量', preview.quantity],
         ['预计成交价', preview.fillPrice], ['所需保证金', preview.requiredMargin],
+        ...(multiplier === undefined ? [] : [['名义价值', `${preview.notional} USD`]]),
         cme ? ['手续费', `${preview.fee} USD`] : ['佣金', preview.fee],
         ...(terms ? [] : [['预估强平价', preview.estimatedLiquidationPrice]]),
       ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>}
@@ -103,7 +108,7 @@ export type TradingTab = 'positions' | 'trades' | 'stats' | 'ledger'
 function RiskEditor({ position, simulation, config, precision, currency }: {
   position: SimulationPosition
   simulation: SimulationController
-  config: CommissionConfig
+  config: RiskPnlConfig
   precision: number
   currency: string
 }) {

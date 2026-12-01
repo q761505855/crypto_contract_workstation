@@ -33,6 +33,8 @@ export interface ReplayTradingConfig {
   okx?: OkxTradingTerms
   /** USD per contract per side. Null marks a replay with no fee available for trading. */
   cmeFeePerContractSide?: string | null
+  /** USD per quoted point per contract. Legacy sessions omit this snapshot. */
+  cmeContractMultiplier?: number
 }
 
 export type ReplayOrderSettings = Pick<ReplayTradingConfig, 'leverage' | 'slippageRate'>

@@ -14,10 +14,26 @@ const FEES = new Map(Object.entries({
   MBT: '1.74', MET: '0.69',
 }))
 
-export function defaultCmeFeePerContractSide(ticker: string): string | null {
+const CONTRACT_MULTIPLIERS = new Map([['NQ', 20], ['MNQ', 2]])
+
+function cmeProductRoot(ticker: string): string {
   const symbol = ticker.toUpperCase()
-  const root = symbol.endsWith('.FUT') ? symbol.slice(0, -4) : symbol.replace(/[FGHJKMNQUVXZ]\d{1,4}$/, '')
-  return FEES.get(symbol) ?? FEES.get(root) ?? null
+  return symbol.endsWith('.FUT') ? symbol.slice(0, -4) : symbol.replace(/[FGHJKMNQUVXZ]\d{1,4}$/, '')
+}
+
+export function defaultCmeFeePerContractSide(ticker: string): string | null {
+  return FEES.get(ticker.toUpperCase()) ?? FEES.get(cmeProductRoot(ticker)) ?? null
+}
+
+export function cmeContractMultiplier(ticker: string): number | undefined {
+  return CONTRACT_MULTIPLIERS.get(cmeProductRoot(ticker))
+}
+
+export function validateCmeContractMultiplier(value: unknown, ticker?: string): asserts value is number | undefined {
+  if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 ||
+      (ticker !== undefined && value !== cmeContractMultiplier(ticker)))) {
+    throw new Error('CME 合约乘数无效或与回放品种不符')
+  }
 }
 
 export function isCmeFeePerContractSide(value: unknown): value is string {

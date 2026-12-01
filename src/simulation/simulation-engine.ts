@@ -2,7 +2,7 @@ import Decimal from 'decimal.js'
 import type { MarketCandle } from '../market-data/models'
 import type { ReplayOrderSettings, ReplaySession, ReplayTradingConfig } from '../replay/models'
 import { cTraderLeverage, cTraderMargin, cTraderSwap, cTraderTotalMargin, quoteToAccount, sameCTraderTradingTerms, validateCTraderTradingTerms } from './ctrader-trading'
-import { validateCmeFeePerContractSide } from './cme-fees'
+import { validateCmeContractMultiplier, validateCmeFeePerContractSide } from './cme-fees'
 import { tradingCommission } from './trading-commission'
 import { okxMaximumLeverage, okxRiskTier, sameOkxTradingTerms, validateOkxTradingTerms, type OkxReplayRisk } from './okx-trading'
 import { isAdjustableLeverage, MAX_ADJUSTABLE_LEVERAGE, minimumContractLeverage, normalizeSimulationStatePrices } from './models'
@@ -90,6 +90,10 @@ export function validateSimulationConfig(
   const liquidationFeeRate = nonNegative(config.liquidationFeeRate, '强平费用率')
   const cmeFee = config.cmeFeePerContractSide
   validateCmeFeePerContractSide(cmeFee)
+  validateCmeContractMultiplier(config.cmeContractMultiplier)
+  if (config.cmeContractMultiplier !== undefined && cmeFee === undefined) {
+    throw new Error('CME 合约乘数要求 CME 手续费规格')
+  }
   if (cmeFee !== undefined && (config.ctrader !== undefined || config.okx !== undefined ||
       !feeRate.isZero() || !liquidationFeeRate.isZero())) {
     throw new Error('CME 每张单边手续费规格无效')
@@ -147,6 +151,7 @@ export class SimulationEngine {
     now: () => number = Date.now,
   ): SimulationEngine {
     validateSimulationConfig(session.tradingConfig)
+    validateCmeContractMultiplier(session.tradingConfig.cmeContractMultiplier, session.symbol.ticker)
     const initial = positive(
       session.tradingConfig.initialBalance,
       '初始资金',
@@ -215,6 +220,10 @@ export class SimulationEngine {
     if (state.config.cmeFeePerContractSide !== session.tradingConfig.cmeFeePerContractSide) {
       throw new Error('模拟交易状态与回放会话的 CME 手续费不匹配')
     }
+    if (state.config.cmeContractMultiplier !== session.tradingConfig.cmeContractMultiplier) {
+      throw new Error('模拟交易状态与回放会话的 CME 合约乘数不匹配')
+    }
+    validateCmeContractMultiplier(state.config.cmeContractMultiplier, session.symbol.ticker)
     return new SimulationEngine(
       state,
       {
@@ -521,7 +530,8 @@ export class SimulationEngine {
 
   private settlement(value: Decimal, price: Decimal): Decimal {
     const terms = this.state.config.ctrader
-    return terms ? quoteToAccount(terms, value, price) : value
+    const multiplier = this.state.config.cmeContractMultiplier
+    return terms ? quoteToAccount(terms, value, price) : multiplier === undefined ? value : value.mul(multiplier)
   }
 
   private requireProtectionDistance(kind: 'stopLoss' | 'takeProfit', price: Decimal, reference: Decimal): void {
@@ -827,17 +837,18 @@ export class SimulationEngine {
     if (hasMargin === hasQuantity) {
       throw new Error('保证金金额和仓位数量必须且只能填写一项')
     }
+    const notionalPerUnit = this.settlement(fillPrice, fillPrice)
     if (hasMargin) {
       const requestedMargin = positive(size.margin!, '保证金金额')
       const quantity = this.roundQuantity(
-        requestedMargin.mul(this.state.config.leverage).div(fillPrice),
+        requestedMargin.mul(this.state.config.leverage).div(notionalPerUnit),
       )
       if (quantity.lessThanOrEqualTo(0)) {
         throw new Error('按当前精度计算后的仓位数量为 0')
       }
       return {
         quantity,
-        margin: quantity.mul(fillPrice).div(this.state.config.leverage),
+        margin: quantity.mul(notionalPerUnit).div(this.state.config.leverage),
       }
     }
     const requested = positive(size.quantity!, '仓位数量')
@@ -848,7 +859,7 @@ export class SimulationEngine {
     }
     return {
       quantity,
-      margin: quantity.mul(fillPrice).div(this.state.config.leverage),
+      margin: quantity.mul(notionalPerUnit).div(this.state.config.leverage),
     }
   }
 
@@ -941,12 +952,8 @@ export class SimulationEngine {
       this.closeQuantity(position, quantity, exitPrice, timestamp, action, reason, false)
       return
     }
-    const entry = decimal(position.entryPrice, '开仓均价')
-    const realized =
-      position.side === 'long'
-        ? exitPrice.minus(entry).mul(quantity)
-        : entry.minus(exitPrice).mul(quantity)
-    const notional = exitPrice.mul(quantity)
+    const realized = this.positionPnl(position, exitPrice, quantity, true)
+    const notional = this.settlement(exitPrice.mul(quantity), exitPrice)
     const fee =
       action === 'liquidation' && this.state.config.cmeFeePerContractSide === undefined
         ? ZERO
@@ -975,7 +982,7 @@ export class SimulationEngine {
       price: exitPrice,
       fee,
       liquidationFee,
-      slippage: exitPrice.minus(triggerPrice).abs().mul(quantity),
+      slippage: this.settlement(exitPrice.minus(triggerPrice).abs().mul(quantity), exitPrice),
       realizedPnl: realized,
       reason,
     })
@@ -1178,19 +1185,20 @@ export class SimulationEngine {
       '强平费用率',
     )
     const rates = maintenance.plus(liquidationFee)
+    const exposure = quantity.mul(this.state.config.cmeContractMultiplier ?? 1)
     if (side === 'long') {
       return Decimal.max(
         ZERO,
-        quantity
+        exposure
           .mul(entryPrice)
           .minus(isolatedMargin)
-          .div(quantity.mul(Decimal.sub(1, rates))),
+          .div(exposure.mul(Decimal.sub(1, rates))),
       )
     }
-    return quantity
+    return exposure
       .mul(entryPrice)
       .plus(isolatedMargin)
-      .div(quantity.mul(Decimal.add(1, rates)))
+      .div(exposure.mul(Decimal.add(1, rates)))
   }
 
   private maintenanceRate(quantity: Decimal): string {

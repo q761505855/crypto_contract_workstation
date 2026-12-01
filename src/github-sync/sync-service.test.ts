@@ -631,7 +631,7 @@ describe('GitHubSyncService', () => {
     }
   })
 
-  it('preserves Databento details, archive dates and fees in GitHub session sync', async () => {
+  it('preserves Databento details, archive dates, fees and contract multipliers in GitHub session sync', async () => {
     const sourceDb = `cme-cloud-${crypto.randomUUID()}`
     const storage = { getItem: () => null, setItem: () => undefined }
     const source = new GitHubSyncService(new WorkstationBackupService(sourceDb, storage))
@@ -642,7 +642,7 @@ describe('GitHubSyncService', () => {
     const original = ReplayEngine.create({ symbol, period: SUPPORTED_PERIODS[0], startTime: 0, endTime: 60_000 }, [row], { buffered: true }).snapshot()
     const replay: ReplaySession = { ...original, marketSource: 'databento-cme', cursorTimeframe: '1m', visibleUntil: 60_000, hasTrades: true,
       name: 'NQ 逐笔复盘', notes: '', archiveDays: ['1970-01-01'],
-      tradingConfig: { ...original.tradingConfig, feeRate: '0', liquidationFeeRate: '0', cmeFeePerContractSide: '2.87' } }
+      tradingConfig: { ...original.tradingConfig, feeRate: '0', liquidationFeeRate: '0', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 } }
     await new IndexedDbReplaySessionStore(sourceDb).put(replay)
     const engine = SimulationEngine.create(replay)
     engine.open('long', { quantity: '1' }, row)

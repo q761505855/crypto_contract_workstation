@@ -53,7 +53,7 @@ import { isCTraderReplayStepPeriod, isFineStepPeriod, SECOND_STEP_MS, type Repla
 import { validateSimulationConfig } from '../simulation/simulation-engine'
 import { sameCTraderTradingTerms, validateCTraderTradingTerms } from '../simulation/ctrader-trading'
 import { sameOkxTradingTerms, validateOkxTradingTerms } from '../simulation/okx-trading'
-import { validateCmeFeePerContractSide } from '../simulation/cme-fees'
+import { validateCmeContractMultiplier, validateCmeFeePerContractSide } from '../simulation/cme-fees'
 import type {
   SimulationLedgerEntry,
   SimulationState,
@@ -456,7 +456,9 @@ function validateSession(value: unknown, index: number): ReplaySession {
   const ctrader = tradingConfig.ctrader
   const okx = tradingConfig.okx
   const cmeFeePerContractSide = tradingConfig.cmeFeePerContractSide
+  const cmeContractMultiplier = tradingConfig.cmeContractMultiplier
   validateCmeFeePerContractSide(cmeFeePerContractSide)
+  validateCmeContractMultiplier(cmeContractMultiplier, ticker)
   if (cmeFeePerContractSide !== undefined && !cmeSource) throw new Error('CME 手续费要求 Databento-CME 会话')
   if (okxSource) validateOkxTradingTerms(okx)
   else if (okx !== undefined) throw new Error(`${field}.tradingConfig.okx 要求 OKX 会话`)
@@ -497,6 +499,7 @@ function validateSession(value: unknown, index: number): ReplaySession {
     ...(ctrader === undefined ? {} : { ctrader }),
     ...(okx === undefined ? {} : { okx }),
     ...(cmeFeePerContractSide === undefined ? {} : { cmeFeePerContractSide }),
+    ...(cmeContractMultiplier === undefined ? {} : { cmeContractMultiplier }),
   }
   validateSimulationConfig(config)
   if (
@@ -650,7 +653,7 @@ function validateSimulation(
     throw new Error(`${field}.schemaVersion 不受支持`)
   }
   const sessionId = stringValue(item.sessionId, `${field}.sessionId`)
-  stringValue(item.symbol, `${field}.symbol`)
+  const symbol = stringValue(item.symbol, `${field}.symbol`)
   const account = record(item.account, `${field}.account`)
   ACCOUNT_DECIMALS.forEach((name) =>
     decimalValue(account[name], `${field}.account.${name}`),
@@ -659,7 +662,9 @@ function validateSimulation(
   const ctrader = config.ctrader
   const okx = config.okx
   const cmeFeePerContractSide = config.cmeFeePerContractSide
+  const cmeContractMultiplier = config.cmeContractMultiplier
   validateCmeFeePerContractSide(cmeFeePerContractSide)
+  validateCmeContractMultiplier(cmeContractMultiplier, symbol)
   if (ctrader !== undefined) validateCTraderTradingTerms(ctrader)
   if (okx !== undefined) validateOkxTradingTerms(okx)
   validateSimulationConfig({
@@ -692,6 +697,7 @@ function validateSimulation(
     ...(ctrader === undefined ? {} : { ctrader }),
     ...(okx === undefined ? {} : { okx }),
     ...(cmeFeePerContractSide === undefined ? {} : { cmeFeePerContractSide }),
+    ...(cmeContractMultiplier === undefined ? {} : { cmeContractMultiplier }),
   })
   const trades = arrayValue(item.trades, `${field}.trades`).map(
     (trade, tradeIndex) =>
@@ -934,6 +940,9 @@ export function validateBackupEnvelope(value: unknown, currentIndicators?: Chart
     }
     if (session.tradingConfig.cmeFeePerContractSide !== simulation.config.cmeFeePerContractSide) {
       throw new Error('回放会话与模拟状态的 CME 手续费不一致')
+    }
+    if (session.tradingConfig.cmeContractMultiplier !== simulation.config.cmeContractMultiplier) {
+      throw new Error('回放会话与模拟状态的 CME 合约乘数不一致')
     }
     const cmeFee = simulation.config.cmeFeePerContractSide
     if (cmeFee !== undefined) {

@@ -13,7 +13,7 @@ import { validateReplayStepPeriod } from '../replay/step-preferences'
 import { FINE_STEP_PERIODS, isCTraderReplayStepPeriod, isFineStepPeriod, type ReplayStepPeriod } from '../replay/step-periods'
 import { cTraderLeverage, type CTraderTradingTerms } from '../simulation/ctrader-trading'
 import { OKX_SIMULATION_TAKER_FEE, okxMaximumLeverage, type ReplayTradingTerms as TradingTerms } from '../simulation/okx-trading'
-import { defaultCmeFeePerContractSide, isCmeFeePerContractSide } from '../simulation/cme-fees'
+import { cmeContractMultiplier, defaultCmeFeePerContractSide, isCmeFeePerContractSide } from '../simulation/cme-fees'
 import { MAX_ADJUSTABLE_LEVERAGE, minimumContractLeverage } from '../simulation/models'
 import type { SimulationController } from '../simulation/useSimulationController'
 import { WorkspaceDialog } from './WorkspaceDialog'
@@ -221,6 +221,7 @@ export function ReplayControls({
   const config = state?.config ?? session?.tradingConfig
   const displayedTerms = session === null ? terms : config?.okx ?? config?.ctrader
   const cme = priceSource === 'databento-cme'
+  const defaultCmeMultiplier = cme ? cmeContractMultiplier(ticker) : undefined
   const defaultCmeFee = cme ? defaultCmeFeePerContractSide(ticker) : null
   const needsCmeFee = cme && defaultCmeFee === null
   const validCmeFee = !needsCmeFee || cmeFeeDraft === '' || isCmeFeePerContractSide(cmeFeeDraft)
@@ -380,6 +381,9 @@ export function ReplayControls({
           />
         </label>
         {orderFields}
+        {defaultCmeMultiplier !== undefined && <p className="muted-text">
+          每张每点 {defaultCmeMultiplier} USD。模拟保证金按合约名义价值除以模拟杠杆计算。
+        </p>}
         {cme ? defaultCmeFee !== null
           ? <p className="muted-text">NinjaTrader Free 总手续费 {defaultCmeFee} USD / 张 / 单边</p>
           : <label className="panel-field">单边手续费（USD / 张）

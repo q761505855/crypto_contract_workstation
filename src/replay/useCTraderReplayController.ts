@@ -4,7 +4,7 @@ import { cTraderLeverage } from '../simulation/ctrader-trading'
 import { OKX_SIMULATION_TAKER_FEE, okxMaximumLeverage, type OkxReplayRisk, type ReplayTradingTerms } from '../simulation/okx-trading'
 import { validateSimulationConfig } from '../simulation/simulation-engine'
 import { cmeTradingBounds, cmeTradingDay } from '../market-data/databento/trading-day'
-import { defaultCmeFeePerContractSide } from '../simulation/cme-fees'
+import { cmeContractMultiplier, defaultCmeFeePerContractSide } from '../simulation/cme-fees'
 import type { ReplaySessionStore } from '../storage/replay-session-store'
 import { CTraderReplayBars, loadClosedReplayBars, type CTraderReplayMarket } from './ctrader-replay-bars'
 import { CTraderReplayTicks, type ReplayPriceCandle } from './ctrader-replay-ticks'
@@ -318,12 +318,14 @@ export function useCTraderReplayController(
         leverage: input.leverage ?? cTraderLeverage(terms),
         feeRate: '0', maintenanceMarginRate: '0', liquidationFeeRate: '0', ctrader: terms,
       }
+      const multiplier = source === 'databento-cme' ? cmeContractMultiplier(input.symbol.ticker) : undefined
       const tradingConfig = {
         initialBalance: input.initialBalance ?? DEFAULT_TRADING_CONFIG.initialBalance,
         slippageRate: input.slippageRate ?? '0', ...economics,
         ...(source === 'databento-cme' && {
           cmeFeePerContractSide: defaultCmeFeePerContractSide(input.symbol.ticker) ?? input.cmeFeePerContractSide ?? null,
         }),
+        ...(multiplier === undefined ? {} : { cmeContractMultiplier: multiplier }),
       }
       validateSimulationConfig(tradingConfig)
       signal.throwIfAborted()

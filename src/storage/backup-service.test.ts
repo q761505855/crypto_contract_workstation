@@ -407,14 +407,14 @@ it('round-trips Databento playback, details and local archive dates in session a
   }
 })
 
-it('round-trips CME session fees and rejects invalid or inconsistent fees before import', async () => {
+it('round-trips CME session fees and multipliers and validates both snapshots before import', async () => {
   const db = `cme-fees-${crypto.randomUUID()}`
   const source = new WorkstationBackupService(db, new MemoryPreferences())
   const target = new WorkstationBackupService(`${db}-restored`, new MemoryPreferences())
   const original = session()
   const replay: ReplaySession = { ...original, marketSource: 'databento-cme', cursorTimeframe: '1m', visibleUntil: 60_000,
     symbol: { exchange: 'CME', ticker: 'NQ.FUT', type: 'FUTURES', pricePrecision: 9, volumePrecision: 0 },
-    tradingConfig: { ...original.tradingConfig, liquidationFeeRate: '0', cmeFeePerContractSide: '2.87' } }
+    tradingConfig: { ...original.tradingConfig, liquidationFeeRate: '0', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 } }
   await new IndexedDbReplaySessionStore(db).put(replay)
   const engine = SimulationEngine.create(replay)
   engine.open('long', { quantity: '1' }, candle())
@@ -429,12 +429,18 @@ it('round-trips CME session fees and rejects invalid or inconsistent fees before
       await expect(target.import({ ...archive, data: { ...archive.data, sessions: [broken] } })).rejects.toThrow('CME')
       expect((await target.exportAll()).data).toEqual(before)
     }
+    for (const value of [0, -20, 2, '20', null, undefined]) {
+      const broken = { ...replay, tradingConfig: { ...replay.tradingConfig, cmeContractMultiplier: value } }
+      await expect(target.import({ ...archive, data: { ...archive.data, sessions: [broken] } })).rejects.toThrow('CME 合约乘数')
+      expect((await target.exportAll()).data).toEqual(before)
+    }
     const fractional = engine.snapshot()
     fractional.positions[0].quantity = '1.5'
     await expect(target.import({ ...archive, data: { ...archive.data, simulations: [fractional] } })).rejects.toThrow('CME')
     expect((await target.exportAll()).data).toEqual(before)
     for (const value of ['0', null]) {
-      const sessionWithoutTrades = { ...replay, hasTrades: false, tradingConfig: { ...replay.tradingConfig, cmeFeePerContractSide: value } }
+      const { cmeContractMultiplier: _multiplier, ...legacyConfig } = replay.tradingConfig
+      const sessionWithoutTrades = { ...replay, hasTrades: false, tradingConfig: { ...legacyConfig, cmeFeePerContractSide: value } }
       const state = SimulationEngine.create(sessionWithoutTrades).snapshot()
       await target.import({ ...archive, data: { ...archive.data, sessions: [sessionWithoutTrades], simulations: [state] } })
       expect((await target.exportSession(replay.id)).data).toMatchObject({ sessions: [sessionWithoutTrades], simulations: [state] })

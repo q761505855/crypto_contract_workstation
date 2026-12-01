@@ -6,7 +6,7 @@ import type { ReplaySession, ReplayTradingConfig } from '../replay/models'
 import { SimulationEngine } from './simulation-engine'
 import { normalizeSimulationStatePrices, type LegacySimulationState } from './models'
 import type { CTraderTradingTerms } from './ctrader-trading'
-import { defaultCmeFeePerContractSide } from './cme-fees'
+import { cmeContractMultiplier, defaultCmeFeePerContractSide } from './cme-fees'
 import { estimateRiskPnl } from './risk-price'
 
 const ZERO_FEE_CONFIG: ReplayTradingConfig = {
@@ -97,6 +97,40 @@ describe('Databento-CME trading fees', () => {
     expect(defaultCmeFeePerContractSide('MNQZ6')).toBe('0.94')
     expect(defaultCmeFeePerContractSide('6EH27')).toBe('3.09')
     expect(defaultCmeFeePerContractSide('NQZ6-NQH7')).toBeNull()
+    expect(cmeContractMultiplier('NQ.FUT')).toBe(20)
+    expect(cmeContractMultiplier('MNQZ6')).toBe(2)
+    expect(cmeContractMultiplier('NQZ6-NQH7')).toBeUndefined()
+  })
+
+  it('values a four-contract NQ short in USD and leaves fees per contract', () => {
+    const terms = { ...config, initialBalance: '250000', cmeContractMultiplier: 20 }
+    const multipliedReplay = { ...replay, tradingConfig: terms }
+    const engine = SimulationEngine.create(multipliedReplay)
+    const entry = candle(0, { close: '24565.50' })
+    expect(engine.previewOpen('short', { margin: '200000' }, entry.close)).toMatchObject({
+      quantity: '4', notional: '1965240', requiredMargin: '196524', fee: '11.48',
+      estimatedLiquidationPrice: '27022.05',
+    })
+    expect(engine.open('short', { quantity: '4' }, entry)).toMatchObject({ notional: '1965240', fee: '11.48' })
+    const restored = SimulationEngine.restore(engine.snapshot(), multipliedReplay)
+    restored.processCandle(candle(60_000, { close: '24566.50' }))
+    const open = restored.snapshot()
+    expect(open.positions[0]).toMatchObject({ quantity: '4', unrealizedPnl: '-80', notional: '1965320' })
+    expect(estimateRiskPnl(open.positions[0], new Decimal(24589), open.config).toString()).toBe('-1891.48')
+    restored.setStopLoss('short', '24589', 60_000)
+    expect(restored.processCandle(candle(120_000, { open: '24580', close: '24589' })).exitAction).toBe('stop_loss')
+    const closed = restored.snapshot()
+    expect(closed.trades.at(-1)).toMatchObject({ realizedPnl: '-1880', fee: '11.48', notional: '1967120' })
+    expect(closed.account).toMatchObject({ realizedPnl: '-1880', totalFees: '22.96', walletBalance: '248097.04' })
+  })
+
+  it('records MNQ slippage and manual close PnL at two dollars per point', () => {
+    const terms = { ...config, cmeFeePerContractSide: '0.94', cmeContractMultiplier: 2, slippageRate: '0.01' }
+    const engine = SimulationEngine.create({ ...replay, symbol: { ...replay.symbol, ticker: 'MNQH7' }, tradingConfig: terms })
+    expect(engine.open('long', { quantity: '1' }, candle(0))).toMatchObject({ price: '101', slippage: '2', fee: '0.94' })
+    expect(engine.closeAll('long', candle(60_000, { close: '110' }))).toMatchObject({
+      price: '108.9', slippage: '2.2', realizedPnl: '15.8', fee: '0.94',
+    })
   })
 
   it('charges each filled side and uses the same fee for previews, reductions and triggered exits', () => {
