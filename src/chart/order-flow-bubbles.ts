@@ -21,10 +21,10 @@ export function* filterTradeBubbles(points: Iterable<TradeBubble>, filter: Bubbl
 }
 
 export function selectVisibleTradeBubbles(bars: ReadonlyMap<number, TradeBar>, mode: BigTradeMode,
-  filter: BubbleFilter, maximumCount: number, prepared?: (bar: TradeBar) => readonly DisplayedTradeBubble[] | undefined) {
+  filter: BubbleFilter, maximumCount: number, prepared?: (bar: TradeBar, timestamp: number) => readonly DisplayedTradeBubble[] | undefined) {
   function* visible(): Iterable<[number, Iterable<DisplayedTradeBubble>]> {
     for (const [timestamp, bar] of bars) {
-      if (bar.firstPrice !== undefined) yield [timestamp, prepared?.(bar) ?? filteredTradeBubbles(bar, mode, filter)]
+      if (bar.firstPrice !== undefined) yield [timestamp, prepared?.(bar, timestamp) ?? filteredTradeBubbles(bar, mode, filter)]
     }
   }
   return limitTradeBubbles(visible(), maximumCount)

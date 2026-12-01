@@ -1,7 +1,7 @@
 import { CANDLE_TRADE_STRIDE, type OrderFlowTask, type OrderFlowTaskResult, type OrderFlowWorkerReply, type TradeColumns } from './order-flow-worker-tasks'
 import { TRADE_BUBBLE_MAX_GAP_US, type TradeBar } from './order-flow-bars'
 import type { BubbleResult, BubbleTask, FootprintTask } from './order-flow-worker-tasks'
-import { largestTradeAmounts, type DisplayedTradeBubble } from './order-flow-bubbles'
+import { filteredTradeBubbles, largestTradeAmounts, type DisplayedTradeBubble } from './order-flow-bubbles'
 import { footprintRowsFromLevels, mergeFootprintLevels } from './order-flow-metrics'
 import { reserveWorker, workerCapacity } from '../market-data/worker-capacity'
 
@@ -211,7 +211,9 @@ export async function parallelFootprint(bar: TradeBar, input: Omit<FootprintTask
   return footprintRowsFromLevels(mergeFootprintLevels(batches), input.settings, input.precision, targetRows)
 }
 
-export async function parallelBubbles(bar: TradeBar, input: Omit<BubbleTask, 'kind' | 'values' | 'eventTimes' | 'firstRow'>,
+type BubbleWorkerInput = Pick<BubbleTask, 'mode' | 'filter' | 'limit'>
+
+async function parallelBubbles(bar: TradeBar, input: BubbleWorkerInput,
   signal: AbortSignal): Promise<DisplayedTradeBubble[]> {
   const batches = await runCandleBatches(bar, input.mode === 'aggregate',
     (packed, firstRow) => ({ kind: 'bubbles', ...packed, firstRow, ...input }), signal)
@@ -275,5 +277,73 @@ export class CandleWorkerResults<Result> {
     this.retain(new Set())
     this.results = new WeakMap()
     this.version++
+  }
+}
+
+function isCandleTradePrefix(previous: TradeBar, current: TradeBar): boolean {
+  return previous.cursor <= current.cursor && previous.pointRanges.every((range, index, ranges) => {
+    const next = current.pointRanges[index]
+    return next?.points === range.points && next.from === range.from &&
+      (index === ranges.length - 1 ? next.until >= range.until : next.until === range.until)
+  })
+}
+
+export class BubbleWorkerResults {
+  private readonly workers: CandleWorkerResults<DisplayedTradeBubble[]>
+  private readonly snapshots = new Map<number, {
+    bar: TradeBar; key: string; pending: boolean; points?: DisplayedTradeBubble[]
+  }>()
+
+  constructor(changed: () => void) {
+    this.workers = new CandleWorkerResults(changed)
+  }
+
+  get version(): number { return this.workers.version }
+
+  get(timestamp: number, bar: TradeBar, key: string, input: BubbleWorkerInput, growing: boolean): readonly DisplayedTradeBubble[] | undefined {
+    const read = (snapshot: TradeBar) => this.workers.get(snapshot, key, signal => parallelBubbles(snapshot, input, signal))
+    const saved = this.snapshots.get(timestamp)
+    if (!growing && !saved) {
+      const result = read(bar)
+      return result === null ? [] : result
+    }
+
+    const calculate = (snapshot: TradeBar) => largestTradeAmounts(filteredTradeBubbles(snapshot, input.mode, input.filter), input.limit)
+    const previous = saved?.key === key && isCandleTradePrefix(saved.bar, bar) ? saved : undefined
+    if (previous?.pending) {
+      // Let one revealed snapshot finish while the candle grows, then start from the latest trades.
+      const result = read(previous.bar)
+      if (result === null) return previous.points ?? []
+      previous.points = result ?? calculate(previous.bar)
+      previous.pending = false
+    }
+    if (previous?.bar === bar) {
+      if (!growing) this.snapshots.delete(timestamp)
+      return previous.points
+    }
+
+    const result = read(bar)
+    if (!growing && result !== null) {
+      this.snapshots.delete(timestamp)
+      return result
+    }
+    const points = result === undefined ? calculate(bar) : result ?? previous?.points
+    this.snapshots.set(timestamp, { bar, key, pending: result === null, points })
+    return points ?? []
+  }
+
+  retain(visible?: ReadonlyMap<number, TradeBar>, replaying = false): void {
+    const retained = new Set(visible?.values())
+    for (const [timestamp, snapshot] of this.snapshots) {
+      const bar = visible?.get(timestamp)
+      if (replaying && bar && isCandleTradePrefix(snapshot.bar, bar)) retained.add(snapshot.bar)
+      else this.snapshots.delete(timestamp)
+    }
+    this.workers.retain(retained)
+  }
+
+  clear(): void {
+    this.snapshots.clear()
+    this.workers.clear()
   }
 }

@@ -14,7 +14,7 @@ import type { DrawingPoint } from './drawings'
 import { drawingIndexAt } from './drawing-coordinates'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, VISIBLE_VOLUME_PROFILE, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
 import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, tradeDay, visibleVolumeProfile, type FootprintRow } from './order-flow-metrics'
-import { CandleWorkerResults, orderFlowWorkers, parallelBubbles, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
+import { BubbleWorkerResults, CandleWorkerResults, orderFlowWorkers, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
 import { runOrderFlowTask, type TradeColumns } from './order-flow-worker-tasks'
 import type { CandleProfileDisplay, CvdDisplay, FootprintDisplay, VisibleProfileDisplay, VwapDisplay } from './order-flow-indicators'
 import { cashTradeEnd, cashTradeRanges, displayCandles, isCashChart, readCashTradeBar } from './new-york-cash'
@@ -102,7 +102,7 @@ export class OrderFlowChart {
   private footprintRows = new WeakMap<TradeBar, { open: number; precision: number; projected: boolean; targetRows: number; rows: FootprintRow[] }>()
   private candleProfiles = new WeakMap<VolumeProfileLevels, VolumeProfileBounds & { profile?: VolumeProfile }>()
   private readonly footprintWorkers = new CandleWorkerResults<FootprintRow[]>(() => this.schedule())
-  private readonly bubbleWorkers = new CandleWorkerResults<DisplayedTradeBubble[]>(() => this.schedule())
+  private readonly bubbleWorkers = new BubbleWorkerResults(() => this.schedule())
   private previousBarSpace?: number
   private orderFlowBarSpace?: number
   private reserveOrderFlowSpaceOnRight = false
@@ -326,7 +326,7 @@ export class OrderFlowChart {
     this.flowInvalidations.length = 0
     this.updating = undefined
     this.footprintWorkers.retain(new Set())
-    this.bubbleWorkers.retain(new Set())
+    this.bubbleWorkers.retain()
   }
 
   private cancelFlowPaint(): void {
@@ -574,8 +574,11 @@ export class OrderFlowChart {
   private showBubbles(display: BubbleDisplay): void {
     const indicator = this.bubbleIndicator()
     const activeBars = indicator?.visible && display.mode ? display.bars : undefined
-    this.bubbleWorkers.retain(new Set(activeBars?.values()))
-    if (!indicator) return
+    const replaying = this.feed.replaying
+    if (!indicator) {
+      this.bubbleWorkers.retain()
+      return
+    }
     const previous = indicator.extendData as BubbleDisplay | undefined
     let count = 0
     let sameBars = previous?.bars?.size === display.bars?.size
@@ -597,11 +600,14 @@ export class OrderFlowChart {
       const filter = { contractValue, lotSize, projectToCandle, ...bigTradeThreshold(this.bubbleSettings, minimumNotional) }
       const limit = this.bubbleSettings.maxBubbles
       const key = JSON.stringify([mode, filter, limit])
-      points = (sameSelection && previous?.points) || selectVisibleTradeBubbles(activeBars, mode, filter, limit, bar => {
-        const result = this.bubbleWorkers.get(bar, key, signal => parallelBubbles(bar, { mode, filter, limit }, signal))
-        return result === null ? [] : result
-      })
+      const input = { mode, filter, limit }
+      const cursor = this.feed.tradeCursorUs
+      const timeframe = display.timeframe
+      points = (sameSelection && previous?.points) || selectVisibleTradeBubbles(activeBars, mode, filter, limit, (bar, timestamp) =>
+        this.bubbleWorkers.get(timestamp, bar, key, input,
+          replaying && timeframe !== undefined && cursor < nextOpenTime(timestamp, timeframe) * 1000))
     }
+    this.bubbleWorkers.retain(activeBars, replaying)
     if (sameSelection && previous?.points === points && previous?.message === display.message && previous?.updating === display.updating) return
     if (previous?.points !== points) this.hideTooltip()
     this.displayedBubbleCount = count
@@ -915,7 +921,7 @@ export class OrderFlowChart {
     const vwap = this.mainIndicator(VWAP)?.visible
     const profileSpacing = Math.max(footprint ? this.footprintSettings.columnWidth : 0, candleProfile ? this.candleProfileSettings.columnWidth : 0)
     this.syncOrderFlowSpacing(this.supported && profileSpacing ? profileSpacing : undefined, this.supported && !!footprint && !candleProfile)
-    if (!indicator?.visible) this.bubbleWorkers.retain(new Set())
+    if (!indicator?.visible) this.bubbleWorkers.retain()
     if (!footprint) this.footprintWorkers.retain(new Set())
     if (!this.supported) {
       this.showVolume()
@@ -931,7 +937,6 @@ export class OrderFlowChart {
     const showVolume = this.showVolume(this.displayedVolumes)
     const visible = this.visibleCandles()
     if (!visible.length) {
-      this.bubbleWorkers.retain(new Set())
       this.footprintWorkers.retain(new Set())
       this.showBubbles({})
       this.showFootprint()

@@ -457,6 +457,78 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and co
   await expect(host.locator('.bybit-trade-tooltip')).toHaveText('CME 主动卖出 · 4 笔 · 62 张 · 扫至 26003.25')
 })
 
+test('keeps large-trade bubbles on a busy candle during continuous tick replay', async ({ page }) => {
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      override postMessage(message: { kind?: string }, options?: Transferable[] | StructuredSerializeOptions): void {
+        const send = () => super.postMessage(message, options as Transferable[] ?? [])
+        // A bubble request must survive several chart refreshes before the worker receives it.
+        if (message.kind === 'bubbles') setTimeout(send, 650)
+        else send()
+      }
+    }
+  })
+  const day = '2026-11-23'
+  const firstCandle = Date.parse(`${day}T15:00:00Z`)
+  const start = firstCandle + 15 * 60_000
+  const { dialog, chart } = await connectDirectory(page, {
+    [filename(day)]: zstdCompressSync(tradeDbn([
+      ['NQZ6', firstCandle, 25_999.75, 1, 'B'],
+      ['NQZ6', start, 26_000, 50, 'B'],
+      ...Array.from({ length: 2_200 }, (): [string, number, number, number, string] => ['NQZ6', start + 10, 26_000, 1, 'A']),
+      ...Array.from({ length: 180 }, (_, index): [string, number, number, number, string] => [
+        'NQZ6', start + 100 + index * 65, 26_000.25 + index % 2 * 0.25, index === 8 ? 75 : 1, 'B',
+      ]),
+      ['NQZ6', start + 14_000, 26_001, 100, 'B'],
+    ])),
+  })
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+  await expect.poll(async () => (await chart()).last?.close).toBe(26_001)
+
+  const controls = page.getByTestId('replay-controls')
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const jump = page.getByRole('dialog', { name: '图表时间定位' })
+  const time = await page.evaluate(value => new Date(value - new Date(value).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), firstCandle)
+  await jump.getByLabel('图表跳转时间').fill(time)
+  await jump.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect(controls.locator('.replay-start-time')).toContainText(time.replace('T', ' '))
+  await controls.getByLabel('回放模式').selectOption('tick')
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await host.getByText('指标', { exact: true }).click()
+  const indicators = page.locator('.klinecharts-pro-indicator-modal-list')
+  const name = '大单气泡（Big Trades）'
+  await indicators.getByRole('button', { name, exact: true }).click()
+  await indicators.getByRole('button', { name: `${name}设置`, exact: true }).click()
+  const settings = page.getByRole('dialog', { name: `${name}设置` })
+  await settings.getByLabel('阈值单位').selectOption('contracts')
+  await settings.getByLabel('最低成交张数', { exact: true }).fill('5')
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+
+  const bubbles = () => page.evaluate(timestamp => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'BIG_TRADES') as import('klinecharts').Indicator
+    const display = indicator?.extendData as import('../src/chart/order-flow-renderers').BubbleDisplay | undefined
+    return display?.points?.get(timestamp)?.map(point => point.amount) ?? []
+  }, start)
+  await expect.poll(async () => (await chart()).last?.timestamp).toBe(firstCandle)
+  expect(await bubbles()).toEqual([])
+  await controls.getByRole('button', { name: '播放', exact: true }).click()
+  await expect.poll(async () => (await chart()).last?.volume ?? 0).toBeGreaterThan(2_260)
+  await expect.poll(bubbles, { timeout: 5_000 }).toEqual([50, 75])
+  const volume = (await chart()).last!.volume!
+  await expect.poll(async () => (await chart()).last?.volume ?? 0).toBeGreaterThan(volume + 3)
+  expect(await bubbles()).toEqual([50, 75])
+  await expect(controls.getByRole('button', { name: '暂停', exact: true })).toBeVisible()
+})
+
 test('bins each Databento profile for its selected price range and only widens the visible range after appending data', async ({ page }) => {
   const day = '2026-11-23'
   const nextDay = '2026-11-24'
