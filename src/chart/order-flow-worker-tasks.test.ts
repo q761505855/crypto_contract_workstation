@@ -8,12 +8,12 @@ it('uses the true low and high after merging price levels from parallel chunks',
   const levels = new VolumeProfileLevels()
   levels.addPacked(runOrderFlowTask({ kind: 'profile', values: new Float64Array([100, 1, 101, 3, 104, 2]) }))
   levels.addPacked(runOrderFlowTask({ kind: 'profile', values: new Float64Array([101, -5, 102, -7]) }))
-  const settings = { ...orderFlowSettings('profile'), rowSizePercent: 25 }
+  const settings = orderFlowSettings('profile')
   expect(levels.profile(settings)?.rows).toEqual([
-    { low: 100, high: 101, buy: 1, sell: 0 },
-    { low: 101, high: 102, buy: 3, sell: 5 },
-    { low: 102, high: 103, buy: 0, sell: 7 },
-    { low: 103, high: 104, buy: 2, sell: 0 },
+    { low: 100, high: 100.00004, buy: 1, sell: 0 },
+    { low: 101, high: 101.00004, buy: 3, sell: 5 },
+    { low: 102, high: 102.00004, buy: 0, sell: 7 },
+    { low: 103.99996, high: 104, buy: 2, sell: 0 },
   ])
   const single = new VolumeProfileLevels()
   single.add(0, 2)

@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的分档、关键价位、配色与 Delta 开关、VWAP 和 CVD） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 和 CVD） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 固定周期列表 | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
 | 蜡烛图类型（含 Heikin Ashi、收盘价折线和纽约现金时段 K 线） | `chart.candleType.v1`；`chart/candle-preferences.ts` | `candleType` | `config/preferences.json` |
@@ -78,7 +78,7 @@ K线成交量分布图以 `CANDLE_VOLUME_PROFILE` 保存在 `chartIndicators.mai
 
 三种 Profile 共用 `chartIndicators.orderFlow.profile.valueArea`，接受 1–100 的整数百分比，默认 70。任一设置窗口修改价值区比例都会保存到该字段，并随本机、应用配置／完整 JSON 和 GitHub「应用配置」比较、上传和恢复。未保存共享比例时依次采用旧版逐根、可见范围的 `valueArea`，最后使用默认值。旧字段仍按原范围严格校验并原样往返。`rows` 仅用于兼容 Schema 1 中的历史档数，接受 4–200 的整数并原样往返。
 
-三种 Profile 的「档宽比例（%）」共用 `chartIndicators.orderFlow.profile.rowSizePercent`，默认 `2`（2%），接受 0.000001–100 范围内的有限数字。任一分布设置中保存后，框选、逐根和可见范围一同重算。该比例随本机、应用配置／完整 JSON 和 GitHub「应用配置」比较、上传、冲突处理与恢复。旧档显式保存的比例原样应用于新公式。缺字段时保留本机值，本机缺省采用 2%。空值、字符串、零和越界值在写入前拒绝。逐根使用本根 K 线高低价差，框选使用框内成交高低价差，可见范围使用当前可见 K 线高低价差。价差与实际档宽属于运行数据。自动恢复随图表重建生效，手动导入或拉取后按提示刷新。
+三种 Profile 的档宽固定为各自高低价差的 0.001%。逐根使用本根 K 线高低价差，框选使用框内成交高低价差，可见范围使用当前可见 K 线高低价差。读取旧本机配置、应用配置／完整 JSON 或 GitHub「应用配置」时，原 `chartIndicators.orderFlow.profile.rowSizePercent` 仍按 0.000001–100 的旧范围验证，合法值读取后移除，缺字段直接使用固定档宽，空值、字符串、零和越界值在写入前拒绝。后续保存、导出和上传会省略该字段。自动恢复随图表重建生效，手动导入或拉取后按提示刷新。
 
 逐根分布的配色缺省时沿用框选分布的同名颜色，两处均无值时采用默认色。已有的逐根分布自定义颜色和透明色会原样恢复，保存其他参数时未修改的继承色继续沿用框选配置。旧档缺少逐根分布的价格标签开关时先保留本机值，本机无值时默认隐藏标签。各档数字和价格标签可独立控制。价值区底色与 VAH、VAL 线由「显示 VAH / VAL」控制，两者随现有设置组参与本机、应用配置／完整 JSON 和 GitHub「应用配置」往返。
 

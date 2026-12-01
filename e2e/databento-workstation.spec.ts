@@ -501,22 +501,28 @@ test('bins each Databento profile for its selected price range and only widens t
     })
   }, { from, next })
   const candle = { poc: 49_998.25, val: 49_998.25, vah: 49_998.75, rows: [
-    { low: 49_998.25, high: 49_998.625, buy: 6, sell: 4 },
-    { low: 49_998.625, high: 49_999, buy: 3, sell: 0 },
-    { low: 49_999.375, high: 49_999.75, buy: 2, sell: 0 },
+    { low: 49_998.25, high: 49_998.250015, buy: 6, sell: 0 },
+    { low: 49_998.49999, high: 49_998.500005, buy: 0, sell: 4 },
+    { low: 49_998.749995, high: 49_998.75001, buy: 3, sell: 0 },
+    { low: 49_999.749985, high: 49_999.75, buy: 2, sell: 0 },
   ] }
-  const drawnBoth = { poc: 50_000, val: 49_999.75, vah: 50_000, rows: [
-    { low: 49_998.25, high: 49_998.6875, buy: 6, sell: 4 },
-    { low: 49_998.6875, high: 49_999.125, buy: 3, sell: 0 },
-    { low: 49_999.5625, high: 50_000, buy: 102, sell: 0 },
+  const drawnBoth = { poc: 50_000, val: 50_000, vah: 50_000, rows: [
+    { low: 49_998.25, high: 49_998.2500175, buy: 6, sell: 0 },
+    { low: 49_998.4999875, high: 49_998.500005, buy: 0, sell: 4 },
+    { low: 49_998.7499925, high: 49_998.75001, buy: 3, sell: 0 },
+    { low: 49_999.749995, high: 49_999.7500125, buy: 2, sell: 0 },
+    { low: 49_999.9999825, high: 50_000, buy: 100, sell: 0 },
   ] }
   const clipped = { poc: 49_998.5, val: 49_998.5, vah: 49_998.75, rows: [
-    { low: 49_998.5, high: 49_998.5625, buy: 0, sell: 4 },
-    { low: 49_998.6875, high: 49_998.75, buy: 3, sell: 0 },
+    { low: 49_998.5, high: 49_998.5000025, buy: 0, sell: 4 },
+    { low: 49_998.7499975, high: 49_998.75, buy: 3, sell: 0 },
   ] }
-  const visibleBoth = { poc: 50_000, val: 49_999.75, vah: 50_000, rows: [
-    { low: 49_998.25, high: 49_999.25, buy: 9, sell: 4 },
-    { low: 49_999.25, high: 50_000, buy: 102, sell: 0 },
+  const visibleBoth = { poc: 50_000, val: 50_000, vah: 50_000, rows: [
+    { low: 49_998.25, high: 49_998.25004, buy: 6, sell: 0 },
+    { low: 49_998.5, high: 49_998.50004, buy: 0, sell: 4 },
+    { low: 49_998.75, high: 49_998.75004, buy: 3, sell: 0 },
+    { low: 49_999.75, high: 49_999.75004, buy: 2, sell: 0 },
+    { low: 50_000, high: 50_000, buy: 100, sell: 0 },
   ] }
   const readProfiles = () => page.evaluate(({ ids, from }) => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -531,9 +537,9 @@ test('bins each Databento profile for its selected price range and only widens t
   await host.getByText('指标', { exact: true }).click()
   await list.getByRole('button', { name: '可见范围成交分布（Volume Profile）设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '可见范围成交分布（Volume Profile）设置' })
-  await expect(settings.getByLabel('档宽比例（%）')).toHaveValue('2')
-  await settings.getByLabel('档宽比例（%）').fill('25')
-  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(settings.getByText(/档宽固定为.*0\.001%/)).toBeVisible()
+  await expect(settings.getByLabel('档宽比例（%）')).toHaveCount(0)
+  await settings.getByRole('button', { name: '取消', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   const drawn = [candle, drawnBoth, clipped]
   await expect.poll(readProfiles).toEqual({ perCandle: candle, visible: visibleBoth, drawn })
@@ -547,9 +553,11 @@ test('bins each Databento profile for its selected price range and only widens t
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     coreChart.scrollToRealTime(0)
   })
-  const visibleWithNewDay = { poc: 50_000, val: 49_998.25, vah: 50_000, rows: [
-    { low: 49_998.25, high: 62_498.6875, buy: 111, sell: 4 },
-    { low: 87_499.5625, high: 100_000, buy: 0, sell: 2 },
+  const visibleWithNewDay = { poc: 50_000, val: 50_000, vah: 50_000, rows: [
+    { low: 49_998.25, high: 49_998.7500175, buy: 9, sell: 4 },
+    { low: 49_999.250035, high: 49_999.7500525, buy: 2, sell: 0 },
+    { low: 49_999.7500525, high: 50_000.25007, buy: 100, sell: 0 },
+    { low: 99_999.4999825, high: 100_000, buy: 0, sell: 2 },
   ] }
   await expect.poll(readProfiles).toEqual({ perCandle: candle, visible: visibleWithNewDay, drawn })
 })

@@ -495,7 +495,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
       footprint: { showPoc: false, type: 'bidAsk', plotType: 'delta', maxNotional: 0 },
       bubbles: { marker: 'square', minRadius: 0, maxRadius: 80, showText: true, thresholdUnit: 'quantity', minQuantity: 0.025, maxQuantity: 0,
         minContracts: 10, maxContracts: 80, minLots: 0.01, maxLots: 0, sizeByVolume: false, opacityByVolume: true, fixedRadius: 11, maxBubbles: 280 },
-      profile: { rows: 16, valueArea: 85, rowSizePercent: 0.025, showLabels: false, showDelta: false },
+      profile: { rows: 16, valueArea: 85, showLabels: false, showDelta: false },
       candleProfile: { type: 'volumeDelta', rows: 22, width: 85, columnWidth: 100, valueArea: 80,
         showDelta: false, showPoc: false, showLabels: false, showValueArea: true, showValues: true, volumeColor: '#aabbcc00' },
       visibleProfile: { placement: 'left', offset: 0, width: 18, rows: 52, type: 'delta', showHeaders: false, showDelta: false,
@@ -902,7 +902,7 @@ describe('WorkstationBackupService', () => {
     legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
     delete legacyIndicators.orderFlow!.bubbles!.maxRadius
-    delete legacyIndicators.orderFlow!.profile!.rowSizePercent
+    Object.assign(legacyIndicators.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyIndicators.orderFlow!.profile!.showDelta
     delete legacyIndicators.orderFlow!.visibleProfile!.showDelta
     delete legacyIndicators.orderFlow!.cvd!.plot

@@ -149,14 +149,14 @@ describe('Bybit 成交指标', () => {
   })
 
   it('可见成交分布用图表可见高低价差分档，即使部分价位没有逐笔', () => {
-    const points = [trade(100, 1, 'buy'), trade(100.99, 2, 'sell'), trade(101, 3, 'buy'), trade(101.75, 4, 'sell')].map(trade => ({ trade }))
+    const points = [trade(100, 1, 'buy'), trade(100.00003, 2, 'sell'), trade(100.00004, 3, 'buy'), trade(100.000075, 4, 'sell')].map(trade => ({ trade }))
     const bar: TradeBar = { cursor: 2000, volume: 10, complete: true, pointRanges: [{ points, from: 0, until: points.length }] }
-    const settings = { ...orderFlowSettings('profile'), rowSizePercent: 25 }
+    const settings = orderFlowSettings('profile')
     expect(visibleVolumeProfile([{ bar, open: 100 }], false, settings, { low: 100, high: 104 })?.rows).toEqual([
-      { low: 100, high: 101, buy: 1, sell: 2 }, { low: 101, high: 101.75, buy: 3, sell: 4 },
+      { low: 100, high: 100.00004, buy: 1, sell: 2 }, { low: 100.00004, high: 100.000075, buy: 3, sell: 4 },
     ])
     expect(visibleVolumeProfile([{ bar, open: 100 }], false, settings, { low: 100, high: 108 })?.rows).toEqual([
-      { low: 100, high: 101.75, buy: 4, sell: 6 },
+      { low: 100, high: 100.000075, buy: 4, sell: 6 },
     ])
   })
 
@@ -173,10 +173,10 @@ describe('Bybit 成交指标', () => {
   })
 
   it('同一波动范围内，整根、框选切片和可见成交得到相同价位', () => {
-    const points = [trade(100, 1, 'buy'), trade(100.5, 8, 'sell'), trade(101, 7, 'buy'), trade(105, 2, 'buy')]
+    const points = [trade(100, 1, 'buy'), trade(100.00001, 8, 'sell'), trade(101, 7, 'buy'), trade(105, 2, 'buy')]
       .map((trade, index) => ({ trade: { ...trade, timeUs: 1000 + index * 100 } }))
     const bar: TradeBar = { cursor: 1400, volume: 18, complete: true, pointRanges: [{ points, from: 0, until: points.length }] }
-    const preferences = { profile: { rows: 4, rowSizePercent: 20, valueArea: 70 }, candleProfile: { rows: 18, valueArea: 80 }, visibleProfile: { rows: 48, valueArea: 90 } }
+    const preferences = { profile: { rows: 4, valueArea: 70 }, candleProfile: { rows: 18, valueArea: 80 }, visibleProfile: { rows: 48, valueArea: 90 } }
     const frame = orderFlowSettings('candleProfile', preferences)
     const selection = orderFlowSettings('profile', preferences)
     const visible = orderFlowSettings('visibleProfile', preferences)
@@ -185,10 +185,10 @@ describe('Bybit 成交指标', () => {
     const selected = tradeBarProfileLevels(bar, 100, false, 1000, 1400).profile(selection)
     const inView = visibleVolumeProfile([{ bar, open: 100 }], false, { ...selection, valueArea: visible.valueArea }, bounds)
 
-    expect(grouped).toEqual({ poc: 100.5, vah: 101, val: 100, rows: [
-      { low: 100, high: 101, buy: 1, sell: 8 },
-      { low: 101, high: 102, buy: 7, sell: 0 },
-      { low: 104, high: 105, buy: 2, sell: 0 },
+    expect(grouped).toEqual({ poc: 100.00001, vah: 101, val: 100, rows: [
+      { low: 100, high: 100.00005, buy: 1, sell: 8 },
+      { low: 101, high: 101.00005, buy: 7, sell: 0 },
+      { low: 104.99995, high: 105, buy: 2, sell: 0 },
     ] })
     expect(selected).toEqual(grouped)
     expect(inView).toEqual(grouped)
@@ -198,14 +198,12 @@ describe('Bybit 成交指标', () => {
     const levels = new VolumeProfileLevels()
     levels.add(-2, 6)
     levels.add(-1.5, 4)
+    levels.add(-1.000005, 1)
     levels.add(-1, 3)
-    const settings = { rowSizePercent: 50, valueArea: 70 }
-    expect(levels.profile(settings)).toEqual({ poc: -1.5, val: -2, vah: -1, rows: [
-      { low: -2, high: -1.5, buy: 6, sell: 0 },
-      { low: -1.5, high: -1, buy: 7, sell: 0 },
-    ] })
-    expect(levels.profile({ ...settings, rowSizePercent: 100 })).toEqual({ poc: -2, val: -2, vah: -1, rows: [
-      { low: -2, high: -1, buy: 13, sell: 0 },
+    expect(levels.profile({ valueArea: 70 })).toEqual({ poc: -2, val: -2, vah: -1.5, rows: [
+      { low: -2, high: -1.99999, buy: 6, sell: 0 },
+      { low: -1.5, high: -1.49999, buy: 4, sell: 0 },
+      { low: -1.00001, high: -1, buy: 4, sell: 0 },
     ] })
   })
 
@@ -217,18 +215,17 @@ describe('Bybit 成交指标', () => {
     }
   })
 
-  it('默认档宽为价格波动的 2%，旧存档的显式百分比原样使用', () => {
+  it('档宽固定为价格波动的 0.001%，旧存档比例不会改变分档结果', () => {
     const levels = new VolumeProfileLevels()
     levels.add(100, 6)
     levels.add(101, 4)
     levels.add(105, 3)
-    const defaultSettings = orderFlowSettings('profile')
-    expect(defaultSettings.rowSizePercent).toBe(2)
-    expect(levels.profile(defaultSettings)?.rows[0]).toEqual({ low: 100, high: 100.1, buy: 6, sell: 0 })
-    const saved = validateOrderFlowPreferences({ profile: { rowSizePercent: 0.01 } })
+    const defaultProfile = levels.profile(orderFlowSettings('profile'))
+    expect(defaultProfile?.rows[0]).toEqual({ low: 100, high: 100.00005, buy: 6, sell: 0 })
+    const saved = validateOrderFlowPreferences({ profile: { rowSizePercent: 0.01, showDelta: false } })
+    expect(saved).toEqual({ profile: { showDelta: false } })
     const restored = orderFlowSettings('profile', saved)
-    expect(restored.rowSizePercent).toBe(0.01)
-    expect(levels.profile(restored)?.rows[0].high).toBe(100.0005)
+    expect(levels.profile(restored)).toEqual(defaultProfile)
   })
 
   it('价值区包含整数边界时高亮下一个档位', () => {
@@ -535,13 +532,13 @@ describe('Bybit 成交指标', () => {
 
   it('按价位计算双侧成交量、POC 和 70% 价值区', () => {
     const levels = new VolumeProfileLevels()
-    const settings = { ...orderFlowSettings('profile'), rowSizePercent: 25 }
+    const settings = orderFlowSettings('profile')
     expect(levels.profile(settings)).toBeUndefined()
     for (const [price, size] of [[100, 2], [101.5, 4], [101.5, -2], [102.5, -3], [104, 1]]) levels.add(price, size)
     const result = levels.profile(settings)!
     expect(result).toMatchObject({ poc: 101.5, vah: 102.5, val: 101.5 })
-    expect(result.rows[1]).toEqual({ low: 101, high: 102, buy: 4, sell: 2 })
-    expect(result.rows[3]).toEqual({ low: 103, high: 104, buy: 1, sell: 0 })
+    expect(result.rows[1]).toEqual({ low: 101.5, high: 101.50004, buy: 4, sell: 2 })
+    expect(result.rows[3]).toEqual({ low: 103.99996, high: 104, buy: 1, sell: 0 })
     expect(levels.profile({ ...settings, valueArea: 100 })).toMatchObject({ poc: 101.5, vah: 104, val: 100 })
   })
 
@@ -718,13 +715,13 @@ describe('Bybit 成交指标', () => {
   })
 
   it('成交量和 Delta 横条使用半透明颜色，保留价位线', () => {
-    const levels = new VolumeProfileLevels()
-    const settings = { ...orderFlowSettings('profile'), rowSizePercent: 25 }
-    levels.add(100, 4)
-    levels.add(103, -0.5)
-    levels.add(103.5, -0.5)
+    const settings = orderFlowSettings('profile')
+    const profile = { poc: 100, vah: 100, val: 100, rows: [
+      { low: 100, high: 100.875, buy: 4, sell: 0 },
+      { low: 102.625, high: 103.5, buy: 0, sell: 1 },
+    ] }
     const params = {
-      overlay: { extendData: { profile: levels.profile(settings), settings } },
+      overlay: { extendData: { profile, settings } },
       coordinates: [{ x: 50, y: 88 }, { x: 250, y: 92 }],
       yAxis: { convertToPixel: (price: number) => (103.5 - price) * 50 + 20 },
       precision: { price: 2, volume: 0 },

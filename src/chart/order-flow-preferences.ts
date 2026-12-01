@@ -98,7 +98,6 @@ export const orderFlowFields = {
   },
   profile: {
     ...selectionProfileFields,
-    rowSizePercent: number('档宽比例（%）', 2, 0.000001, 100, 'any'),
     width: number('每侧最大宽度（占选区 %）', 42, 5, 100),
   },
   candleProfile: {
@@ -209,6 +208,13 @@ export function validateOrderFlowPreferences(value: unknown, previous?: OrderFlo
     const fields: Record<string, Field> = orderFlowFields[key]
     const next: Record<string, unknown> = { ...result[key] }
     for (const [name, input] of Object.entries(record(patch, `orderFlow.${group}`))) {
+      if (key === 'profile' && name === 'rowSizePercent') {
+        // Validate older archives before discarding their retired row size.
+        if (typeof input !== 'number' || !Number.isFinite(input) || input < 0.000001 || input > 100) {
+          throw new Error('档宽比例（%） 无效（orderFlow.profile.rowSizePercent）')
+        }
+        continue
+      }
       const field = Object.hasOwn(fields, name) ? fields[name] : undefined
       if (!field) throw new Error(`orderFlow.${group}.${name} 未知`)
       const valid = field.kind === 'number'
@@ -218,6 +224,7 @@ export function validateOrderFlowPreferences(value: unknown, previous?: OrderFlo
       if (!valid) throw new Error(`${field.label} 无效（orderFlow.${group}.${name}）`)
       next[name] = input
     }
+    if (key === 'profile' && !Object.keys(next).length) continue
     Object.assign(result, { [key]: next })
   }
   const footprint = orderFlowSettings('footprint', result)

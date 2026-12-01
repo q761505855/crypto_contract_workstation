@@ -98,7 +98,7 @@ function backup(): BackupEnvelope {
         bubbles: { marker: 'diamond', hollow: true, minRadius: 0, maxRadius: 60, maxNotional: 0, thresholdUnit: 'contracts',
           minQuantity: 0, maxQuantity: 2.5, minContracts: 10, maxContracts: 0, minLots: 0.01, maxLots: 0.5,
           sizeByVolume: false, opacityByVolume: true, fixedRadius: 11, maxBubbles: 320 },
-        profile: { type: 'bidAsk', rows: 26, valueArea: 82, rowSizePercent: 0.02, showPoc: false, pocColor: '#ffcc7000', showDelta: false },
+        profile: { type: 'bidAsk', rows: 26, valueArea: 82, showPoc: false, pocColor: '#ffcc7000', showDelta: false },
         candleProfile: { type: 'volumeDelta', showDelta: false, rows: 18, columnWidth: 140, width: 85,
           showValues: true, showPoc: true, showValueArea: true, showLabels: false, valueArea: 76,
           volumeColor: '#12345600', valueAreaColor: '#abcded80', bidColor: '#ed1234', askColor: '#12ed34', pocColor: '#ffee88', levelColor: '#cabbde' },
@@ -435,19 +435,16 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     const restoredConfig = (await targetBackups.exportPreferences()).data.preferences
     expect(restoredConfig).toEqual(complete)
-    expect(orderFlowSettings('profile', restoredConfig?.chartIndicators?.orderFlow).rowSizePercent).toBe(0.02)
     for (const group of ['profile', 'candleProfile', 'visibleProfile'] as const) {
       expect(orderFlowSettings(group, restoredConfig?.chartIndicators?.orderFlow).valueArea).toBe(82)
     }
     expect(JSON.parse(targetStorage.getItem('workspace.layout.v1')!)).toEqual(complete.workspace)
 
-    const narrowerProfile = structuredClone(complete.chartIndicators!)
-    narrowerProfile.orderFlow!.profile!.rowSizePercent = 0.001
-    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(narrowerProfile))
-    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
-    await source.upload(client(remote), 'stop', selection)
-    await target.pull(client(remote))
-    expect((await targetBackups.exportPreferences()).data.preferences).toEqual({ ...complete, chartIndicators: narrowerProfile })
+    const legacyProfile = structuredClone(complete.chartIndicators!)
+    Object.assign(legacyProfile.orderFlow!.profile!, { rowSizePercent: 25 })
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(legacyProfile))
+    expect((await sourceBackups.exportPreferences()).data.preferences).toEqual(complete)
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 0 })
     sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(complete.chartIndicators))
 
     const chartWindowSize = { width: 930, height: 570 }
@@ -1131,7 +1128,7 @@ describe('GitHubSyncService', () => {
     legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
     delete legacyDefaults.orderFlow!.bubbles!.maxRadius
-    delete legacyDefaults.orderFlow!.profile!.rowSizePercent
+    Object.assign(legacyDefaults.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyDefaults.orderFlow!.profile!.showDelta
     delete legacyDefaults.orderFlow!.visibleProfile!.showDelta
     delete legacyDefaults.orderFlow!.cvd!.plot

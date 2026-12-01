@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
 import { bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, validateOrderFlowPreferences, volumeProfileColorFields, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
-import { volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
+import { VOLUME_PROFILE_ROW_SIZE_PERCENT, volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
 import { candleProfileTitle, cvdTitle, footprintTitle, visibleProfileTitle } from './order-flow-indicators'
 import { bigTradesTitle } from './order-flow-renderers'
 import { ChartColorField } from './ChartColorField'
@@ -113,16 +113,11 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
 }) {
   const formId = useId()
   const isProfile = isVolumeProfileGroup(group)
-  const sharedProfile = isProfile ? orderFlowSettings('profile', preferences) : undefined
-  const groupSections: readonly { title: string; open?: boolean; fields: readonly string[] }[] = sections[group].map((section, index) =>
-    isProfile && index === 0 ? { ...section, fields: ['rowSizePercent', ...section.fields] } : section)
+  const groupSections: readonly { title: string; open?: boolean; fields: readonly string[] }[] = sections[group]
   const [expanded, setExpanded] = useState(() => Object.fromEntries(groupSections.map(section => [section.title, !!section.open])))
-  const [values, setValues] = useState<Draft>(() => ({ ...orderFlowSettings(group, preferences),
-    ...(sharedProfile && { rowSizePercent: sharedProfile.rowSizePercent }),
-  }))
+  const [values, setValues] = useState<Draft>(() => ({ ...orderFlowSettings(group, preferences) }))
   const [error, setError] = useState<{ message: string; field?: string }>()
   const fields = Object.fromEntries(orderFlowFieldEntries(group))
-  if (isProfile) fields.rowSizePercent = orderFlowFields.profile.rowSizePercent
   const unit = values.thresholdUnit as BigTradeThresholdUnit
   const activeThresholdFields: readonly string[] | undefined = group === 'bubbles' ? bubbleThresholdFields[unit] : undefined
 
@@ -137,15 +132,13 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
         }
       }
       const updates = { [group]: patch }
-      if (sharedProfile) {
+      if (isProfile) {
         delete patch.rows
         if (group !== 'profile') {
-          const changed: Draft = {}
-          for (const field of ['valueArea', 'rowSizePercent'] as const) {
-            if (patch[field] !== sharedProfile[field]) changed[field] = patch[field]
-            delete patch[field]
+          if (patch.valueArea !== orderFlowSettings('profile', preferences).valueArea) {
+            updates.profile = { valueArea: patch.valueArea }
           }
-          if (Object.keys(changed).length) updates.profile = changed
+          delete patch.valueArea
         }
       }
       const next = validateOrderFlowPreferences(updates, preferences)
@@ -194,9 +187,8 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
     </>}>
     <form id={formId} className="order-flow-form" noValidate onSubmit={submit}>
       {group === 'profile' && <p className="order-flow-hint">适用于左侧绘图工具创建的成交分布选区。</p>}
-      {isProfile && <p className="order-flow-hint">{group === 'candleProfile' ? '档宽按本根 K 线的高低价差乘以比例计算。'
-        : group === 'visibleProfile' ? '档宽按当前可见 K 线的高低价差乘以比例计算。'
-          : '档宽按框选区间的成交最高价与最低价之差乘以比例计算。'}三种成交分布共用档宽比例和价值区比例。</p>}
+      {isProfile && <p className="order-flow-hint">档宽固定为{group === 'candleProfile' ? '本根 K 线高低价差'
+        : group === 'visibleProfile' ? '当前可见 K 线高低价差' : '框选区间成交高低价差'}的 {VOLUME_PROFILE_ROW_SIZE_PERCENT}%。三种成交分布共用价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]

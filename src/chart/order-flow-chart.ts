@@ -192,7 +192,7 @@ export class OrderFlowChart {
 
   setPreferences(preferences: OrderFlowPreferences | undefined): void {
     const profile = orderFlowSettings('profile', preferences)
-    if (profile.valueArea !== this.profileSettings.valueArea || profile.rowSizePercent !== this.profileSettings.rowSizePercent) {
+    if (profile.valueArea !== this.profileSettings.valueArea) {
       this.candleProfiles = new WeakMap()
     }
     this.settings = preferences

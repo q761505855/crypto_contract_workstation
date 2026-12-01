@@ -76,7 +76,8 @@ export interface VolumeProfile {
 
 export type VolumeProfileBounds = Pick<VolumeProfileRow, 'low' | 'high'>
 export type VolumeProfilePrices = Pick<VolumeProfile, 'poc' | 'vah' | 'val'>
-export type VolumeProfileCalculation = { rowSizePercent: number; valueArea: number }
+export type VolumeProfileCalculation = { valueArea: number }
+export const VOLUME_PROFILE_ROW_SIZE_PERCENT = 0.001
 
 export function volumeProfileDisplayType<T extends string>(type: T, showDelta: boolean): T | 'volume' {
   return !showDelta && (type === 'delta' || type === 'volumeDelta') ? 'volume' : type
@@ -208,12 +209,12 @@ export class VolumeProfileLevels {
     return values
   }
 
-  profile({ rowSizePercent, valueArea }: VolumeProfileCalculation,
+  profile({ valueArea }: VolumeProfileCalculation,
     { low, high }: VolumeProfileBounds = { low: this.low, high: this.high }): VolumeProfile | undefined {
-    if (!this.prices.size || !(rowSizePercent > 0)) return
-    const width = (high - low) * (rowSizePercent / 100)
+    if (!this.prices.size) return
+    const width = (high - low) * (VOLUME_PROFILE_ROW_SIZE_PERCENT / 100)
     if (!Number.isFinite(width) || width < 0) return
-    const lastIndex = Math.ceil(100 / rowSizePercent) - 1
+    const lastIndex = Math.ceil(100 / VOLUME_PROFILE_ROW_SIZE_PERCENT) - 1
     const groups = new Map<number, VolumeProfileRow & { peak: number; peakVolume: number }>()
     for (const [price, { buy, sell }] of this.prices) {
       // Interior boundaries belong to the upper bucket. The range maximum closes the final bucket.
