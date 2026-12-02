@@ -15,15 +15,36 @@ const trade = (price: number, size: number, side: BybitTrade['side']): BybitTrad
   ({ price, size, side, timeUs: 1000, id: 'fixture' })
 
 describe('Bybit 成交指标', () => {
-  it('大单的固定半径和动态透明度独立生效', () => {
+  it('大单以阈值对应最小半径，并按成交量比值放大面积', () => {
+    const threshold = { unit: 'contracts' as const, minimum: 60, maximum: 0 }
+    const settings = orderFlowSettings('bubbles', { bubbles: { minRadius: 10, maxRadius: 80 } })
+    const small = tradeBubbleRadius(78, threshold, settings)
+    const large = tradeBubbleRadius(250, threshold, settings)
+    expect(tradeBubbleRadius(60, threshold, settings)).toBe(10)
+    expect(small).toBeCloseTo(11.4, 1)
+    expect(large).toBeCloseTo(20.4, 1)
+    expect((large / small) ** 2).toBeCloseTo(250 / 78)
+    expect(tradeBubbleRadius(6_000, threshold, settings)).toBe(80)
+  })
+
+  it('小于 1 的阈值与实际阈值成比，零阈值以一个单位为基准', () => {
+    const threshold = { unit: 'notional' as const, minimum: 0.25, maximum: 0 }
+    const settings = orderFlowSettings('bubbles', { bubbles: { minRadius: 8, maxRadius: 40, opacityByVolume: true } })
+    expect(tradeBubbleRadius(0.25, threshold, settings)).toBe(8)
+    expect(tradeBubbleRadius(1, threshold, settings)).toBe(16)
+    expect(tradeBubbleOpacity(0.25, threshold, settings)).toBeCloseTo(0.65)
+    expect(tradeBubbleOpacity(1, threshold, settings)).toBeCloseTo(0.86)
+    const unfiltered = { ...threshold, minimum: 0 }
+    expect(tradeBubbleRadius(4, unfiltered, settings)).toBe(16)
+    expect(tradeBubbleOpacity(4, unfiltered, settings)).toBeCloseTo(0.86)
+  })
+
+  it('默认零最小半径保留 5 像素基准，固定半径和动态透明度独立生效', () => {
     const threshold = { unit: 'quantity' as const, minimum: 2, maximum: 0 }
     const defaults = orderFlowSettings('bubbles')
     expect(tradeBubbleRadius(2, threshold, defaults)).toBe(5)
     expect(tradeBubbleRadius(8, threshold, defaults)).toBe(10)
     expect(tradeBubbleRadius(800, threshold, defaults)).toBe(20)
-    const larger = orderFlowSettings('bubbles', validateOrderFlowPreferences({ bubbles: { maxRadius: 80 } }))
-    expect(tradeBubbleRadius(200, threshold, larger)).toBe(50)
-    expect(tradeBubbleRadius(800, threshold, larger)).toBe(80)
     expect(tradeBubbleOpacity(2, threshold, defaults)).toBe(1)
     const settings = orderFlowSettings('bubbles', { bubbles: { sizeByVolume: false, fixedRadius: 9, opacityByVolume: true } })
     expect(tradeBubbleRadius(2, threshold, settings)).toBe(9)

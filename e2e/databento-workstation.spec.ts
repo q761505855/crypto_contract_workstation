@@ -393,6 +393,15 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and co
   await dialog.getByRole('button', { name: '加载所选日期' }).click()
   await expect.poll(async () => (await chart()).last?.volume).toBe(filler + 143)
 
+  await page.evaluate(() => {
+    const canvasArcs = new Set<string>()
+    Object.assign(window, { canvasArcs })
+    const arc = CanvasRenderingContext2D.prototype.arc
+    CanvasRenderingContext2D.prototype.arc = function (x, y, radius, start, end, counterclockwise) {
+      canvasArcs.add(`${radius.toFixed(1)}/${this.globalAlpha.toFixed(2)}`)
+      arc.call(this, x, y, radius, start, end, counterclockwise)
+    }
+  })
   await host.getByText('指标', { exact: true }).click()
   const list = page.locator('.klinecharts-pro-indicator-modal-list')
   const indicatorName = '大单气泡（Big Trades）'
@@ -404,6 +413,9 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and co
   await expect(unit.getByRole('option', { name: 'CME 期货张数（张）', exact: true })).toBeEnabled()
   await unit.selectOption({ label: 'CME 期货张数（张）' })
   await settings.getByLabel('最低成交张数', { exact: true }).fill('5')
+  await settings.getByLabel('最小半径', { exact: true }).fill('10')
+  await settings.getByLabel('最大半径', { exact: true }).fill('80')
+  await settings.getByLabel('按成交量调整透明度', { exact: true }).check()
   await settings.getByRole('button', { name: '保存', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
 
@@ -422,6 +434,9 @@ test('filters CME bubbles by contract counts and joins cross-batch trades and co
     { venue: 'CME', price: 26_003.25, amount: 20 },
     { venue: 'CME', price: 26_001, amount: 7 },
   ])
+  const drawnBubbles = () => page.evaluate(() => [...(window as unknown as { canvasArcs: Set<string> }).canvasArcs])
+  // 7 and 38 contracts use radius and opacity derived from the 5-contract threshold.
+  await expect.poll(drawnBubbles).toEqual(expect.arrayContaining(['11.8/0.71', '27.6/0.92']))
   await host.getByText('指标', { exact: true }).click()
   await settingsButton.click()
   await expect(unit).toHaveValue('contracts')

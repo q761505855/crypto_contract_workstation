@@ -36,18 +36,19 @@ export interface BubbleDisplay extends BigTradeUnits {
   settings?: BubbleSettings
 }
 
-function tradeBubbleScale(amount: number, threshold: BigTradeThreshold): number {
-  const scale = threshold.unit === 'notional' ? Math.max(1, threshold.minimum) : threshold.minimum || 1
-  return amount / scale
+function tradeBubbleRatio(amount: number, threshold: BigTradeThreshold): number {
+  return amount / (threshold.minimum || 1)
 }
 
 export function tradeBubbleRadius(amount: number, threshold: BigTradeThreshold, settings: BubbleSettings): number {
   if (!settings.sizeByVolume) return settings.fixedRadius
-  return Math.min(settings.maxRadius, Math.max(settings.minRadius, 5 * Math.sqrt(tradeBubbleScale(amount, threshold))))
+  const baseRadius = settings.minRadius || 5
+  const radius = baseRadius * Math.sqrt(tradeBubbleRatio(amount, threshold))
+  return Math.min(settings.maxRadius, Math.max(settings.minRadius, radius))
 }
 
 export function tradeBubbleOpacity(amount: number, threshold: BigTradeThreshold, settings: BubbleSettings): number {
-  return settings.opacityByVolume ? 1 - 0.7 / (1 + tradeBubbleScale(amount, threshold)) : 1
+  return settings.opacityByVolume ? 1 - 0.7 / (1 + tradeBubbleRatio(amount, threshold)) : 1
 }
 
 export function drawTradeBubbleLabel(ctx: CanvasRenderingContext2D, amount: number, x: number, y: number, radius: number,
