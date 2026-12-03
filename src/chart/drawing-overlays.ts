@@ -6,6 +6,7 @@ import type { OrderFlowChart } from './order-flow-chart'
 import { profileDisplayCenter, type ProfileDisplay } from './order-flow-renderers'
 import { nextOpenTime } from '../market-data/intervals'
 import { RISK_REWARD_TOOLS, riskRewardMetrics, riskRewardSide, type RiskRewardSide } from './risk-reward'
+import type { RiskRewardSizing } from './risk-reward-sizing'
 
 const GROUP = 'drawing_tools'
 const PANE = 'candle_pane'
@@ -58,6 +59,7 @@ export class DrawingOverlays {
   private queued = false
   private disposed = false
   private applying = false
+  private riskRewardSizing: RiskRewardSizing | null = null
   private appearance: Pick<Partial<OverlayCreate>, 'visible' | 'lock' | 'mode'> = {}
   private readonly create: Chart['createOverlay']
   private readonly override: Chart['overrideOverlay']
@@ -76,7 +78,8 @@ export class DrawingOverlays {
       if (scope === null || chart.getDataList().length === 0 || (value.name === VOLUME_PROFILE_TOOL && !this.orderFlow?.supported)) return null
       if (this.draft) chart.removeOverlay(this.draft)
       const id = `drawing-${crypto.randomUUID()}`
-      const draft = this.create.call(chart, { ...this.appearance, ...value, groupId: GROUP, id, ...this.callbacks(id, scope) }, PANE)
+      const draft = this.create.call(chart, { ...this.appearance, ...value, groupId: GROUP, id,
+        ...(riskRewardSide(value.name) && { extendData: this.riskRewardSizing }), ...this.callbacks(id, scope) }, PANE)
       if (typeof draft === 'string') {
         this.setDraft(draft, value.name)
         const overlay = chart.getOverlayById(draft)
@@ -120,6 +123,17 @@ export class DrawingOverlays {
 
   startRiskReward(side: RiskRewardSide): boolean {
     return this.appearance.visible !== false && this.chart.createOverlay({ name: RISK_REWARD_TOOLS[side] }) !== null
+  }
+
+  setRiskRewardSizing(sizing: RiskRewardSizing | null): void {
+    if (this.riskRewardSizing === sizing) return
+    this.riskRewardSizing = sizing
+    for (const { id, name } of this.rendered.values()) {
+      if (riskRewardSide(name)) this.override.call(this.chart, { id, extendData: sizing })
+    }
+    if (this.draft && riskRewardSide(this.chart.getOverlayById(this.draft)?.name)) {
+      this.override.call(this.chart, { id: this.draft, extendData: sizing })
+    }
   }
 
   cancelRiskReward(): void {
@@ -258,7 +272,8 @@ export class DrawingOverlays {
           // The native open-ended wave uses the chart's single draft slot.
           if (name === 'anyWaves' && this.draft) continue
           const result = this.create.call(this.chart, { id, name, groupId: GROUP, points,
-            ...this.appearance, lock, ...this.callbacks(id, scope) }, PANE)
+            ...this.appearance, lock, ...(riskRewardSide(name) && { extendData: this.riskRewardSizing }),
+            ...this.callbacks(id, scope) }, PANE)
           if (!result) continue
           const overlay = this.chart.getOverlayById(id) as CoreOverlay | null
           if (overlay) this.toolStyles.set(overlay, structuredClone(overlay.styles))

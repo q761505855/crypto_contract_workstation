@@ -78,6 +78,14 @@ describe('automatic configuration sync', () => {
     expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
     expect(mergeConfig(before, local, base).preferences).toEqual(local)
   })
+  it('keeps the risk reward mode and amount together in a conflict', () => {
+    const before: BackupPreferences = { ...base, riskReward: { mode: 'fixed-loss', lossAmount: 100 } }
+    const local: BackupPreferences = { ...base, riskReward: { mode: 'ratio', lossAmount: 100 } }
+    const remote: BackupPreferences = { ...base, riskReward: { mode: 'fixed-loss', lossAmount: 200 } }
+    expect(mergeConfig(before, local, remote)).toEqual({ preferences: local, conflicts: ['riskReward'] })
+    expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
+    expect(mergeConfig(before, local, base).preferences).toEqual(local)
+  })
   it('resolves concurrent bubble bounds together and merges independent order-flow groups', () => {
     const chartIndicators = { schemaVersion: 1 as const, main: [], sub: [] }
     const withBounds = (minRadius: number, maxRadius: number): BackupPreferences => ({

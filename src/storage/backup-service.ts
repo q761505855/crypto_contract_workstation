@@ -7,6 +7,7 @@ import {
 } from '../chart/candle-preferences'
 import { SHOW_CANDLE_HOVER_DETAILS_KEY, readShowCandleHoverDetails, validateShowCandleHoverDetails } from '../chart/candle-hover-preferences'
 import { readShowTradeOverlays, SHOW_TRADE_OVERLAYS_KEY, validateShowTradeOverlays } from '../chart/trade-overlay-preferences'
+import { readRiskRewardPreferences, RISK_REWARD_KEY, validateRiskRewardPreferences, type RiskRewardPreferences } from '../chart/risk-reward-preferences'
 import { CHART_WINDOW_SIZE_KEY, readChartWindowSize, validateChartWindowSize, type ChartWindowSize } from '../chart/chart-window-preferences'
 import { CONFIG_PENDING_KEY, preferencesRestored } from './preference-events'
 import { CTRADER_TIMEFRAMES, klineCloseBoundary, nextOpenTime, SUPPORTED_TIMEFRAMES } from '../market-data/intervals'
@@ -96,6 +97,7 @@ export interface BackupPreferences {
   ctraderAccount?: string
   priceSource?: PriceSource
   chartIndicators?: ChartIndicatorPreferences
+  riskReward?: RiskRewardPreferences
   pinnedPeriods?: string[]
   replayStepPeriod?: ReplayStepPeriod
   showTradeOverlays?: boolean
@@ -228,6 +230,7 @@ function validatePreferences(value: unknown, currentIndicators?: ChartIndicatorP
     ...(item.pinnedPeriods === undefined ? {} : { pinnedPeriods: validatePinnedPeriods(item.pinnedPeriods) }),
     ...(item.replayStepPeriod === undefined ? {} : { replayStepPeriod: validateReplayStepPeriod(item.replayStepPeriod) }),
     ...(item.showTradeOverlays === undefined ? {} : { showTradeOverlays: validateShowTradeOverlays(item.showTradeOverlays) }),
+    ...(item.riskReward === undefined ? {} : { riskReward: validateRiskRewardPreferences(item.riskReward) }),
     ...(item.chartWindowSize === undefined ? {} : { chartWindowSize: validateChartWindowSize(item.chartWindowSize) }),
     ...(item.workspace === undefined ? {} : { workspace: validateWorkspacePreferences(item.workspace) }),
     ...(item.selectedSymbol === undefined ? {} : { selectedSymbol: validateSelectedSymbol(item.selectedSymbol) }),
@@ -978,6 +981,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
     pinnedPeriods: readPinnedPeriods(storage),
     replayStepPeriod: readReplayStepPeriod(storage),
     showTradeOverlays: readShowTradeOverlays(storage),
+    riskReward: readRiskRewardPreferences(storage),
     priceSource: readPriceSource(storage),
     chartWindowSize: readChartWindowSize(storage),
     candleType: readCandleType(storage),
@@ -1168,6 +1172,7 @@ export class WorkstationBackupService {
     this.storage.setItem(FAVORITES_PREFERENCE, JSON.stringify(preferences.favoriteSymbols))
     const fields = {
       chartIndicators: CHART_INDICATORS_PREFERENCE,
+      riskReward: RISK_REWARD_KEY,
       selectedSymbol: SELECTED_SYMBOL_STORAGE_KEY,
       okxSelectedSymbol: OKX_SYMBOL_STORAGE_KEY,
       databentoSelectedSymbol: DATABENTO_SYMBOL_STORAGE_KEY,

@@ -230,3 +230,22 @@
 }
 
 .chart-hover-details-setting .klinecharts-pro-switch { flex-shrink: 0; }
+
+.risk-reward-settings,
+.risk-reward-settings label {
+  display: grid;
+  gap: 8px;
+}
+
+.risk-reward-settings { gap: 14px; }
+.risk-reward-settings p { margin: 0; font-size: 13px; }
+.risk-reward-settings input,
+.risk-reward-settings select {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  color: inherit;
+  background: #101b2a;
+  border: 1px solid #34465f;
+  border-radius: 5px;
+}

@@ -53,6 +53,7 @@ import {
 import { SimulationPriceLabels, type PriceLabel, type PriceLabelText } from './simulation-price-labels'
 import { DrawingOverlays, type DrawingChange, type DrawingDraft, type DrawingSelection } from './drawing-overlays'
 import { registerRiskRewardOverlays, type RiskRewardSide } from './risk-reward'
+import type { RiskRewardSizing } from './risk-reward-sizing'
 import type { DrawingStore } from './drawings'
 import { CandleReadout } from './candle-readout'
 import { formatDisplayTime } from '../format-display-time'
@@ -114,6 +115,7 @@ export interface ChartAdapterPort {
   setOrderFlowPreferences?(preferences: OrderFlowPreferences): void
   startVolumeProfile?(): boolean
   startRiskReward?(side: RiskRewardSide): boolean
+  setRiskRewardSizing?(sizing: RiskRewardSizing | null): void
   cancelRiskReward?(): void
   getVisibleBybitDay?(): string
   downloadBybitDays?(start: string, end: string, report: (message: string) => void, review?: TradeDownloadReview): Promise<string>
@@ -387,6 +389,10 @@ export class ProChartAdapter implements ChartAdapterPort {
 
   startRiskReward(side: RiskRewardSide): boolean {
     return this.drawings?.startRiskReward(side) ?? false
+  }
+
+  setRiskRewardSizing(sizing: RiskRewardSizing | null): void {
+    this.drawings?.setRiskRewardSizing(sizing)
   }
 
   cancelRiskReward(): void {

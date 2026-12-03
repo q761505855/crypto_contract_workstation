@@ -19,6 +19,7 @@ import { ChartWorkspace, type ChartJumpRequest, type ChartViewportActions } from
 import { ChartWindowHost, openChartWindow } from '../chart/chart-window'
 import { drawingScope } from '../chart/drawings'
 import { readShowTradeOverlays, saveShowTradeOverlays } from '../chart/trade-overlay-preferences'
+import { cmeRiskRewardContract, riskRewardContract } from '../chart/risk-reward-sizing'
 import type { LoadedArchiveRange, SimulationOverlayState } from '../chart/pro-chart-adapter'
 import { SIMULATION_BUY_COLOR, SIMULATION_SELL_COLOR, type SimulationTradeLabel } from '../chart/simulation-price-line'
 import { DataManager } from '../components/DataManager'
@@ -51,6 +52,7 @@ import { readReplayStepPeriod, saveReplayStepPeriod } from '../replay/step-prefe
 import { ctraderReplayChartNeedsReload } from '../replay/ctrader-replay-datafeed'
 import { isCTraderReplayStepPeriod } from '../replay/step-periods'
 import { classifyRiskPrice, estimateRiskPnl } from '../simulation/risk-price'
+import { cmeContractMultiplier } from '../simulation/cme-fees'
 import { useSimulationController } from '../simulation/useSimulationController'
 import type { SimulationTrade } from '../simulation/models'
 import './app.css'
@@ -233,6 +235,18 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     if (sessionSymbol === undefined || sessionPeriod === undefined) return liveSelection
     return { symbol: sessionSymbol, period: replayPeriod && replayPeriod.sessionId === sessionId ? replayPeriod.period : sessionPeriod }
   }, [liveSelection, replayPeriod, sessionId, sessionPeriod, sessionSymbol])
+  const ticker = marketSelection.symbol.ticker
+  const replayTradingConfig = replay.session?.tradingConfig
+  const loadRiskRewardContract = useCallback(async (signal: AbortSignal) => {
+    if (source === 'databento-cme') {
+      const multiplier = replayTradingConfig?.cmeContractMultiplier ?? cmeContractMultiplier(ticker)
+      return multiplier === undefined ? undefined : cmeRiskRewardContract(multiplier)
+    }
+    const terms = replayTradingConfig
+      ? replayTradingConfig.ctrader ?? replayTradingConfig.okx
+      : await marketRuntime.service.getReplayTradingTerms(ticker, Date.now(), signal)
+    return terms && riskRewardContract(terms)
+  }, [marketRuntime, replayTradingConfig, source, ticker])
   const databentoRevision = databento?.files.revision
   const databentoTime = replay.session ? sessionVisibleUntil(replay.session) - 1 : chartReplayStartTime
   useEffect(() => {
@@ -643,6 +657,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             onLocalFolderChange={refreshLocalFolder}
             onLoadLocalArchives={loadLocalArchives}
             getOrderFlowLotSize={ticker => marketRuntime.service.source === 'ctrader' ? marketRuntime.service.getCachedLotSize?.(ticker) : undefined}
+            loadRiskRewardContract={loadRiskRewardContract}
             jumpRequest={chartJumpRequest}
             onJumpComplete={completeChartTimeJump}
             onReplayStartTimeChange={setChartReplayStartTime}

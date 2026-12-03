@@ -322,7 +322,7 @@ export class GitHubSyncService {
       const value = parseJson(file.bytes, entry.path) as Record<string, unknown> | null
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) throw new Error(`${entry.path} 格式无效`)
       if (entry.path === 'config/favorites.json') preferences.favoriteSymbols = value.favoriteSymbols
-      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'showTradeOverlays', 'chartWindowSize']) {
+      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'showTradeOverlays', 'chartWindowSize']) {
         if (value[key] !== undefined) preferences[key] = value[key]
       }
     }
@@ -662,6 +662,7 @@ export class GitHubSyncService {
           schemaVersion?: unknown
           binanceRestBaseUrl?: unknown
           chartIndicators?: unknown
+          riskReward?: unknown
           selectedSymbol?: unknown
           okxSelectedSymbol?: unknown
           databentoSelectedSymbol?: unknown
@@ -733,6 +734,9 @@ export class GitHubSyncService {
         if (value.chartIndicators !== undefined) {
           preferences.chartIndicators =
             value.chartIndicators as BackupPreferences['chartIndicators']
+        }
+        if (value.riskReward !== undefined) {
+          preferences.riskReward = value.riskReward as BackupPreferences['riskReward']
         }
       } else if (entry.path === 'config/favorites.json') {
         const value = parseJson(file.bytes, entry.path) as {

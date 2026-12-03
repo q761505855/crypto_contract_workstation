@@ -74,6 +74,7 @@ function backup(): BackupEnvelope {
     candleUpColor: '#19aaff80',
     candleDownColor: '#ffad3500',
     candleTransparency: 37,
+    riskReward: { mode: 'fixed-loss', lossAmount: 125.75 },
     showCandleHoverDetails: false,
     binanceRestBaseUrl: 'https://fapi.binance.com',
     favoriteSymbols: ['BTCUSDT'],
@@ -543,6 +544,7 @@ describe('GitHubSyncService', () => {
     delete legacy.showCandleHoverDetails
     delete legacy.replayStepPeriod
     delete legacy.showTradeOverlays
+    delete legacy.riskReward
     delete legacy.chartWindowSize
     delete legacy.ctraderAccount
     delete legacy.databentoSelectedSymbol
@@ -557,11 +559,19 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('chart.showCandleHoverDetails.v1')).toBe('false')
     expect(targetStorage.getItem('replay.stepPeriod.v1')).toBe('"1M"')
     expect(targetStorage.getItem('chart.showTradeOverlays.v1')).toBe('false')
+    expect((await targetBackups.exportPreferences()).data.preferences?.riskReward).toEqual(complete.riskReward)
     expect(targetStorage.getItem('chart.windowSize.v1')).toBe(JSON.stringify(complete.chartWindowSize))
     expect(targetStorage.getItem('marketData.databentoSelectedSymbol.v1')).toBe('"NQ.FUT"')
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
     const before = (await targetBackups.exportAll()).data
+    for (const riskReward of [null, '', [], {}, { mode: 'other' }, { mode: 'fixed-loss' },
+      ...[null, '', 0, -1, '100'].map(lossAmount => ({ mode: 'fixed-loss', lossAmount }))]) {
+      await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', riskReward })
+      await expect(target.readConfig(client(remote))).rejects.toThrow('riskReward')
+      await expect(target.pull(client(remote))).rejects.toThrow('riskReward')
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
     for (const field of ['candleUpColor', 'candleDownColor']) {
       for (const color of [null, '', 0, '#abcz', 'rgba(0,0,0,2)']) {
         await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', [field]: color })

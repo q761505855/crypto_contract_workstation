@@ -17,7 +17,7 @@ function stable(value: unknown): string {
 }
 const equal = (left: unknown, right: unknown) => stable(left) === stable(right)
 const atomicFields = new Set([
-  'chartWindowSize', 'selectedSymbol', 'okxSelectedSymbol',
+  'chartWindowSize', 'selectedSymbol', 'okxSelectedSymbol', 'riskReward',
   'chartIndicators.orderFlow.footprint', 'chartIndicators.orderFlow.bubbles',
 ])
 

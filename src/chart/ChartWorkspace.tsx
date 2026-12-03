@@ -39,6 +39,9 @@ import type { DrawingStore } from './drawings'
 import type { DrawingDraft, DrawingSelection } from './drawing-overlays'
 import { DrawingSelectionToolbar } from './DrawingSelectionToolbar'
 import { RiskRewardToolbar } from './RiskRewardToolbar'
+import { RiskRewardSettingsDialog } from './RiskRewardSettingsDialog'
+import { readRiskRewardPreferences, saveRiskRewardPreferences } from './risk-reward-preferences'
+import type { RiskRewardContract } from './risk-reward-sizing'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
 import { OkxLocalDataDialog } from '../components/OkxLocalDataDialog'
 import { resolveDayDownloadRange, TradeDownloadRange, type DayDownloadSelection } from '../components/TradeDownloadRange'
@@ -78,6 +81,7 @@ export interface ChartWorkspaceProps {
   onLocalFolderChange?: (replaced: boolean) => void
   onLoadLocalArchives?: (symbol: string, days: readonly string[], append: boolean) => Promise<void>
   getOrderFlowLotSize?: (ticker: string) => number | undefined
+  loadRiskRewardContract?: (signal: AbortSignal) => Promise<RiskRewardContract | undefined>
 }
 
 export interface ChartJumpRequest {
@@ -152,6 +156,7 @@ export function ChartWorkspace({
   onLocalFolderChange,
   onLoadLocalArchives,
   getOrderFlowLotSize,
+  loadRiskRewardContract,
 }: ChartWorkspaceProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const scrollPortRef = useRef<HTMLDivElement | null>(null)
@@ -161,6 +166,15 @@ export function ChartWorkspace({
   const [symbolPickerOpen, setSymbolPickerOpen] = useState(false)
   const [drawingToolbar, setDrawingToolbar] = useState<HTMLElement | null>(null)
   const [riskRewardToolbar, setRiskRewardToolbar] = useState<HTMLElement | null>(null)
+  const [riskRewardSettingsSlot, setRiskRewardSettingsSlot] = useState<HTMLElement | null>(null)
+  const [riskRewardSettingsOpen, setRiskRewardSettingsOpen] = useState(false)
+  const [riskRewardPreferences, setRiskRewardPreferences] = useState(readRiskRewardPreferences)
+  const [riskRewardMarket, setRiskRewardMarket] = useState<{
+    loader: ChartWorkspaceProps['loadRiskRewardContract']
+    contract?: RiskRewardContract
+  }>()
+  const riskRewardContract = riskRewardMarket?.loader === loadRiskRewardContract ? riskRewardMarket?.contract : undefined
+  const needsRiskRewardContract = riskRewardSettingsOpen || riskRewardPreferences.mode === 'fixed-loss'
   const [drawingDraft, setDrawingDraft] = useState<DrawingDraft | null>(null)
   const [drawingSelection, setDrawingSelection] = useState<DrawingSelection | null>(null)
   const [localDownload, setLocalDownload] = useState<{ anchor: string | undefined; symbol: string } | null>(null)
@@ -401,10 +415,34 @@ export function ChartWorkspace({
     const restored = () => {
       applyCandleColor('up', readCandleColor('up'))
       applyCandleColor('down', readCandleColor('down'))
+      setRiskRewardPreferences(readRiskRewardPreferences())
+      setRiskRewardSettingsOpen(false)
     }
     window.addEventListener(PREFERENCES_RESTORED, restored)
     return () => window.removeEventListener(PREFERENCES_RESTORED, restored)
   }, [applyCandleColor, auxiliary])
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host || !drawingStore) return
+    const selector = '.klinecharts-pro-indicator-modal-list'
+    const slot = document.createElement('li')
+    slot.className = 'order-flow-indicator-row'
+    const synchronize = () => {
+      const list = host.querySelector(selector)
+      if (list && slot.parentElement !== list) list.prepend(slot)
+      if (!list) slot.remove()
+      setRiskRewardSettingsSlot(list ? slot : null)
+    }
+    const observer = new MutationObserver(records => {
+      if (records.some(({ addedNodes, removedNodes }) =>
+        [...addedNodes, ...removedNodes].some(node =>
+          node instanceof Element && (node.matches(selector) || node.querySelector(selector))))) synchronize()
+    })
+    observer.observe(host, { childList: true, subtree: true })
+    synchronize()
+    return () => { observer.disconnect(); slot.remove() }
+  }, [drawingStore])
 
   useEffect(() => {
     const host = hostRef.current
@@ -474,6 +512,24 @@ export function ChartWorkspace({
   useEffect(() => {
     if (drawingStore) adapterRef.current?.setDrawingScope?.(drawingStore, drawingScope, setDrawingSelection, setDrawingDraft)
   }, [drawingStore, drawingScope])
+
+  useEffect(() => {
+    if (!loadRiskRewardContract || !needsRiskRewardContract) return
+    const request = new AbortController()
+    const loaded = (contract?: RiskRewardContract) => {
+      if (!request.signal.aborted) setRiskRewardMarket({ loader: loadRiskRewardContract, contract })
+    }
+    void loadRiskRewardContract(request.signal).then(loaded, () => loaded())
+    return () => request.abort()
+  }, [loadRiskRewardContract, needsRiskRewardContract])
+
+  useEffect(() => {
+    adapterRef.current?.setRiskRewardSizing?.(riskRewardPreferences.mode === 'fixed-loss' ? {
+      lossAmount: riskRewardPreferences.lossAmount,
+      contract: riskRewardContract,
+      loading: loadRiskRewardContract !== undefined && riskRewardMarket?.loader !== loadRiskRewardContract,
+    } : null)
+  }, [drawingStore, loadRiskRewardContract, riskRewardContract, riskRewardMarket, riskRewardPreferences])
 
   useEffect(() => {
     if (reloadKeyRef.current !== reloadKey) {
@@ -874,6 +930,16 @@ export function ChartWorkspace({
         <RiskRewardToolbar draft={drawingDraft} onCancel={cancelRiskReward}
           onStart={side => adapterRef.current?.startRiskReward?.(side) ?? false} />, riskRewardToolbar,
       )}
+      {riskRewardSettingsSlot && createPortal(<>
+        <span>盈亏比</span>
+        <button type="button" className="order-flow-indicator-gear" aria-label="盈亏比设置" title="盈亏比设置"
+          onClick={() => setRiskRewardSettingsOpen(true)}>⚙</button>
+      </>, riskRewardSettingsSlot)}
+      {riskRewardSettingsOpen && <RiskRewardSettingsDialog preferences={riskRewardPreferences} currency={riskRewardContract?.currency}
+        onClose={() => setRiskRewardSettingsOpen(false)} onSave={preferences => {
+          setRiskRewardPreferences(saveRiskRewardPreferences(preferences))
+          setRiskRewardSettingsOpen(false)
+        }} />}
       <WorkspaceDialog open={dayDownloadSelection !== null || dayDownloadReview !== null} title="下载成交数据"
         onClose={() => finishDayDownloadReview(canDownloadHistory ? 'archives' : 'cancel')}
         className="bybit-download-dialog">

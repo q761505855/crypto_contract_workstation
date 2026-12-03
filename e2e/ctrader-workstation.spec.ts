@@ -179,6 +179,105 @@ test('draws, edits and restores long and short risk/reward measurements', async 
   }, short.id)).toBe(3)
 })
 
+test('calculates fractional lots in fixed-loss mode and restores its settings', async ({ page }) => {
+  const now = Date.UTC(2026, 10, 20, 14, 45, 30)
+  await page.clock.setFixedTime(now)
+  await connectFixture(page, false, { historyAvailable: stamp => stamp >= now - 180 * 15 * minute })
+  const probe = await installViewportProbe(page)
+  await page.addInitScript(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...width) {
+      if (text.startsWith('参考下单 ')) Reflect.set(window, 'fixedLossLabel', text)
+      fillText.call(this, text, x, y, ...width)
+    }
+  })
+  await page.goto('./')
+  await page.waitForFunction(() => '__viewportTestAdapter' in window)
+  await expect.poll(async () => (await probe()).timestamps.length).toBeGreaterThan(0)
+  const dialog = page.getByRole('dialog', { name: '盈亏比设置' })
+  const openSettings = async () => {
+    await page.getByText('指标', { exact: true }).click()
+    await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: '盈亏比设置' }).click()
+    await expect(dialog).toBeVisible()
+  }
+  const mode = dialog.getByLabel('计算模式')
+  const amount = dialog.getByLabel(/亏损金额/)
+  const save = dialog.getByRole('button', { name: '保存' })
+  await openSettings()
+  await expect(mode).toHaveValue('ratio')
+  await mode.selectOption('fixed-loss')
+  await expect(dialog.getByLabel('亏损金额（USD）')).toBeVisible()
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('大于 0')
+  await amount.fill('37.25')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+
+  const bounds = await page.evaluate(() => {
+    const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+    return coreChart.getDom('candle_pane', 'main' as import('klinecharts').DomPosition)!.getBoundingClientRect().toJSON()
+  })
+  const click = (x: number, y: number) => page.mouse.click(bounds.left + bounds.width * x, bounds.top + bounds.height * y)
+  const label = () => page.evaluate(() => Reflect.get(window, 'fixedLossLabel') as string | undefined)
+  await page.locator('.klinecharts-pro-drawing-bar').getByRole('button', { name: '盈亏比', exact: true }).click()
+  await page.getByRole('button', { name: '做多盈亏比', exact: true }).click()
+  await click(0.25, 0.5)
+  await click(0.4, 0.68)
+  await expect.poll(label).toMatch(/^参考下单 \d+\.\d+ 手 · 固定亏损 37\.25 USD$/)
+  await click(0.42, 0.18)
+  const chartPoints = () => page.evaluate(() => {
+    const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+    const { local } = JSON.parse(localStorage.getItem('crypto-contract-workstation:ctrader:chart.drawings.v1') ?? '{}')
+    const id = local?.drawings[0]?.id
+    const overlay = id && coreChart.getOverlayById(id)
+    if (!overlay) return null
+    const { x, y } = coreChart.convertToPixel(overlay.points[1], { paneId: 'candle_pane' }) as { x: number; y: number }
+    return { x, y, entry: Number(overlay.points[0].value?.toFixed(5)), stop: Number(overlay.points[1].value?.toFixed(5)) }
+  })
+  const lots = async () => Number((await label())?.match(/^参考下单 (\S+) 手/)?.[1])
+  await expect.poll(chartPoints).not.toBeNull()
+  const initial = (await chartPoints())!
+  await expect.poll(lots).toBeCloseTo(37.25 / ((initial.entry - initial.stop) * 100000), 8)
+  const stopX = bounds.left + initial.x
+  const stopY = bounds.top + initial.y
+  await page.mouse.click(stopX, stopY)
+  await page.mouse.move(stopX, stopY)
+  await page.mouse.down()
+  await page.mouse.move(stopX, stopY + 19, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await chartPoints())?.stop).toBeLessThan(initial.stop)
+  const revised = (await chartPoints())!
+  await expect.poll(lots).toBeCloseTo(37.25 / ((revised.entry - revised.stop) * 100000), 8)
+
+  await page.reload()
+  await expect.poll(label).toContain('固定亏损 37.25 USD')
+  await openSettings()
+  await expect(mode).toHaveValue('fixed-loss')
+  await expect(amount).toHaveValue('37.25')
+  await mode.selectOption('ratio')
+  await save.click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await page.getByRole('button', { name: '工具', exact: true }).click()
+  await page.getByTestId('open-data-manager').click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: '导出应用配置' }).click(),
+  ])
+  const archive = JSON.parse(await readFile((await download.path())!, 'utf8'))
+  expect(archive.data.preferences.riskReward).toEqual({ mode: 'ratio', lossAmount: 37.25 })
+  archive.data.preferences.riskReward = { mode: 'fixed-loss', lossAmount: 14.5 }
+  page.once('dialog', prompt => prompt.accept())
+  await page.getByTestId('import-backup-file').setInputFiles({
+    name: 'risk-reward-preferences.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(archive)),
+  })
+  await expect(page.getByTestId('backup-status')).toContainText('刷新页面')
+  await page.reload()
+  await expect.poll(label).toContain('固定亏损 14.5 USD')
+  await openSettings()
+  await expect(amount).toHaveValue('14.5')
+})
+
 test('edits, locks, unlocks and deletes a selected drawing', async ({ page }) => {
   const now = Date.UTC(2026, 10, 20, 14, 45, 30)
   await page.clock.setFixedTime(now)
@@ -538,14 +637,16 @@ test('turns the candle hover details off in chart settings and remembers the cho
   await expect(details).toBeHidden()
 })
 
-test('restores candle colors and transparency from GitHub on startup and updates the open chart', async ({ page }) => {
+test('restores candle styles and risk/reward settings from GitHub on startup and updates the open chart', async ({ page }) => {
   await connectFixture(page)
   await installViewportProbe(page)
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
-  const cloudFiles = (candleTransparency: number, candleUpColor: string, candleDownColor?: string) => {
+  const cloudFiles = (candleTransparency: number, candleUpColor: string,
+    lossAmount: number, candleDownColor?: string) => {
     const files = new Map([
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
+        riskReward: { mode: 'fixed-loss', lossAmount },
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -558,7 +659,8 @@ test('restores candle colors and transparency from GitHub on startup and updates
     })))
     return files
   }
-  const snapshots = new Map([['config-start', cloudFiles(35, '#288ade80', '#e3713300')], ['config-update', cloudFiles(0, '#431bea')]])
+  const snapshots = new Map([['config-start', cloudFiles(35, '#288ade80', 62.5, '#e3713300')],
+    ['config-update', cloudFiles(0, '#431bea', 87.25)]])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
     const headers = { 'access-control-allow-origin': '*' }
@@ -579,9 +681,22 @@ test('restores candle colors and transparency from GitHub on startup and updates
   await page.goto('./')
   await expect(page.getByLabel('最新 K 线')).toBeVisible()
   await expect.poll(readCandleStyles).toEqual({ transparency: 35, up: '#288ade80', down: '#e3713300' })
+  const riskRewardDialog = page.getByRole('dialog', { name: '盈亏比设置' })
+  const openRiskRewardSettings = async () => {
+    await page.getByText('指标', { exact: true }).click()
+    await page.getByRole('button', { name: '盈亏比设置', exact: true }).click()
+  }
+  await openRiskRewardSettings()
+  await expect(riskRewardDialog.getByLabel(/亏损金额/)).toHaveValue('62.5')
+  await riskRewardDialog.getByLabel(/亏损金额/).fill('113')
   head = 'config-update'
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
+  await expect(riskRewardDialog).toBeHidden()
+  await openRiskRewardSettings()
+  await expect(riskRewardDialog.getByLabel(/亏损金额/)).toHaveValue('87.25')
+  await riskRewardDialog.getByRole('button', { name: '取消' }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
   await expect(page.getByRole('slider', { name: 'K 线透明度' })).toHaveValue('0')
   await expect(page.getByLabel('阳线颜色', { exact: true })).toHaveValue('#431bea')

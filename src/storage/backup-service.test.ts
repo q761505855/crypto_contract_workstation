@@ -6,6 +6,7 @@ import { DrawingStore } from '../chart/drawings'
 import { CHART_WINDOW_SIZE_KEY, DEFAULT_CHART_WINDOW_SIZE, saveChartWindowSize } from '../chart/chart-window-preferences'
 import { DEFAULT_PINNED_PERIODS, PINNED_PERIODS_KEY } from '../chart/period-preferences'
 import { PIVOTS_DEFAULT_PARAMS } from '../chart/pivots'
+import { RISK_REWARD_KEY, readRiskRewardPreferences, saveRiskRewardPreferences } from '../chart/risk-reward-preferences'
 import {
   CHART_INDICATORS_PREFERENCE,
   type ChartIndicatorPreferences,
@@ -61,6 +62,35 @@ it('round-trips candle hover visibility and rejects malformed saved settings bef
       expect(target.getItem(key)).toBe('false')
       expect(readPriceSource(target)).toBe('ctrader')
     }
+  }
+})
+
+it('round-trips fixed loss settings in configuration and full backups and validates before writing', async () => {
+  const local = new MemoryPreferences()
+  const target = new MemoryPreferences()
+  const backups = new WorkstationBackupService('risk-reward-source', local)
+  const restores = new WorkstationBackupService('risk-reward-target', target)
+  expect(readRiskRewardPreferences(local)).toEqual({ mode: 'ratio' })
+  local.setItem(RISK_REWARD_KEY, '{"mode":"fixed-loss","lossAmount":0}')
+  expect(readRiskRewardPreferences(local)).toEqual({ mode: 'ratio' })
+
+  const fixed = saveRiskRewardPreferences({ mode: 'fixed-loss', lossAmount: 21.75 }, local)
+  for (const envelope of [await backups.exportPreferences(), await backups.exportAll()]) {
+    expect(envelope.data.preferences?.riskReward).toEqual(fixed)
+    await restores.import(envelope)
+    expect(readRiskRewardPreferences(target)).toEqual(fixed)
+    const { riskReward: _removed, ...legacy } = envelope.data.preferences!
+    await restores.import({ ...envelope, data: { ...envelope.data, preferences: legacy } })
+    expect(readRiskRewardPreferences(target)).toEqual(fixed)
+    for (const riskReward of [null, {}, [], { mode: 'fixed-loss' }, { mode: 'ratio', lossAmount: null },
+      ...[0, -1, '', '20', Infinity].map(lossAmount => ({ mode: 'fixed-loss', lossAmount }))]) {
+      await expect(restores.import({ ...envelope, data: { ...envelope.data,
+        preferences: { ...legacy, priceSource: 'okx', riskReward } } })).rejects.toThrow('riskReward')
+      expect(readRiskRewardPreferences(target)).toEqual(fixed)
+      expect(readPriceSource(target)).toBe('ctrader')
+    }
+    await restores.import({ ...envelope, data: { ...envelope.data, preferences: { ...legacy, riskReward: { mode: 'ratio' } } } })
+    expect(readRiskRewardPreferences(target)).toEqual({ mode: 'ratio' })
   }
 })
 
