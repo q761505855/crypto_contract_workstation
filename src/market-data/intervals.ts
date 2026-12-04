@@ -29,6 +29,12 @@ const FIXED_INTERVALS = Object.freeze({
 type FixedTimeframe = keyof typeof FIXED_INTERVALS
 export type MarketTimeframe = FixedTimeframe | '1w' | '1M'
 
+function fixedInterval(timeframe: string): number | undefined {
+  if (timeframe === '1s') return 1_000
+  if (timeframe === '15s') return 15_000
+  return FIXED_INTERVALS[timeframe as FixedTimeframe]
+}
+
 export const CTRADER_TIMEFRAMES = [
   '1m', '2m', '3m', '4m', '5m', '10m', '15m', '30m',
   '1h', '4h', '12h', '1d', '1w', '1M',
@@ -38,6 +44,13 @@ export type CTraderTimeframe = typeof CTRADER_TIMEFRAMES[number]
 
 export function isCTraderTimeframe(value: string): value is CTraderTimeframe {
   return (CTRADER_TIMEFRAMES as readonly string[]).includes(value)
+}
+
+export const WORKSTATION_TIMEFRAMES = ['15s', ...CTRADER_TIMEFRAMES] as const
+export type WorkstationTimeframe = typeof WORKSTATION_TIMEFRAMES[number]
+
+export function isWorkstationTimeframe(value: string): value is WorkstationTimeframe {
+  return value === '15s' || isCTraderTimeframe(value)
 }
 
 const WEEK_INTERVAL = 7 * 86_400_000
@@ -74,7 +87,7 @@ export function nextOpenTime(openTime: number, timeframe: string): number {
   if (timeframe === '1w') {
     return openTime + WEEK_INTERVAL
   }
-  const interval = FIXED_INTERVALS[timeframe as FixedTimeframe]
+  const interval = fixedInterval(timeframe)
   if (interval === undefined) {
     throw new Error(`不支持的周期：${timeframe}`)
   }
@@ -91,7 +104,7 @@ export function previousOpenTime(openTime: number, timeframe: string): number {
   if (timeframe === '1w') {
     return openTime - WEEK_INTERVAL
   }
-  const interval = FIXED_INTERVALS[timeframe as FixedTimeframe]
+  const interval = fixedInterval(timeframe)
   if (interval === undefined) {
     throw new Error(`不支持的周期：${timeframe}`)
   }
@@ -116,7 +129,7 @@ export function alignOpenTime(
     const anchor = timestamp < FIRST_NEW_THREE_DAY_OPEN ? LAST_OLD_THREE_DAY_OPEN : FIRST_NEW_THREE_DAY_OPEN
     floor = Math.floor((timestamp - anchor) / THREE_DAYS) * THREE_DAYS + anchor
   } else {
-    const interval = timeframe === LEGACY_THREE_DAY_TIMEFRAME ? THREE_DAYS : FIXED_INTERVALS[timeframe as FixedTimeframe]
+    const interval = timeframe === LEGACY_THREE_DAY_TIMEFRAME ? THREE_DAYS : fixedInterval(timeframe)
     if (interval === undefined) {
       throw new Error(`不支持的周期：${timeframe}`)
     }

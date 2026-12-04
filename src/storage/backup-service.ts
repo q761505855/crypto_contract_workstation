@@ -10,7 +10,7 @@ import { readShowTradeOverlays, SHOW_TRADE_OVERLAYS_KEY, validateShowTradeOverla
 import { readRiskRewardPreferences, RISK_REWARD_KEY, validateRiskRewardPreferences, type RiskRewardPreferences } from '../chart/risk-reward-preferences'
 import { CHART_WINDOW_SIZE_KEY, readChartWindowSize, validateChartWindowSize, type ChartWindowSize } from '../chart/chart-window-preferences'
 import { CONFIG_PENDING_KEY, preferencesRestored } from './preference-events'
-import { CTRADER_TIMEFRAMES, klineCloseBoundary, nextOpenTime, SUPPORTED_TIMEFRAMES } from '../market-data/intervals'
+import { isWorkstationTimeframe, klineCloseBoundary, nextOpenTime, SUPPORTED_TIMEFRAMES } from '../market-data/intervals'
 import { PINNED_PERIODS_KEY, readPinnedPeriods, validatePinnedPeriods } from '../chart/period-preferences'
 import {
   loadWorkspacePreferences,
@@ -391,7 +391,7 @@ function validateSession(value: unknown, index: number): ReplaySession {
   const nativeSymbol = cmeSource
     ? validateDatabentoReplaySymbol(symbol)
     : okxSource ? validateSelectedOkxSymbol(symbol) : native ? validateSelectedSymbol(symbol) : undefined
-  if (native ? nativeSymbol?.exchange !== (cmeSource ? 'CME' : okxSource ? 'OKX' : 'CTRADER') || !CTRADER_TIMEFRAMES.some(period => period === timeframe)
+  if (native ? nativeSymbol?.exchange !== (cmeSource ? 'CME' : okxSource ? 'OKX' : 'CTRADER') || !isWorkstationTimeframe(timeframe)
     : !ticker.endsWith('USDT') || !SUPPORTED_TIMEFRAMES.includes(timeframe)) {
     throw new Error(`${field} 的交易对或周期无效`)
   }
@@ -436,9 +436,10 @@ function validateSession(value: unknown, index: number): ReplaySession {
     }
     const fine = isFineStepPeriod(cursorPeriod)
     const width = cursorPeriod === 'tick' ? 1 : fine ? SECOND_STEP_MS[cursorPeriod] : 60_000
+    const initialCandle = currentTime === startTime && cursorPeriod === timeframe
     if (![startTime, currentTime, endTime].every(time => Number.isSafeInteger(time) && time >= 0) ||
-      startTime % 60_000 !== 0 || currentTime % width !== 0 ||
-      (fine && currentTime < nextOpenTime(startTime, timeframe)) ||
+      startTime % (timeframe === '15s' ? SECOND_STEP_MS['15s'] : 60_000) !== 0 || currentTime % width !== 0 ||
+      (fine && !initialCandle && currentTime < nextOpenTime(startTime, timeframe)) ||
       visibleUntil !== (fine ? currentTime + width : nextOpenTime(currentTime, cursorPeriod)) ||
       visibleUntil === undefined || visibleUntil <= currentTime || visibleUntil > endTime + 1) {
       throw new Error(`${field}.visibleUntil 的回放进度无效`)

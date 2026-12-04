@@ -352,6 +352,19 @@ it('validates native periods, cTrader settings and the archived cursor without r
   expect((await target.exportPreferences()).data.preferences?.favoriteSymbols).toEqual(['EURUSD'])
 })
 
+it('round-trips an initial replay candle on a 15s chart', async () => {
+  const target = new WorkstationBackupService(`15s-session-${crypto.randomUUID()}`, new MemoryPreferences())
+  const archive = await target.exportAll()
+  const replay = { ...session(), symbol: { exchange: 'CTRADER', ticker: 'EURUSD' },
+    period: { text: '15s', multiplier: 15, timespan: 'second' }, marketSource: 'ctrader', cursorTimeframe: '15s',
+    startTime: 15_000, currentTime: 15_000, endTime: 59_999, visibleUntil: 30_000 } as const
+  archive.data.sessions = [replay]
+  await target.import(archive)
+  expect((await target.exportAll()).data.sessions).toEqual([replay])
+  archive.data.sessions = [{ ...replay, startTime: 14_999 }]
+  await expect(target.import(archive)).rejects.toThrow('visibleUntil')
+})
+
 it('rejects explicit invalid IC Markets specifications before modifying preferences or sessions', async () => {
   const target = new WorkstationBackupService(`invalid-ic-markets-${crypto.randomUUID()}`, new MemoryPreferences())
   const archive = await target.exportAll()
@@ -1135,17 +1148,30 @@ describe('WorkstationBackupService', () => {
     expect(targetPreferences.getItem(PINNED_PERIODS_KEY)).toBe('[]')
   })
 
+  it('round-trips a pinned 15s chart period through both JSON archives', async () => {
+    const preferences = new MemoryPreferences()
+    preferences.setItem(PINNED_PERIODS_KEY, '["1h","15s"]')
+    const service = new WorkstationBackupService(`seconds-${crypto.randomUUID()}`, preferences)
+    for (const archive of [await service.exportPreferences(), await service.exportAll()]) {
+      expect(archive.data.preferences?.pinnedPeriods).toEqual(['15s', '1h'])
+      const restored = new MemoryPreferences()
+      const target = new WorkstationBackupService(`seconds-target-${crypto.randomUUID()}`, restored)
+      await target.import(archive)
+      expect((await target.exportPreferences()).data.preferences?.pinnedPeriods).toEqual(['15s', '1h'])
+    }
+  })
+
   it('keeps local shortcuts when importing older archives without pinnedPeriods', async () => {
     const preferences = new MemoryPreferences()
-    preferences.setItem(PINNED_PERIODS_KEY, '["1h"]')
+    preferences.setItem(PINNED_PERIODS_KEY, '["15s","1h"]')
     const service = new WorkstationBackupService(`legacy-periods-${crypto.randomUUID()}`, preferences)
     const archive = await service.exportPreferences()
     delete archive.data.preferences!.pinnedPeriods
     await service.import(archive)
-    expect(preferences.getItem(PINNED_PERIODS_KEY)).toBe('["1h"]')
+    expect(preferences.getItem(PINNED_PERIODS_KEY)).toBe('["15s","1h"]')
   })
 
-  it.each([null, '1h', [15], ['unsupported'], ['1h', '1h']].map((value) => ({ value })))('rejects invalid pinned periods $value before importing any data', async ({ value: invalid }) => {
+  it.each([null, '1h', [15], ['15S'], ['1s'], ['unsupported'], ['15s', '15s']].map((value) => ({ value })))('rejects invalid pinned periods $value before importing any data', async ({ value: invalid }) => {
     const preferences = new MemoryPreferences()
     preferences.setItem(PINNED_PERIODS_KEY, '["1h"]')
     preferences.setItem('marketData.binanceBaseUrl', 'https://example.test')

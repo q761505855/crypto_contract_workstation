@@ -8,6 +8,8 @@
 
 顶部“行情来源”支持 cTrader、OKX、OKX-本地和 Databento-CME。在线 OKX 通过公开接口读取可交易的 USDT 线性永续合约目录、逐笔成交、历史和实时 K 线，无需 OKX API 密钥。2m、4m、10m 图表周期由 OKX 较小的 K 线合成，日、周、月使用 UTC K 线。两种 OKX 来源共用上次选择的 OKX 品种。
 
+在「图表周期」菜单可选择或固定 `15s`。cTrader 用买价报价聚合，OKX 用平台的 1 秒 K 线聚合，OKX-本地和 Databento-CME 用已加载的逐笔成交归档聚合。在线 OKX 的 15 秒历史覆盖最近三个月。回放中也可切换到 15 秒图，回放步进仍可独立选择。 [cTrader 行情接口](https://help.ctrader.com/open-api/symbol-data/) · [OKX 历史 K 线接口](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks-history)
+
 ### Databento-CME 本地历史回放
 
 在桌面 Chrome 或 Edge 中选择「Databento-CME → 本地数据管理 → 选择文件夹」。请选择包含产品子文件夹的根目录，例如选择 `D:\trade_data\databento`，图表产品列表会列出其下一层的 `NQ.FUT`。产品文件夹中放置 Databento 的 `GLBX.MDP3` Trades 日档，文件名如 `glbx-mdp3-20261123.trades.dbn.zst`，也可使用未压缩的 `.trades.dbn`。在图表顶部选择产品，再回到「本地数据管理」。浏览器只需要目录读取权限。

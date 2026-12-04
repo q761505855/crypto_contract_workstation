@@ -32,6 +32,21 @@ function marketFor(days: Record<string, OkxLocalTrade[]>, activate = true) {
 }
 
 describe('OKX local trade candles', () => {
+  it('keeps trades on the 15s boundary in separate candles and skips empty buckets', async () => {
+    const { market, files } = marketFor({ '2025-01-02': [
+      trade('3', day + 15_000, 110, 3), trade('2', day + 14_999, 90, 2),
+      trade('1', day + 1, 100), trade('4', day + 45_000, 120),
+    ] })
+    expect(await market.loadCandles('trade', symbol, '15s', day, day + 59_999)).toMatchObject([
+      { openTime: day, open: '100', close: '90', volume: '0.03', isClosed: true },
+      { openTime: day + 15_000, open: '110', close: '110', volume: '0.03', isClosed: true },
+      { openTime: day + 45_000, open: '120', close: '120', volume: '0.01', isClosed: true },
+    ])
+    expect(await market.loadCandles('trade', symbol, '1m', day, day)).toMatchObject([
+      { openTime: day, open: '100', low: '90', high: '120', close: '120', volume: '0.07' },
+    ])
+    expect(files.scan).toHaveBeenCalledTimes(1)
+  })
   it('starts empty and only opens dates explicitly activated for the symbol', async () => {
     const { market, files } = marketFor({
       '2025-01-02': [trade('1', day, 100), trade('2', day + 12 * hour, 110)],

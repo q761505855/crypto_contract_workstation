@@ -2,7 +2,7 @@ import type { LocalArchiveMarket } from '../local-archive-market'
 import type { CTraderTick } from '../ctrader-market'
 import { DATABENTO_PRICE_PRECISION, type MarketCandle, type MarketSymbol } from '../models'
 import { BYBIT_DAY_MS as DAY, bybitDay, bybitDayStart, type BybitTrade } from '../bybit/trades'
-import { alignOpenTime, isCTraderTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
+import { alignOpenTime, isWorkstationTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
 import { aggregateLocalBars, type LocalBar } from '../local-bars'
 import { appendIndexedReplayTicks, localTradeIndexBytes, visitIndexedPriceSizes, visitIndexedTrades, type LocalTradeIndex } from '../okx/local-trade-index'
 import { reserveWorker, workerCapacity } from '../worker-capacity'
@@ -16,7 +16,8 @@ type Summary = Extract<ArchiveResult, { kind: 'summary' }>['summary']
 const INDEX_BUDGET = 96 * 1024 * 1024
 const dateStart = (time: number) => Math.floor(time / DAY) * DAY
 const fileKey = (file: DatabentoArchive) => `${file.symbol}:${file.day}`
-const basePeriod = (timeframe: string) => timeframe.endsWith('m') ? '1m' : timeframe.endsWith('h') ? '1h' : '1d'
+const basePeriod = (timeframe: string) => timeframe === '15s' ? '15s'
+  : timeframe.endsWith('m') ? '1m' : timeframe.endsWith('h') ? '1h' : '1d'
 
 async function decode(task: ArchiveTask, request: ArchiveRead, signal: AbortSignal): Promise<ArchiveResult> {
   if (!workerCapacity) return readArchive(task, request, signal)
@@ -142,6 +143,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
 
   historyPageSize(timeframe: string): number {
     switch (basePeriod(timeframe)) {
+      case '15s':
       case '1m': return 499
       case '1h': return 100
       default: return timeframe === '1d' ? 30 : timeframe === '1w' ? 4 : 1
@@ -239,7 +241,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
 
   async loadCandles(_kind: 'trade', symbol: string, timeframe: string, from: number, to: number,
     { signal }: { signal?: AbortSignal } = {}): Promise<MarketCandle[]> {
-    if (from > to || !isCTraderTimeframe(timeframe)) return []
+    if (from > to || !isWorkstationTimeframe(timeframe)) return []
     const start = alignOpenTime(from, timeframe, 'ceil')
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
     const { active, all } = await this.archives(symbol, signal)
@@ -281,7 +283,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
   }
 
   async loadRecentCandles(symbol: string, timeframe: string, to: number, { signal }: { signal?: AbortSignal }) {
-    if (!isCTraderTimeframe(timeframe)) return []
+    if (!isWorkstationTimeframe(timeframe)) return []
     const { all, active } = await this.archives(symbol, signal)
     const latest = active.filter(file => file.start <= to).at(-1)
     if (!latest) return []
@@ -291,7 +293,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
   }
 
   async loadRecentCandlesPage(symbol: string, timeframe: string, to: number, { signal }: { signal?: AbortSignal }) {
-    if (!isCTraderTimeframe(timeframe)) return { candles: [], nextTo: -1 }
+    if (!isWorkstationTimeframe(timeframe)) return { candles: [], nextTo: -1 }
     const { all, active } = await this.archives(symbol, signal)
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
     for (let index = active.length - 1; index >= 0; index--) {

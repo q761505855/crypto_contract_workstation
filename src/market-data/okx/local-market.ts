@@ -2,7 +2,7 @@ import type { BybitTrade } from '../bybit/trades'
 import type { CTraderTick } from '../ctrader-market'
 import type { LocalArchiveMarket } from '../local-archive-market'
 import { aggregateLocalBars as aggregate, type LocalBar as Bar } from '../local-bars'
-import { alignOpenTime, isCTraderTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
+import { alignOpenTime, isWorkstationTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
 import type { MarketCandle, MarketSymbol } from '../models'
 import type { OkxReplayRisk } from '../../simulation/okx-trading'
 import { okxArchiveDay, okxArchiveDayStart as fileStart } from './archive'
@@ -15,18 +15,19 @@ import { appendIndexedReplayTicks, visitIndexedPriceSizes, visitIndexedTrades, t
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const MINUTE_CACHE_DAYS = 24
+const INTRADAY_CACHE_DAYS = 24
 const RECENT_BARS = 499
 
-type BasePeriod = '1m' | '1h' | '1d'
-type Minute = Bar & { first: OkxLocalTrade; last: OkxLocalTrade }
-type FileBars = Record<'1h' | '1d', Bar[]> & { '1m'?: Bar[] }
+type BasePeriod = '15s' | '1m' | '1h' | '1d'
+type TradeBar = Bar & { first: OkxLocalTrade; last: OkxLocalTrade }
+type FileBars = Record<BasePeriod, Bar[]>
 type ArchiveFile = OkxLocalFile & { start: number }
 
 const instruments = new Map<string, string>()
 for (const [symbol, , first] of Object.values(catalog) as [string, number, string][]) instruments.set(symbol, first)
 
 function basePeriod(timeframe: string): BasePeriod {
+  if (timeframe === '15s') return '15s'
   if (timeframe.endsWith('m')) return '1m'
   if (timeframe.endsWith('h')) return '1h'
   return '1d'
@@ -36,14 +37,14 @@ function compareLocalTrades(a: OkxLocalTrade, b: OkxLocalTrade): number {
   return a.time - b.time || a.id.length - b.id.length || (a.id < b.id ? -1 : Number(a.id > b.id))
 }
 
-function addTrade(minutes: Map<number, Minute>, trade: OkxLocalTrade, contractValue: number): void {
-  const openTime = alignOpenTime(trade.time, '1m', 'floor')
+function addTrade(bars: Map<number, TradeBar>, trade: OkxLocalTrade, contractValue: number): void {
+  const openTime = alignOpenTime(trade.time, '15s', 'floor')
   const price = Number(trade.price)
   const volume = Number(trade.size) * contractValue
   const quoteVolume = price * volume
-  const bar = minutes.get(openTime)
+  const bar = bars.get(openTime)
   if (!bar) {
-    minutes.set(openTime, { openTime, open: price, high: price, low: price, close: price,
+    bars.set(openTime, { openTime, open: price, high: price, low: price, close: price,
       tradeCount: 1, volume, quoteVolume, first: trade, last: trade })
     return
   }
@@ -73,8 +74,8 @@ export class OkxLocalMarket implements LocalArchiveMarket {
   readonly source = 'okx-local'
   readonly archiveDay = okxArchiveDay
   readonly archiveDayStart = fileStart
-  private readonly summaries = new Map<string, FileBars>()
-  private readonly minutes = new Map<string, FileBars>()
+  private readonly summaries = new Map<string, Pick<FileBars, '1h' | '1d'>>()
+  private readonly intraday = new Map<string, FileBars>()
   private readonly scans = new Map<string, Promise<FileBars | undefined>>()
   private readonly specs = new Map<string, MarketSymbol>()
   private readonly selectedDays = new Map<string, Set<string>>()
@@ -142,7 +143,7 @@ export class OkxLocalMarket implements LocalArchiveMarket {
     this.tradeCache = new OkxLocalTradeCache(this.files, this.revisionAbort.signal)
     this.scans.clear()
     this.summaries.clear()
-    this.minutes.clear()
+    this.intraday.clear()
   }
 
   private async archives(symbol?: string, signal?: AbortSignal): Promise<ArchiveFile[]> {
@@ -207,7 +208,7 @@ export class OkxLocalMarket implements LocalArchiveMarket {
 
   historyPageSize(timeframe: string): number {
     const base = basePeriod(timeframe)
-    if (base === '1m') return RECENT_BARS
+    if (base === '15s' || base === '1m') return RECENT_BARS
     if (base === '1h') return 100
     return timeframe === '1d' ? 30 : timeframe === '1w' ? 4 : 1
   }
@@ -219,13 +220,16 @@ export class OkxLocalMarket implements LocalArchiveMarket {
 
   private async readFile(file: ArchiveFile, base: BasePeriod, contractValue: number, signal?: AbortSignal) {
     const key = file.filename
-    const cached = base === '1m' ? this.minutes.get(key) : this.summaries.get(key)
-    if (cached) {
-      if (base === '1m') {
-        this.minutes.delete(key)
-        this.minutes.set(key, cached)
+    if (base === '15s' || base === '1m') {
+      const cached = this.intraday.get(key)
+      if (cached) {
+        this.intraday.delete(key)
+        this.intraday.set(key, cached)
+        return cached[base]
       }
-      return cached[base]
+    } else {
+      const summary = this.summaries.get(key)
+      if (summary) return summary[base]
     }
     let pending = this.scans.get(key)
     if (!pending) {
@@ -234,8 +238,8 @@ export class OkxLocalMarket implements LocalArchiveMarket {
       pending = this.buildFile(file, contractValue, abort).then(rows => {
         if (!rows || abort.aborted) return undefined
         this.summaries.set(key, { '1h': rows['1h'], '1d': rows['1d'] })
-        this.minutes.set(key, rows)
-        if (this.minutes.size > MINUTE_CACHE_DAYS) this.minutes.delete(this.minutes.keys().next().value!)
+        this.intraday.set(key, rows)
+        if (this.intraday.size > INTRADAY_CACHE_DAYS) this.intraday.delete(this.intraday.keys().next().value!)
         return rows
       }).finally(() => { if (this.revision === revision) this.scans.delete(key) })
       this.scans.set(key, pending)
@@ -246,20 +250,21 @@ export class OkxLocalMarket implements LocalArchiveMarket {
   }
 
   private async buildFile(file: ArchiveFile, contractValue: number, signal: AbortSignal): Promise<FileBars | undefined> {
-    const minutes = new Map<number, Minute>()
+    const bars = new Map<number, TradeBar>()
     const found = await this.files.scan(file.symbol, file.day, trade => {
-      if (trade.time >= file.start && trade.time < file.start + DAY) addTrade(minutes, trade, contractValue)
+      if (trade.time >= file.start && trade.time < file.start + DAY) addTrade(bars, trade, contractValue)
     }, signal)
     if (!found) return
-    const minuteBars = [...minutes.values()].sort((a, b) => a.openTime - b.openTime)
+    const secondBars = [...bars.values()].sort((a, b) => a.openTime - b.openTime)
       .map(({ first: _first, last: _last, ...bar }) => bar)
+    const minuteBars = aggregate(secondBars, '1m')
     const hours = aggregate(minuteBars, '1h')
-    return { '1m': minuteBars, '1h': hours, '1d': aggregate(hours, '1d') }
+    return { '15s': secondBars, '1m': minuteBars, '1h': hours, '1d': aggregate(hours, '1d') }
   }
 
   async loadCandles(_kind: 'trade', symbol: string, timeframe: string, from: number, to: number,
     { signal }: { signal?: AbortSignal } = {}): Promise<MarketCandle[]> {
-    if (from > to || !isCTraderTimeframe(timeframe)) return []
+    if (from > to || !isWorkstationTimeframe(timeframe)) return []
     const start = alignOpenTime(from, timeframe, 'ceil')
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
     const files = (await this.activeArchives(symbol, signal)).filter(file => file.start < end && file.start + DAY > start)
@@ -294,7 +299,7 @@ export class OkxLocalMarket implements LocalArchiveMarket {
   }
 
   async loadRecentCandles(symbol: string, timeframe: string, to: number, options: { signal?: AbortSignal }) {
-    if (!isCTraderTimeframe(timeframe)) return []
+    if (!isWorkstationTimeframe(timeframe)) return []
     const files = await this.activeArchives(symbol, options.signal)
     let index = files.length - 1
     while (index >= 0 && files[index].start > to) index--
@@ -306,7 +311,7 @@ export class OkxLocalMarket implements LocalArchiveMarket {
   }
 
   async loadRecentCandlesPage(symbol: string, timeframe: string, to: number, { signal }: { signal?: AbortSignal }) {
-    if (!isCTraderTimeframe(timeframe)) return { candles: [], nextTo: -1 }
+    if (!isWorkstationTimeframe(timeframe)) return { candles: [], nextTo: -1 }
     const files = await this.activeArchives(symbol, signal)
     const key = alignOpenTime(to, timeframe, 'floor')
     const end = nextOpenTime(key, timeframe)

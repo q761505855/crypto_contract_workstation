@@ -277,6 +277,11 @@ export class CTraderReplayDatafeed implements Datafeed {
 
     const generation = this.generation
     try {
+      if (timeframe === '15s') {
+        const quoted = await this.ticks.readFormingBar(context.symbol, timeframe, open, until - 1, signal, context.cursorTickIndex)
+        if (quoted !== undefined) return toChartCandle({ ...quoted, isClosed: false })
+        return undefined
+      }
       // Use complete hours within long buckets to keep the minute reads bounded.
       const minuteEnd = alignOpenTime(nativeUntil, '1m', 'floor')
       const hourEnd = end - open >= DAY ? alignOpenTime(minuteEnd, '1h', 'floor') : open
@@ -284,7 +289,7 @@ export class CTraderReplayDatafeed implements Datafeed {
       const minutes = await loadClosedReplayBars(this.service, context.symbol, '1m', hourEnd, minuteEnd - 1, signal)
       const bars = [...hours.filter(bar => bar.closeTime < hourEnd), ...minutes]
       if (minuteEnd < until) {
-        const quoted = await this.ticks.readFormingMinute(context.symbol, minuteEnd, until - 1, signal, context.cursorTickIndex)
+        const quoted = await this.ticks.readFormingBar(context.symbol, '1m', minuteEnd, until - 1, signal, context.cursorTickIndex)
         if (quoted !== undefined) bars.push(quoted)
       }
       const first = bars[0]

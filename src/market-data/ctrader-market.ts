@@ -4,7 +4,7 @@ import {
   CTraderClient, CTraderMessage, cTraderInteger, cTraderObject, waitForCTraderResult,
   type CTraderPayload,
 } from './ctrader-client'
-import { CTRADER_TIMEFRAMES, alignOpenTime, isCTraderTimeframe, nextOpenTime, type CTraderTimeframe } from './intervals'
+import { CTRADER_TIMEFRAMES, alignOpenTime, isCTraderTimeframe, isWorkstationTimeframe, nextOpenTime, shiftOpenTime, type CTraderTimeframe, type WorkstationTimeframe } from './intervals'
 import { INITIAL_LIVE_STATUS, type LiveMarketStatus } from './live-models'
 import { normalizeMarketTicker, type MarketCandle, type MarketSymbol } from './models'
 
@@ -14,6 +14,7 @@ const MAX_TIMESTAMP = 2_147_483_646_000
 const HISTORY_MIN_SPACING_MS = 260
 const HISTORY_PAGE_SIZE = 500
 const RECENT_HISTORY_MAX_PAGES = 4
+const SECOND_HISTORY_WINDOW_MS = 2 * 3_600_000
 const SYMBOL_BATCH_SIZE = 100
 const PERIOD_NAMES = ['M1', 'M2', 'M3', 'M4', 'M5', 'M10', 'M15', 'M30', 'H1', 'H4', 'H12', 'D1', 'W1', 'MN1']
 const MARKET_CLOSED = 'cTrader 市场休市'
@@ -134,7 +135,7 @@ export interface CTraderMarketSubscription {
 
 interface Subscription {
   input: CTraderMarketSubscription
-  timeframe: CTraderTimeframe
+  timeframe: WorkstationTimeframe
   status: LiveMarketStatus
   lastClosedOpen?: number
   lastBid?: string
@@ -201,11 +202,17 @@ function updateFormingCandle(
 ): void {
   const { timeframe } = subscription
   const openTime = nativeUpdate?.openTime ?? alignOpenTime(timestamp, timeframe, 'floor')
-  const previous = subscription.forming
-  if (openTime <= (subscription.lastClosedOpen ?? -1) || (previous && openTime < previous.openTime)) return
+  const snapshot = subscription.input.getHistoryCandle?.()
+  const previous = subscription.forming ?? (timeframe === '15s' ? snapshot : undefined)
+  const lastClosedOpen = subscription.lastClosedOpen ?? -1
+  if (openTime <= lastClosedOpen || (previous && openTime < previous.openTime)) return
+  if (timeframe === '15s' && previous && previous.openTime > lastClosedOpen && previous.openTime < openTime) {
+    subscription.lastClosedOpen = previous.openTime
+    subscription.forming = undefined
+    subscription.input.onCandle({ ...previous, isClosed: true })
+  }
   const current = previous?.openTime === openTime ? previous : undefined
   if (!current && isInstrumentOpen(instrument.details, timestamp) === false) return
-  const snapshot = subscription.input.getHistoryCandle?.()
   const native = nativeUpdate ?? (snapshot?.openTime === openTime ? snapshot : undefined)
   const price = Number(priceText)
   const digits = instrument.symbol.pricePrecision
@@ -215,7 +222,10 @@ function updateFormingCandle(
     open: native?.open ?? current?.open ?? priceText,
     high: Math.max(price, Number(native?.high ?? priceText), Number(current?.high ?? priceText)).toFixed(digits),
     low: Math.min(price, Number(native?.low ?? priceText), Number(current?.low ?? priceText)).toFixed(digits),
-    close: priceText, tickVolume: native?.tickVolume ?? current?.tickVolume, volume: '', quoteVolume: '', tradeCount: 0,
+    close: priceText, tickVolume: timeframe === '15s'
+      ? (current?.tickVolume ?? native?.tickVolume ?? 0) + 1
+      : native?.tickVolume ?? current?.tickVolume,
+    volume: '', quoteVolume: '', tradeCount: 0,
   }
   if (current && candle.open === current.open && candle.high === current.high && candle.low === current.low &&
     candle.close === current.close && candle.tickVolume === current.tickVolume) return
@@ -452,8 +462,9 @@ export class CTraderMarketService {
   ): Promise<MarketCandle[]> {
     const { signal } = options
     signal?.throwIfAborted()
-    if (kind !== 'trade' || !isCTraderTimeframe(timeframe)) throw new Error(`cTrader 不支持此 K 线类型或周期：${timeframe}`)
+    if (kind !== 'trade' || !isWorkstationTimeframe(timeframe)) throw new Error(`cTrader 不支持此 K 线类型或周期：${timeframe}`)
     if (!Number.isFinite(from) || !Number.isFinite(to)) return []
+    if (timeframe === '15s') return this.loadSecondCandles(symbol, from, to, signal)
     // All native trendbar opens use minute timestamps, even on higher periods.
     const requestedFrom = Math.max(0, Math.ceil(from / MINUTE) * MINUTE)
     const requestedTo = Math.floor(Math.min(MAX_TIMESTAMP, to, this.now()) / MINUTE) * MINUTE
@@ -463,6 +474,33 @@ export class CTraderMarketService {
     return this.queueHistoryRead(series, signal, () => this.readCandleRange(
       instrument, timeframe, series, requestedFrom, requestedTo, options,
     ))
+  }
+
+  private async loadSecondCandles(symbol: string, from: number, to: number, signal?: AbortSignal): Promise<MarketCandle[]> {
+    const now = this.now()
+    const start = alignOpenTime(Math.max(0, from), '15s', 'ceil')
+    const end = Math.min(nextOpenTime(alignOpenTime(to, '15s', 'floor'), '15s') - 1, now, MAX_TIMESTAMP - 1)
+    const candles: MarketCandle[] = []
+    // Bound each tick read and keep its window aligned so no candle straddles two requests.
+    for (let cursor = start; cursor <= end; cursor += SECOND_HISTORY_WINDOW_MS) {
+      const ticks = await this.loadTicks(symbol, cursor, Math.min(end, cursor + SECOND_HISTORY_WINDOW_MS - 1), signal)
+      for (const { timestamp, price } of ticks) {
+        const openTime = alignOpenTime(timestamp, '15s', 'floor')
+        const last = candles.at(-1)
+        if (last?.openTime === openTime) {
+          if (Number(price) > Number(last.high)) last.high = price
+          if (Number(price) < Number(last.low)) last.low = price
+          last.close = price
+          last.tickVolume = (last.tickVolume ?? 0) + 1
+        } else {
+          const closeTime = nextOpenTime(openTime, '15s') - 1
+          candles.push({ source: 'ctrader', symbol: symbol.toUpperCase(), timeframe: '15s', openTime, closeTime,
+            open: price, high: price, low: price, close: price, tickVolume: 1,
+            volume: '', quoteVolume: '', tradeCount: 0, isClosed: closeTime < now })
+        }
+      }
+    }
+    return candles
   }
 
   private async readCandleRange(
@@ -532,9 +570,18 @@ export class CTraderMarketService {
   ): Promise<RecentHistoryPage> {
     const { signal, count = 499, onStatus } = options
     signal?.throwIfAborted()
-    if (!isCTraderTimeframe(timeframe)) throw new Error(`cTrader 不支持的原生周期：${timeframe}`)
+    if (!isWorkstationTimeframe(timeframe)) throw new Error(`cTrader 不支持的周期：${timeframe}`)
     if (!Number.isInteger(count) || count < 1 || count > HISTORY_PAGE_SIZE) throw new Error('cTrader K 线数量超出范围')
     if (!Number.isFinite(to) || to < 0) return { candles: [], nextTo: -1 }
+    if (timeframe === '15s') {
+      // Native minutes locate the most recent quote window across session closures.
+      const page = await this.loadRecentCandlesPage(symbol, '1m', to, { ...options, count: 1 })
+      const latest = page.candles.at(-1)
+      if (!latest) return { candles: [], nextTo: page.nextTo }
+      const end = Math.min(to, latest.closeTime)
+      const start = Math.max(0, shiftOpenTime(alignOpenTime(end, timeframe, 'floor'), timeframe, 1 - count))
+      return { candles: await this.loadSecondCandles(symbol, start, end, signal), nextTo: start - 1 }
+    }
     const latest = Math.floor(Math.min(MAX_TIMESTAMP, to, this.now()) / MINUTE) * MINUTE
     const instrument = await this.getInstrument(symbol, signal)
     const series = `${instrument.id}:${timeframe}`
@@ -652,7 +699,7 @@ export class CTraderMarketService {
 
   subscribe(input: CTraderMarketSubscription): () => void {
     const { timeframe } = input
-    if (!isCTraderTimeframe(timeframe)) throw new Error(`cTrader 不支持的原生周期：${timeframe}`)
+    if (!isWorkstationTimeframe(timeframe)) throw new Error(`cTrader 不支持的周期：${timeframe}`)
     const subscription: Subscription = { input, timeframe, status: { ...this.status } }
     this.subscriptions.add(subscription)
     input.onStatus?.({ ...subscription.status })
@@ -825,9 +872,11 @@ export class CTraderMarketService {
           this.publishSubscriptionStatus(subscription, { warning: `cTrader 账户中找不到品种 ${symbol}` })
           continue
         }
-        const period = cTraderPeriod(subscription.timeframe)
         wantedSpots.add(instrument.id)
-        wantedTrendbars.set(`${instrument.id}:${period}`, { symbolId: instrument.id, period })
+        if (isCTraderTimeframe(subscription.timeframe)) {
+          const period = cTraderPeriod(subscription.timeframe)
+          wantedTrendbars.set(`${instrument.id}:${period}`, { symbolId: instrument.id, period })
+        }
         const isOpen = isInstrumentOpen(instrument.details, this.now())
         this.publishSubscriptionStatus(subscription, { warning: isOpen === false ? MARKET_CLOSED : '' })
       }
@@ -876,15 +925,15 @@ export class CTraderMarketService {
       const digits = instrument.symbol.pricePrecision
       const bid = rawBid === undefined ? undefined : cTraderPrice(rawBid, digits)
       const ask = rawAsk === undefined ? undefined : cTraderPrice(rawAsk, digits)
-      const period = cTraderPeriod(subscription.timeframe)
+      const timeframe = subscription.timeframe
       let closed = false
       let invalid = false
       let nativeUpdate: MarketCandle | undefined
       for (const raw of trendbars) {
-        if (decodePeriod(raw.period ?? 1) !== period) continue
+        if (!isCTraderTimeframe(timeframe) || decodePeriod(raw.period ?? 1) !== cTraderPeriod(timeframe)) continue
         let candle: MarketCandle
         try {
-          candle = readTrendbar(raw, instrument.symbol, subscription.timeframe, time)
+          candle = readTrendbar(raw, instrument.symbol, timeframe, time)
         } catch {
           invalid = true
           continue

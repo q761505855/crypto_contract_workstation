@@ -877,6 +877,17 @@ index 6f78d0e..ecb3857 100644
    });
    const c1 = () => {
      n == null || n.resize();
+@@ -3397,6 +4049,10 @@ const Dl = (e) => {
+   }, D1 = (h, f, v) => {
+     let _ = f, E = _;
+     switch (h.timespan) {
++      case "second": {
++        E = _ - _ % (h.multiplier * 1e3) - v * h.multiplier * 1e3;
++        break;
++      }
+       case "minute": {
+         _ = _ - _ % (60 * 1e3), E = _ - v * h.multiplier * 60 * 1e3;
+         break;
 @@ -3405,28 +4057,23 @@ const Dl = (e) => {
          break;
        }

@@ -57,12 +57,13 @@ export class CTraderReplayTicks {
 
   constructor(private readonly service: CTraderReplayMarket, private readonly nativeBars = new CTraderReplayBars(service)) {}
 
-  async readFormingMinute(symbol: string, from: number, to: number, signal: AbortSignal | undefined, tickIndex?: number) {
+  async readFormingBar(symbol: string, timeframe: '1m' | '15s', from: number, to: number,
+    signal: AbortSignal | undefined, tickIndex?: number) {
     if (!this.service.loadTicks) return undefined
     const { ticks } = await this.readWindow(symbol, to, signal)
     const end = tickIndex === undefined ? lowerBound(ticks, to + 1) : lowerBound(ticks, to, tickIndex + 1)
     const revealed = ticks.slice(lowerBound(ticks, from), end)
-    if (revealed.length > 0) return priceCandle(this.service.source ?? 'ctrader', symbol, '1m', from, to, revealed)
+    if (revealed.length > 0) return priceCandle(this.service.source ?? 'ctrader', symbol, timeframe, from, to, revealed)
   }
 
   async find(

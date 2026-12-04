@@ -239,7 +239,7 @@ export function useCTraderReplayController(
     const cursorPeriod = saved.cursorTimeframe ?? startPeriod
     const initial = (await loadClosedReplayBars(service, symbol, startPeriod, saved.startTime, saved.startTime, signal))[0]
     let candle: ReplayPriceCandle | undefined = initial
-    if (isFineStepPeriod(cursorPeriod)) {
+    if (isFineStepPeriod(cursorPeriod) && (saved.currentTime !== saved.startTime || cursorPeriod !== startPeriod)) {
       const afterIndex = cursorPeriod === 'tick' ? (saved.cursorTickIndex ?? 0) - 1 : undefined
       candle = await ticks.find(symbol, cursorPeriod, saved.currentTime, sessionVisibleUntil(saved) - 1, 1, signal, afterIndex)
     } else if (saved.currentTime !== saved.startTime || cursorPeriod !== startPeriod) {

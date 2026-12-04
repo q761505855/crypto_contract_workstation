@@ -9,11 +9,11 @@ import { rememberOkxInstrument } from './trades'
 import { readOkxTradePages } from './live'
 
 const bars: Record<string, string> = {
-  '1m': '1m', '2m': '1m', '3m': '3m', '4m': '1m', '5m': '5m', '10m': '5m',
+  '15s': '1s', '1m': '1m', '2m': '1m', '3m': '3m', '4m': '1m', '5m': '5m', '10m': '5m',
   '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H', '12h': '12Hutc',
   '1d': '1Dutc', '1w': '1Wutc', '1M': '1Mutc',
 }
-const syntheticPeriods: Record<string, string> = { '2m': '1m', '4m': '1m', '10m': '5m' }
+const syntheticPeriods: Record<string, string> = { '15s': '1s', '2m': '1m', '4m': '1m', '10m': '5m' }
 const PAGE_SIZE = 300
 const OKX_URL = 'https://www.okx.com/api/v5'
 const OKX_SOCKET = 'wss://ws.okx.com/ws/v5/business'
@@ -241,6 +241,10 @@ export class OkxMarketService implements ChartPriceMarket {
     return groupCandles(rows, timeframe).filter(bar => bar.openTime >= from && bar.openTime <= to)
   }
 
+  historyPageSize(timeframe: string): number {
+    return timeframe === '15s' ? 120 : 499
+  }
+
   async loadRecentCandles(symbol: string, timeframe: string, to: number, options: { signal?: AbortSignal }) {
     return (await this.loadRecentCandlesPage(symbol, timeframe, to, options)).candles
   }
@@ -249,8 +253,10 @@ export class OkxMarketService implements ChartPriceMarket {
     const edge = alignOpenTime(to, timeframe, 'floor')
     const end = Math.min(nextOpenTime(edge, timeframe) - 1, this.now())
     const rows = await this.readNative(symbol, timeframe, 0, end, signal, true)
+    if (!rows.length) return { candles: [], nextTo: -1 }
+    const first = timeframe === '15s' ? alignOpenTime(rows[0].openTime, timeframe, 'ceil') : rows[0].openTime
     const candles = groupCandles(rows, timeframe)
-    return { candles, nextTo: rows.length ? alignOpenTime(rows[0].openTime, timeframe, 'floor') - 1 : -1 }
+    return { candles, nextTo: alignOpenTime(first, timeframe, 'floor') - 1 }
   }
 
   private async readNative(symbol: string, timeframe: string, from: number, to: number,

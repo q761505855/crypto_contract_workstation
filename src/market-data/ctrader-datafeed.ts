@@ -1,6 +1,6 @@
 import type { Datafeed, DatafeedSubscribeCallback, Period, SymbolInfo } from '@klinecharts/pro'
 import type { KLineData } from 'klinecharts'
-import { CTRADER_TIMEFRAMES, alignOpenTime, shiftOpenTime } from './intervals'
+import { alignOpenTime, isWorkstationTimeframe, shiftOpenTime } from './intervals'
 import { INITIAL_LIVE_STATUS, type LiveMarketStatus } from './live-models'
 import { toSymbolInfo, type MarketCandle, type MarketSelection, type MarketSymbol } from './models'
 import { toChartCandle } from './chart-candle'
@@ -103,8 +103,8 @@ export class CTraderDatafeed implements Datafeed {
     preferLatestArchive = true,
   ): Promise<KLineData[]> {
     signal?.throwIfAborted()
-    const timeframe = CTRADER_TIMEFRAMES.find(value => value === period.text)
-    if (!timeframe || !Number.isFinite(from) || !Number.isFinite(to)) return []
+    const timeframe = period.text
+    if (!isWorkstationTimeframe(timeframe) || !Number.isFinite(from) || !Number.isFinite(to)) return []
     const end = Math.min(to, Date.now())
     const pageSize = this.service.historyPageSize?.(timeframe) ?? HISTORY_CANDLES
     const start = Math.max(0, from, shiftOpenTime(alignOpenTime(end, timeframe, 'floor'), timeframe, 1 - pageSize))
@@ -180,8 +180,8 @@ export class CTraderDatafeed implements Datafeed {
   }
 
   async getNewerHistory(symbol: SymbolInfo, period: Period, after: number, signal?: AbortSignal) {
-    const timeframe = CTRADER_TIMEFRAMES.find(value => value === period.text)
-    if (!timeframe || !Number.isFinite(after)) return { candles: [], hasMore: false }
+    const timeframe = period.text
+    if (!isWorkstationTimeframe(timeframe) || !Number.isFinite(after)) return { candles: [], hasMore: false }
     const key = this.selectionKey(symbol, period)
     if (this.liveEnabled && this.detachedHistoryKey !== key) return { candles: [], hasMore: true }
     const sequence = this.historySequence

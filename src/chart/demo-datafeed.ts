@@ -29,6 +29,7 @@ const DEMO_SYMBOLS: readonly SymbolInfo[] = Object.freeze([
 
 function periodToMilliseconds(period: Period): number {
   const unitMilliseconds: Record<string, number> = {
+    second: 1_000,
     minute: 60_000,
     hour: 3_600_000,
     day: 86_400_000,

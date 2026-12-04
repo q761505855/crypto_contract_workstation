@@ -30,3 +30,18 @@ it('uses UTC daily bars and rejects malformed OKX price rows', async () => {
   await expect(market.loadCandles('trade', ticker, '1d', start, start)).rejects.toThrow('OKX K 线字段无效')
   expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get('bar')).toBe('1Dutc')
 })
+
+it('aggregates OKX 1s history into 15s candles and keeps the active candle open', async () => {
+  const data = Array.from({ length: 17 }, (_, i) => {
+    const price = String(100 + i)
+    return [String(start + i * 1_000), price, price, price, price, '1', '1', price, i < 16 ? '1' : '0']
+  }).reverse()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ code: '0', data }))
+  const market = new OkxMarketService(fetcher, undefined, () => start + 16_500)
+  const rows = await market.loadCandles('trade', ticker, '15s', start, start + 16_500)
+  expect(rows).toMatchObject([
+    { openTime: start, closeTime: start + 14_999, open: '100', high: '114', low: '100', close: '114', volume: '15', isClosed: true },
+    { openTime: start + 15_000, close: '116', volume: '2', isClosed: false },
+  ])
+  expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get('bar')).toBe('1s')
+})

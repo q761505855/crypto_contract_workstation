@@ -22,9 +22,9 @@ export function formatDisplayTime(timestamp: number | null, timeZone?: string, p
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}${seconds}${milliseconds} ${parts.weekday}`
 }
 
-export function localDateTimeInputValue(timestamp: number): string {
+export function localDateTimeInputValue(timestamp: number, showSeconds = false): string {
   const date = new Date(timestamp)
-  return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+  return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, showSeconds ? 19 : 16)
 }
 
 export function formatInputWeekday(value: string): string {

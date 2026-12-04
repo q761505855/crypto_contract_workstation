@@ -7,7 +7,7 @@ import type {
 import type { ChartIndicatorPreferences } from './indicator-preferences'
 import type { CandleType, TooltipShowRule } from 'klinecharts'
 import { readCandleColor, readCandleTransparency, readCandleType, type CandleDirection } from './candle-preferences'
-import { CTRADER_TIMEFRAMES } from '../market-data/intervals'
+import { WORKSTATION_TIMEFRAMES } from '../market-data/intervals'
 
 export const DEFAULT_SYMBOL: SymbolInfo = Object.freeze({
   exchange: 'BINANCE',
@@ -57,8 +57,8 @@ export const DEFAULT_OKX_SYMBOL: SymbolInfo = Object.freeze({
   type: 'PERPETUAL', pricePrecision: 1, volumePrecision: 3,
 })
 
-const periodUnits = { m: 'minute', h: 'hour', d: 'day', w: 'week', M: 'month' } as const
-export const CTRADER_PERIODS: readonly Period[] = Object.freeze(CTRADER_TIMEFRAMES.map(text => ({
+const periodUnits = { s: 'second', m: 'minute', h: 'hour', d: 'day', w: 'week', M: 'month' } as const
+export const CTRADER_PERIODS: readonly Period[] = Object.freeze(WORKSTATION_TIMEFRAMES.map(text => ({
   text,
   multiplier: Number(text.slice(0, -1)),
   timespan: periodUnits[text.slice(-1) as keyof typeof periodUnits],

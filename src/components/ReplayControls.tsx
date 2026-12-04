@@ -345,9 +345,11 @@ export function ReplayControls({
   if (session === null) {
     const startLabel = chartStartTime === null ? '等待图表 K 线' : formatDisplayTime(
       tickMode ? nextOpenTime(chartStartTime, selection.period.text) : chartStartTime,
+      undefined, selection.period.text === '15s' ? 'second' : 'minute',
     )
     return <section className="replay-controls replay-setup" data-testid="replay-controls">
       <TimeJumpControl compact disabled={interactionLocked}
+        showSeconds={selection.period.text === '15s'}
         defaultTimestamp={isLocalPriceSource(priceSource) ? chartStartTime ?? undefined : undefined}
         onJump={timestamp => { pauseViewport(); onJumpToTime(timestamp) }}
         onLocateLatest={() => { pauseViewport(); onLocateLatest() }} />
@@ -406,6 +408,7 @@ export function ReplayControls({
   return (
     <section className="replay-controls" data-testid="replay-controls">
       <TimeJumpControl compact
+        showSeconds={selection.period.text === '15s'}
         defaultTimestamp={isLocalPriceSource(priceSource) ? session.currentTime : undefined}
         disabled={interactionLocked}
         onJump={onJumpToTime}
@@ -454,7 +457,9 @@ export function ReplayControls({
       {manageSessions}
       <button type="button" className="replay-settings-actions" onClick={openSettings}>回放设置</button>
       <WorkspaceDialog open={settingsOpen} title="回放会话设置" onClose={() => setSettingsOpen(false)}>
-        <p className="muted-text">{session.symbol.ticker} · {session.period.text} · 起点 {formatDisplayTime(session.startTime)}</p>
+        <p className="muted-text">{session.symbol.ticker} · {session.period.text} · 起点 {formatDisplayTime(
+          session.startTime, undefined, session.period.text === '15s' ? 'second' : 'minute',
+        )}</p>
         <dl className="detail-list">
           <div><dt>初始资金</dt><dd>{session.tradingConfig.initialBalance} {config?.cmeFeePerContractSide !== undefined ? 'USD' : displayedTerms?.accountCurrency ?? session.symbol.priceCurrency}</dd></div>
           <div><dt>当前进度</dt><dd>{formatDisplayTime(currentTime, undefined, precision)}</dd></div>

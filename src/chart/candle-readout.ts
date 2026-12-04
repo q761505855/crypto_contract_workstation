@@ -21,7 +21,7 @@ export class CandleReadout {
   private selected?: KLineData
   private previous?: KLineData
 
-  constructor(private readonly chart: Chart, pane: HTMLElement) {
+  constructor(private readonly chart: Chart, pane: HTMLElement, private readonly timeframe: () => string) {
     this.summary.className = 'candle-summary'
     this.summary.setAttribute('aria-label', '最新 K 线')
     this.summary.append(this.latestTime, this.latestPrice)
@@ -74,7 +74,7 @@ export class CandleReadout {
       this.clearSelection()
       return
     }
-    this.latestTime.textContent = formatDisplayTime(candle.timestamp, this.chart.getTimezone())
+    this.latestTime.textContent = this.formatTime(candle.timestamp)
     this.latestPrice.textContent = this.number(candle.close, this.chart.getPriceVolumePrecision().price)
   }
 
@@ -111,8 +111,12 @@ export class CandleReadout {
       base > 0 ? percent.format((candle.high - candle.low) / base) : '—',
       base > 0 ? `${this.number(change, price, true)} (${signedPercent.format(change / base)})` : '—',
     ]
-    this.selectedTime.textContent = formatDisplayTime(candle.timestamp, this.chart.getTimezone())
+    this.selectedTime.textContent = this.formatTime(candle.timestamp)
     values.forEach((value, index) => { this.values[index].textContent = value })
+  }
+
+  private formatTime(timestamp: number): string {
+    return formatDisplayTime(timestamp, this.chart.getTimezone(), this.timeframe() === '15s' ? 'second' : 'minute')
   }
 
   private number(value: number, digits: number, signed = false): string {

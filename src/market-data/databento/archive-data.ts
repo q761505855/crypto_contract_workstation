@@ -2,6 +2,7 @@ import { readDatabentoTrades } from './dbn'
 import { cmeTradingBounds } from './trading-day'
 import { BYBIT_DAY_MS as DAY } from '../bybit/trades'
 import { aggregateLocalBars, type LocalBar } from '../local-bars'
+import { alignOpenTime } from '../intervals'
 import { buildLocalTradeIndex, type LocalTradeIndex } from '../okx/local-trade-index'
 
 export interface ArchiveTask {
@@ -15,11 +16,11 @@ export interface ArchiveSummary {
   volumes: [Map<string, number>, Map<string, number>]
 }
 
-type ArchiveBars = Record<'1m' | '1h' | '1d', LocalBar[]>
+type ArchiveBars = Record<'15s' | '1m' | '1h' | '1d', LocalBar[]>
 export type ArchiveRead = { kind: 'summary' } | { kind: 'bars' | 'trades'; contracts: [string | undefined, string | undefined] }
 export type ArchiveResult = { kind: 'summary'; summary: ArchiveSummary } |
   { kind: 'bars'; bars: ArchiveBars } | { kind: 'trades'; index: LocalTradeIndex }
-type Minute = LocalBar & { first: number; last: number }
+type TradeBar = LocalBar & { first: number; last: number }
 
 export async function readArchive(task: ArchiveTask, request: ArchiveRead, signal?: AbortSignal): Promise<ArchiveResult> {
   const start = Date.parse(task.day)
@@ -49,14 +50,14 @@ export async function readArchive(task: ArchiveTask, request: ArchiveRead, signa
     }))!
     return { kind: 'trades', index }
   }
-  const minutes = new Map<number, Minute>()
+  const bars = new Map<number, TradeBar>()
   scan((contract, trade) => {
     if (!isSelected(contract, trade.time)) return
-    const openTime = Math.floor(trade.time / 60_000) * 60_000
+    const openTime = alignOpenTime(trade.time, '15s', 'floor')
     const { price, size, time } = trade
-    const bar = minutes.get(openTime)
+    const bar = bars.get(openTime)
     if (!bar) {
-      minutes.set(openTime, { openTime, open: price, high: price, low: price, close: price,
+      bars.set(openTime, { openTime, open: price, high: price, low: price, close: price,
         tradeCount: 1, volume: size, quoteVolume: price * size, first: time, last: time })
       return
     }
@@ -68,7 +69,8 @@ export async function readArchive(task: ArchiveTask, request: ArchiveRead, signa
     bar.quoteVolume += price * size
     bar.tradeCount++
   })
-  const minuteBars = [...minutes.values()].sort((a, b) => a.openTime - b.openTime).map(({ first: _first, last: _last, ...bar }) => bar)
+  const secondBars = [...bars.values()].sort((a, b) => a.openTime - b.openTime).map(({ first: _first, last: _last, ...bar }) => bar)
+  const minuteBars = aggregateLocalBars(secondBars, '1m')
   const hours = aggregateLocalBars(minuteBars, '1h')
-  return { kind: 'bars', bars: { '1m': minuteBars, '1h': hours, '1d': aggregateLocalBars(hours, '1d') } }
+  return { kind: 'bars', bars: { '15s': secondBars, '1m': minuteBars, '1h': hours, '1d': aggregateLocalBars(hours, '1d') } }
 }

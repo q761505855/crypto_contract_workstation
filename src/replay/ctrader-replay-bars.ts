@@ -1,4 +1,4 @@
-import { isCTraderTimeframe, shiftOpenTime, type CTraderTimeframe } from '../market-data/intervals'
+import { isWorkstationTimeframe, shiftOpenTime } from '../market-data/intervals'
 import type { MarketCandle } from '../market-data/models'
 import type { CTraderTick } from '../market-data/ctrader-market'
 import type { PriceSource } from '../market-data/price-source-preferences'
@@ -24,9 +24,9 @@ const CANDLES_PER_WINDOW = 500
 const MAX_WINDOW_SPAN_MS = 365 * 86_400_000
 const MAX_WINDOWS = 8
 
-export function requireNativeReplayPeriod(timeframe: string): asserts timeframe is CTraderTimeframe {
-  if (!isCTraderTimeframe(timeframe)) {
-    throw new Error(`cTrader 不支持回放周期 ${timeframe}`)
+function requireReplayChartPeriod(timeframe: string): void {
+  if (!isWorkstationTimeframe(timeframe)) {
+    throw new Error(`不支持回放图表周期 ${timeframe}`)
   }
 }
 
@@ -36,7 +36,7 @@ export async function loadClosedReplayBars(
 ): Promise<MarketCandle[]> {
   signal?.throwIfAborted()
   if (from > to) return []
-  requireNativeReplayPeriod(timeframe)
+  requireReplayChartPeriod(timeframe)
   const bars = await service.loadCandles('trade', symbol, timeframe, from, to, { signal })
   signal?.throwIfAborted()
   const unique = new Map<number, MarketCandle>()
@@ -71,7 +71,7 @@ export class CTraderReplayBars {
       this.windows.clear()
       this.revision = this.service.historyRevision
     }
-    requireNativeReplayPeriod(timeframe)
+    requireReplayChartPeriod(timeframe)
     let position = direction === 1 ? from : to
     while (position >= from && position <= to) {
       signal.throwIfAborted()

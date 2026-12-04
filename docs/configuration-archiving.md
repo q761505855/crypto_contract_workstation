@@ -44,7 +44,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 和 CVD） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式与固定亏损金额 | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
-| 固定周期列表 | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
+| 固定周期列表（含 15s） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
 | 蜡烛图类型（含 Heikin Ashi、收盘价折线和纽约现金时段 K 线） | `chart.candleType.v1`；`chart/candle-preferences.ts` | `candleType` | `config/preferences.json` |
 | K 线透明度（所有蜡烛样式、OHLC、收盘价折线及面积图） | `chart.candleTransparency.v1`；`chart/candle-preferences.ts` | `candleTransparency` | `config/preferences.json` |
 | 阳线颜色与阴线颜色（含各自透明度） | `chart.candleUpColor.v1`、`chart.candleDownColor.v1`；`chart/candle-preferences.ts` | `candleUpColor`、`candleDownColor` | `config/preferences.json` |
@@ -161,6 +161,8 @@ Token 等凭据不得进入用户配置存档。手动 Token 只保留在页面�
 - 新增兼容字段时：旧存档缺失该字段应保留目标浏览器已有设置；目标浏览器没有本地设置时由读入口使用默认值。不要在校验阶段擅自补默认值后覆盖本地偏好。
 - 显式空值和缺失值分开处理：`pinnedPeriods: []` 表示不固定任何周期，必须原样恢复；没有 `pinnedPeriods` 才表示旧存档未提供它。布尔值、数字配置同理，避免 `value || default`。
 - 固定周期只接受受支持且不重复的周期文本，并按图表标准顺序排列。`1m` 和 `1M` 大小写有不同含义，不能统一转换大小写。
+- `15s` 可加入固定周期列表，通过浏览器、应用配置／全部数据 JSON 及 GitHub「应用配置」往返。原有列表按存档恢复，缺字段保留目标设备的列表，显式空列表原样清空。手动恢复后按提示刷新。
+- 使用 15 秒图创建的回放会话保存 `period.text: "15s"`、`timespan: "second"` 和原有游标。15 秒起点应对齐到每分钟的第 0、15、30 或 45 秒。本机、会话／完整 JSON 与 GitHub「会话与交易」沿用 Schema 2。
 - 读到损坏的本地配置时允许回退默认值以保证界面可打开；导入损坏的本地或云端存档必须报错，不能静默丢弃非法项再覆盖用户数据。
 - 所有远端文件先通过大小和 SHA-256 校验，再完成存档结构和字段校验，最后写入。校验失败不得留下部分导入的数据。
 - 字段重命名、类型变化或语义变化需要明确迁移方案；不能简单删除旧解析器或无条件提升版本导致旧存档失效。

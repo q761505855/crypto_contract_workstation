@@ -17,7 +17,8 @@ it('provides common shortcuts and keeps every period in the dropdown', () => {
   fireEvent.click(within(shortcuts).getByRole('button', { name: '快捷周期 1h' }))
   expect(onChange).toHaveBeenCalledWith('1h')
   fireEvent.click(screen.getByRole('button', { name: '图表周期' }))
-  expect(screen.getAllByRole('button', { name: /^选择周期 / })).toHaveLength(14)
+  expect(screen.getAllByRole('button', { name: /^选择周期 / })).toHaveLength(15)
+  expect(screen.getByRole('button', { name: '选择周期 15s' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '选择周期 2m' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '选择周期 6h' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '选择周期 1M' }))
@@ -45,7 +46,7 @@ it('preserves an intentionally empty shortcut list', () => {
   render(<PeriodSelector value="15m" onChange={vi.fn()} />)
   expect(within(screen.getByRole('group', { name: '快捷周期' })).queryAllByRole('button')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: '图表周期' }))
-  expect(screen.getAllByRole('button', { name: /^选择周期 / })).toHaveLength(14)
+  expect(screen.getAllByRole('button', { name: /^选择周期 / })).toHaveLength(15)
 })
 
 it('falls back from corrupt preferences and closes on Escape or an outside press', () => {

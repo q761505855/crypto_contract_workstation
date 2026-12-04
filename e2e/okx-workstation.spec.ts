@@ -396,7 +396,7 @@ test('切换到 OKX 后使用原生产品、实时 K 线、回放和合约交易
         .filter(([time]) => Number(time) < after)
         .map(([ts, tradeId, px, sz]) => ({ instId: inst, ts: String(ts), tradeId, px, sz, side: 'buy' }))
     } else if (endpoint.endsWith('candles')) {
-      const width = Number.parseInt(bar ?? '1') * (bar?.endsWith('H') ? 60 : 1) * minute
+      const width = bar === '1s' ? 1_000 : Number.parseInt(bar ?? '1') * (bar?.endsWith('H') ? 60 : 1) * minute
       const after = Number(url.searchParams.get('after') ?? now + 1)
       const start = Math.floor(Math.min(now, after - 1) / width) * width
       data = Array.from({ length: Number(url.searchParams.get('limit')) }, (_, index) => {
@@ -427,6 +427,21 @@ test('切换到 OKX 后使用原生产品、实时 K 线、回放和合约交易
   const stamp = Math.floor(now / (15 * minute)) * 15 * minute
   topics.get(topic)!.send(JSON.stringify({ arg: { channel: 'candle15m', instId: eth }, data: [candle(stamp, 2014, false)] }))
   await expect(page.getByRole('region', { name: '实时行情摘要' })).toContainText('2015')
+
+  const periodMenu = page.getByRole('button', { name: '图表周期', exact: true })
+  await periodMenu.click()
+  await page.getByRole('button', { name: '选择周期 15s', exact: true }).click()
+  await expect.poll(async () => (await readChart()).previous).toMatchObject({ timestamp: now - 15_000, volume: 30 })
+  const secondsTopic = `${eth}:candle1s`
+  await expect.poll(() => topics.has(secondsTopic)).toBe(true)
+  topics.get(secondsTopic)!.send(JSON.stringify({
+    arg: { channel: 'candle1s', instId: eth }, data: [candle(now, 2020, false)],
+  }))
+  await expect.poll(async () => (await readChart()).last).toMatchObject({ timestamp: now, close: 2021 })
+  expect(requests.some(request => request.bar === '1s' && request.instrument === eth)).toBe(true)
+  await periodMenu.click()
+  await page.getByRole('button', { name: '选择周期 15m', exact: true }).click()
+  await expect.poll(async () => (await readChart()).last?.timestamp).toBe(stamp)
 
   await controls.getByRole('button', { name: '时间定位', exact: true }).click()
   const locate = page.getByRole('dialog', { name: '图表时间定位' })

@@ -4,16 +4,17 @@ import { ctraderStorage } from '../storage/ctrader-storage'
 
 export const PINNED_PERIODS_KEY = 'chart.pinnedPeriods.v1'
 export const DEFAULT_PINNED_PERIODS: readonly string[] = ['5m', '15m', '1h', '4h']
+const PINNABLE_PERIODS = ['15s', ...SUPPORTED_TIMEFRAMES]
 
 export function validatePinnedPeriods(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((text) =>
-    typeof text !== 'string' || !SUPPORTED_TIMEFRAMES.includes(text),
+    typeof text !== 'string' || !PINNABLE_PERIODS.includes(text),
   )) {
     throw new Error('pinnedPeriods 必须是支持的图表周期数组')
   }
   if (new Set(value).size !== value.length) throw new Error('pinnedPeriods 包含重复周期')
   // Use the same display order when loading locally or restoring an archive.
-  return SUPPORTED_TIMEFRAMES.filter(text => value.includes(text))
+  return PINNABLE_PERIODS.filter(text => value.includes(text))
 }
 
 export function readPinnedPeriods(storage: Pick<Storage, 'getItem'> = ctraderStorage): string[] {

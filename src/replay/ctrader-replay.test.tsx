@@ -17,6 +17,7 @@ const symbol = { exchange: 'CTRADER', ticker: 'EURUSD' } as SymbolInfo
 const h1: Period = { text: '1h', multiplier: 1, timespan: 'hour' }
 const m1: Period = { text: '1m', multiplier: 1, timespan: 'minute' }
 const m15: Period = { text: '15m', multiplier: 15, timespan: 'minute' }
+const s15: Period = { text: '15s', multiplier: 15, timespan: 'second' }
 
 function candle(openTime: number, period: Period, close = '1.10'): MarketCandle {
   return {
@@ -379,22 +380,22 @@ describe('cTrader replay', () => {
     await expect(history).resolves.toEqual([toChartCandle(previous), forming])
   })
 
-  it('does not reveal a native minute or later same-time quotes on its last millisecond', async () => {
-    const end = monday + minute - 1
-    const official = { ...mondayFirst, close: '1.108', tickVolume: 3 }
+  it.each([m1, s15])('does not reveal a $text candle or later same-time quotes on its last millisecond', async period => {
+    const end = nextOpenTime(monday, period.text) - 1
+    const official = { ...candle(monday, period, '1.108'), tickVolume: 3 }
     const quotes = [
       { timestamp: end - 1, price: '1.10' }, { timestamp: end, price: '1.104' },
       { timestamp: end, price: '1.108' }, { timestamp: end + 1, price: '1.12' },
     ]
-    const market = { ...service([official, mondaySecond]), loadTicks: vi.fn(async () => quotes) }
+    const market = { ...service([official, candle(end + 1, period)]), loadTicks: vi.fn(async () => quotes) }
     const feed = new CTraderReplayDatafeed({} as Datafeed, market)
     const position = { sessionId: 'last-quote', symbol: symbol.ticker, timeframe: '1m', currentTime: end,
       visibleUntil: end + 1, cursorTickIndex: 0 }
     feed.setReplayContext(position)
-    const read = () => feed.getHistoryKLineData(symbol, m1, monday, monday + 2 * minute)
+    const read = () => feed.getHistoryKLineData(symbol, period, monday, monday + 2 * minute)
     expect(await read()).toEqual([expect.objectContaining({ timestamp: monday, close: 1.104, volume: 2, ctraderClosed: false })])
     const update = vi.fn()
-    feed.subscribe(symbol, m1, update)
+    feed.subscribe(symbol, period, update)
 
     feed.setReplayContext({ ...position, cursorTickIndex: 1 })
     await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({

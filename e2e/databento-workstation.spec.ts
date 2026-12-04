@@ -64,6 +64,12 @@ test('New York cash mode filters per-candle and visible volume profiles at the e
   await anchor.getByRole('button', { name: '加载本地日档', exact: true }).click()
   await expect(anchor).toBeHidden()
   await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 15s', exact: true }).click()
+  await expect.poll(async () => (await chart()).last).toMatchObject({
+    timestamp: open + 40 * 60_000, close: 26004, volume: 5,
+  })
+  expect((await chart()).timestamps).toEqual([open - 35 * 60_000, open - 15_000, open, open + 10 * 60_000, open + 40 * 60_000])
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
   await page.getByRole('button', { name: '选择周期 1h', exact: true }).click()
   await expect.poll(async () => (await chart()).last?.close).toBe(26004)
   await host.getByText('指标', { exact: true }).click()

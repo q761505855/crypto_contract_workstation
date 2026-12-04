@@ -82,7 +82,7 @@ function backup(): BackupEnvelope {
     priceSource: 'okx-local',
     okxSelectedSymbol: { ticker: 'ETH-USDT-SWAP', exchange: 'OKX', priceCurrency: 'USDT', type: 'PERPETUAL', pricePrecision: 2, volumePrecision: 3 },
     databentoSelectedSymbol: 'NQ.FUT',
-    pinnedPeriods: ['1m', '1d'],
+    pinnedPeriods: ['15s', '1m', '1d'],
     replayStepPeriod: '1M',
     showTradeOverlays: false,
     chartWindowSize: { width: 870, height: 540 },
@@ -937,9 +937,9 @@ describe('GitHubSyncService', () => {
     delete preferences.priceSource
     delete preferences.okxSelectedSymbol
     await rewriteRemotePreferences(preferences)
-    targetStorage.setItem(PINNED_PERIODS_KEY, '["1h"]')
+    targetStorage.setItem(PINNED_PERIODS_KEY, '["15s","1h"]')
     await target.pull(client(remote))
-    expect(targetStorage.getItem(PINNED_PERIODS_KEY)).toBe('["1h"]')
+    expect(targetStorage.getItem(PINNED_PERIODS_KEY)).toBe('["15s","1h"]')
     expect(targetStorage.getItem(PRICE_SOURCE_KEY)).toBe('"okx-local"')
     expect(JSON.parse(targetStorage.getItem(OKX_SYMBOL_STORAGE_KEY)!)).toEqual(okxSymbol)
 

@@ -312,10 +312,12 @@ export class ProChartAdapter implements ChartAdapterPort {
     // Allow a time jump to place even the first available candle at the right edge.
     this.coreChart.setRightMinVisibleBarCount?.(0)
     this.coreChart.setCustomApi?.({
-      formatDate: (formatter, timestamp) => formatDisplayTime(timestamp, formatter.resolvedOptions().timeZone),
+      formatDate: (formatter, timestamp) => formatDisplayTime(
+        timestamp, formatter.resolvedOptions().timeZone, this.getPeriod().text === '15s' ? 'second' : 'minute',
+      ),
     })
     const candlePane = this.coreChart.getDom?.('candle_pane', DomPosition.Main)
-    if (candlePane) this.candleReadout = new CandleReadout(this.coreChart, candlePane)
+    if (candlePane) this.candleReadout = new CandleReadout(this.coreChart, candlePane, () => this.getPeriod().text)
     if (candlePane && this.datafeed.allowOlderArchives) {
       let pointer: { id: number; x: number; y: number } | undefined
       const start = (event: PointerEvent) => {

@@ -7,6 +7,44 @@ import { config, connectFixture } from './ctrader-fixture'
 
 const minute = 60_000
 
+test('loads and streams 15s candles and keeps the shortcut after reload', async ({ page }) => {
+  const start = Date.UTC(2026, 10, 20, 14, 45)
+  await page.clock.setFixedTime(start + 34_000)
+  const { messages, pushSpot } = await connectFixture(page, false, {
+    initialQuote: false,
+    ticks: [
+      { timestamp: start + 1_000, price: 110000 },
+      { timestamp: start + 14_999, price: 110070 },
+      { timestamp: start + 15_000, price: 110040 },
+      { timestamp: start + 31_000, price: 110060 },
+    ],
+  })
+  const chart = await installViewportProbe(page)
+  await page.goto('./')
+  await expect(page.locator('.candle-summary')).toBeVisible()
+  await expect.poll(async () => (await chart()).last?.close).toBe(1.1005)
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '固定周期 15s', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 15s', exact: true }).click()
+  await expect.poll(async () => (await chart()).last).toMatchObject({ timestamp: start + 30_000, close: 1.1006, volume: 1 })
+  expect((await chart()).previous).toMatchObject({ timestamp: start + 15_000, open: 1.1004, close: 1.1004, volume: 1 })
+  await expect(page.getByLabel('最新 K 线')).toContainText(':45:30')
+  expect(messages.some(message => message.type === 2145)).toBe(true)
+
+  pushSpot({ timestamp: start + 34_000, bid: 110080 })
+  await expect.poll(async () => (await chart()).last?.close).toBe(1.1008)
+  await page.clock.setFixedTime(start + 45_000)
+  pushSpot({ timestamp: start + 45_000, bid: 110100 })
+  await expect.poll(async () => (await chart()).last?.timestamp).toBe(start + 45_000)
+  expect((await chart()).previous).toMatchObject({ timestamp: start + 30_000, ctraderClosed: true })
+
+  await page.reload()
+  const shortcut = page.getByRole('button', { name: '快捷周期 15s', exact: true })
+  await expect(shortcut).toBeVisible()
+  await shortcut.click()
+  await expect.poll(async () => (await chart()).period).toBe('15s')
+})
+
 test('gives main and subpane indicator buttons priority over overlapping drawings', async ({ page }) => {
   const now = Date.UTC(2026, 10, 20, 14, 45, 30)
   await page.clock.setFixedTime(now)
@@ -637,16 +675,16 @@ test('turns the candle hover details off in chart settings and remembers the cho
   await expect(details).toBeHidden()
 })
 
-test('restores candle styles and risk/reward settings from GitHub on startup and updates the open chart', async ({ page }) => {
+test('restores chart settings from GitHub on startup and updates the open chart', async ({ page }) => {
   await connectFixture(page)
   await installViewportProbe(page)
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
   const cloudFiles = (candleTransparency: number, candleUpColor: string,
-    lossAmount: number, candleDownColor?: string) => {
+    lossAmount: number, pinnedPeriods: string[], candleDownColor?: string) => {
     const files = new Map([
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
-        riskReward: { mode: 'fixed-loss', lossAmount },
+        riskReward: { mode: 'fixed-loss', lossAmount }, pinnedPeriods,
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -659,8 +697,8 @@ test('restores candle styles and risk/reward settings from GitHub on startup and
     })))
     return files
   }
-  const snapshots = new Map([['config-start', cloudFiles(35, '#288ade80', 62.5, '#e3713300')],
-    ['config-update', cloudFiles(0, '#431bea', 87.25)]])
+  const snapshots = new Map([['config-start', cloudFiles(35, '#288ade80', 62.5, ['15s'], '#e3713300')],
+    ['config-update', cloudFiles(0, '#431bea', 87.25, [])]])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
     const headers = { 'access-control-allow-origin': '*' }
@@ -680,6 +718,8 @@ test('restores candle styles and risk/reward settings from GitHub on startup and
   })
   await page.goto('./')
   await expect(page.getByLabel('最新 K 线')).toBeVisible()
+  const shortcut = page.getByRole('button', { name: '快捷周期 15s', exact: true })
+  await expect(shortcut).toBeVisible()
   await expect.poll(readCandleStyles).toEqual({ transparency: 35, up: '#288ade80', down: '#e3713300' })
   const riskRewardDialog = page.getByRole('dialog', { name: '盈亏比设置' })
   const openRiskRewardSettings = async () => {
@@ -692,6 +732,7 @@ test('restores candle styles and risk/reward settings from GitHub on startup and
   head = 'config-update'
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
+  await expect(shortcut).toHaveCount(0)
   await expect(riskRewardDialog).toBeHidden()
   await openRiskRewardSettings()
   await expect(riskRewardDialog.getByLabel(/亏损金额/)).toHaveValue('87.25')
@@ -1272,7 +1313,7 @@ test('restores explicit empty and legacy settings in the experiment without over
   await page.getByRole('button', { name: '工具', exact: true }).click()
   await page.getByTestId('open-data-manager').click()
   const preferences = {
-    binanceRestBaseUrl: 'https://fapi.binance.com', favoriteSymbols: [], pinnedPeriods: ['2m', '6h'],
+    binanceRestBaseUrl: 'https://fapi.binance.com', favoriteSymbols: [], pinnedPeriods: ['15s', '2m', '6h'],
     replayStepPeriod: '2h', showTradeOverlays: false, selectedSymbol: { ticker: '币安人生USDT' },
   }
   page.once('dialog', dialog => dialog.accept())
@@ -1284,6 +1325,7 @@ test('restores explicit empty and legacy settings in the experiment without over
   await expect(page.getByTestId('backup-status')).toContainText('刷新页面')
   await page.reload()
   await expect(page.getByRole('contentinfo')).toContainText('EURUSD')
+  await expect(page.getByRole('button', { name: '快捷周期 15s' })).toBeVisible()
   await expect(page.getByRole('button', { name: '快捷周期 2m' })).toBeVisible()
   await expect(page.getByRole('button', { name: '快捷周期 6h' })).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('marketData.favoriteSymbols'))).toBe('["ETHUSDT"]')
