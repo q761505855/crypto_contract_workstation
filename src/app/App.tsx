@@ -372,6 +372,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     }
     const precision = marketSelection.symbol.pricePrecision ?? 8
     return {
+      sessionId: state.sessionId,
       currentTime,
       positions: state.positions.map(position => {
         const priceText = (price: number) => simulationPriceText(price, precision)
@@ -383,6 +384,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           simulation.setStopLoss(position.side, priceText(price))
         return {
           side: position.side,
+          openedAt: position.openedAt,
           entryPrice: Number(position.entryPrice),
           takeProfitPrice: position.takeProfitPrice === null ? null : Number(position.takeProfitPrice),
           stopLossPrice: position.stopLossPrice === null ? null : Number(position.stopLossPrice),

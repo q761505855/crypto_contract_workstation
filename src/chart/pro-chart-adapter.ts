@@ -80,6 +80,7 @@ const ON_PANE_DRAG = 'onPaneDrag' as ActionType
 
 export interface SimulationPositionOverlay {
   side: 'long' | 'short'
+  openedAt?: number
   entryPrice: number
   takeProfitPrice: number | null
   stopLossPrice: number | null
@@ -94,6 +95,7 @@ export interface SimulationPositionOverlay {
 }
 
 export interface SimulationOverlayState {
+  sessionId?: string
   /** Latest revealed timestamp before alignment to each chart's period. */
   currentTime: number | null
   positions: readonly SimulationPositionOverlay[]
@@ -218,6 +220,8 @@ export class ProChartAdapter implements ChartAdapterPort {
   private historyAbort = new AbortController()
   private readonly candleOwners = new WeakMap<object, string>()
   private priceLabels?: SimulationPriceLabels
+  private simulationOverlayIds = new Set<string>()
+  private simulationOverlaySession?: string
   private candleReadout?: CandleReadout
   private cashHistory?: CashCandleHistory
   private drawings?: DrawingOverlays
@@ -252,6 +256,8 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.clearPosition()
     this.priceLabels?.dispose()
     this.priceLabels = undefined
+    this.simulationOverlayIds.clear()
+    this.simulationOverlaySession = undefined
     this.chart?.dispose?.()
     this.chart = null
     this.coreChart = null
@@ -1060,13 +1066,15 @@ export class ProChartAdapter implements ChartAdapterPort {
   setSimulationOverlays(state: SimulationOverlayState): void {
     const chart = this.coreChart
     if (chart === null) return
-    chart.removeOverlay({ groupId: 'simulation' })
-    this.priceLabels?.clear()
+    if (state.sessionId !== this.simulationOverlaySession) {
+      this.priceLabels?.clear()
+      this.simulationOverlaySession = state.sessionId
+    }
     if (state.positions.length > 0 && !this.priceLabels) {
       const pane = chart.getDom?.('candle_pane', DomPosition.Main)
       if (pane) this.priceLabels = new SimulationPriceLabels(chart, pane)
     }
-    const overlays: OverlayCreate[] = []
+    const overlays: (OverlayCreate & { id: string })[] = []
     const timeframe = this.getPeriod().text
     const line = (label: PriceLabel) => {
       if (!Number.isFinite(label.price)) return
@@ -1074,9 +1082,10 @@ export class ProChartAdapter implements ChartAdapterPort {
         id: label.id,
         groupId: 'simulation',
         name: SIMULATION_PRICE_LINE,
-        extendData: this.priceLabels?.add(label) ?? { color: label.color, active: false },
         lock: true,
-        points: [{ value: label.price }],
+        ...(this.priceLabels?.update(label) ?? {
+          points: [{ value: label.price }], extendData: { color: label.color, active: false },
+        }),
       })
     }
 
@@ -1100,7 +1109,7 @@ export class ProChartAdapter implements ChartAdapterPort {
           color: position.side === 'long' ? SIMULATION_BUY_COLOR : SIMULATION_SELL_COLOR,
         }
         line({
-          ...entryText, id: `${id}-entry`, side: 'left', price: position.entryPrice,
+          ...entryText, id: `${id}-entry`, side: 'left', price: position.entryPrice, openedAt: position.openedAt,
           preview: price => {
             const target = position.previewEntryRisk?.(price)
             return target ? riskText(target, price) : entryText
@@ -1113,7 +1122,7 @@ export class ProChartAdapter implements ChartAdapterPort {
         ] as const) {
           if (price === null) continue
           line({
-            ...riskText(target, price), id: `${id}-${target}`, side: 'right', price, commit,
+            ...riskText(target, price), id: `${id}-${target}`, side: 'right', price, commit, openedAt: position.openedAt,
             preview: value => riskText(target, value),
           })
         }
@@ -1148,9 +1157,32 @@ export class ProChartAdapter implements ChartAdapterPort {
         extendData: { chart, trades, timeframe },
       })
     }
-    if (overlays.length > 0) {
-      chart.createOverlay(overlays, 'candle_pane')
+    const nextIds = new Set(overlays.map(overlay => overlay.id))
+    for (const id of this.simulationOverlayIds) {
+      if (nextIds.has(id)) continue
+      this.priceLabels?.remove(id)
+      chart.removeOverlay({ id })
     }
+    this.simulationOverlayIds = nextIds
+
+    const additions: OverlayCreate[] = []
+    for (const overlay of overlays) {
+      const current = chart.getOverlayById(overlay.id)
+      if (!current) {
+        additions.push(overlay)
+        continue
+      }
+      const before = current.points[0]
+      const after = overlay.points?.[0]
+      const points = before?.value !== after?.value || before?.timestamp !== after?.timestamp || before?.dataIndex !== after?.dataIndex
+        ? overlay.points : undefined
+      const extendData = current.extendData !== overlay.extendData ? overlay.extendData : undefined
+      const zLevel = current.zLevel !== overlay.zLevel ? overlay.zLevel : undefined
+      if (points || extendData !== undefined || zLevel !== undefined) {
+        chart.overrideOverlay({ id: overlay.id, points, extendData, zLevel })
+      }
+    }
+    if (additions.length > 0) chart.createOverlay(additions, 'candle_pane')
   }
 
   private requireChart(): ChartPro {

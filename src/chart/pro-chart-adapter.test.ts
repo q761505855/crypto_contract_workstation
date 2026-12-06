@@ -4,7 +4,7 @@ import type {
   Period,
   SymbolInfo,
 } from '@klinecharts/pro'
-import type { Chart } from 'klinecharts'
+import type { Chart, OverlayCreate } from 'klinecharts'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@klinecharts/pro', () => ({ KLineChartPro: vi.fn() }))
@@ -12,7 +12,7 @@ vi.mock('klinecharts', async (importOriginal) => ({
   ...await importOriginal<typeof import('klinecharts')>(),
   DomPosition: { Root: 'root', Main: 'main', YAxis: 'yAxis' },
 }))
-import { ProChartAdapter } from './pro-chart-adapter'
+import { ProChartAdapter, type SimulationOverlayState } from './pro-chart-adapter'
 import { validateChartIndicatorPreferences } from './indicator-preferences'
 
 function fakeChart(coreChart?: Chart): ChartPro {
@@ -462,8 +462,13 @@ describe('ProChartAdapter', () => {
 
   it('renders simulation lines and trade annotations through core overlays', () => {
     const pane = document.createElement('div')
+    const overlays = new Map<string, OverlayCreate>()
     const coreChart = {
-      createOverlay: vi.fn(),
+      createOverlay: vi.fn((entries: OverlayCreate[]) => {
+        for (const entry of entries) overlays.set(entry.id!, entry)
+      }),
+      getOverlayById: (id: string) => overlays.get(id),
+      overrideOverlay: vi.fn(),
       removeOverlay: vi.fn(),
       setPaneOptions: vi.fn(),
       getDom: vi.fn().mockReturnValueOnce(null).mockReturnValue(pane),
@@ -482,11 +487,13 @@ describe('ProChartAdapter', () => {
       symbol: { ticker: 'BTCUSDT' },
     })
 
-    adapter.setSimulationOverlays({
+    const state: SimulationOverlayState = {
+      sessionId: 'simulation-session',
       currentTime: 60_000,
       positions: [{
         side: 'long', entryPrice: 100, takeProfitPrice: 110, stopLossPrice: 90, liquidationPrice: 80,
         isolatedMargin: 40, unrealizedPnl: '5', estimateRiskPnl: price => price - 100,
+        onEntryPriceDrag: vi.fn(), onTakeProfitPriceDrag: vi.fn(), onStopLossPriceDrag: vi.fn(),
       }],
       trades: [
         {
@@ -496,11 +503,10 @@ describe('ProChartAdapter', () => {
           color: '#00ff00',
         },
       ],
-    })
+    }
+    adapter.setSimulationOverlays(state)
 
-    expect(coreChart.removeOverlay).toHaveBeenCalledWith({
-      groupId: 'simulation',
-    })
+    expect(coreChart.removeOverlay).not.toHaveBeenCalled()
     expect(coreChart.createOverlay).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
@@ -521,5 +527,25 @@ describe('ProChartAdapter', () => {
     expect(pane.querySelector('#simulation-long-entry .simulation-label-pnl')).toHaveTextContent('+5.00')
     expect(pane.querySelector('#simulation-long-take-profit .simulation-label-pnl')).toHaveTextContent('+10.00 (+25.00%)')
     expect(pane.querySelector('#simulation-long-stop-loss .simulation-label-pnl')).toHaveTextContent('-10.00 (-25.00%)')
+
+    const entry = pane.querySelector<HTMLButtonElement>('#simulation-long-entry')!
+    const stop = pane.querySelector<HTMLButtonElement>('#simulation-long-stop-loss')!
+    stop.click()
+    expect(stop).toHaveAttribute('aria-pressed', 'true')
+    adapter.setSimulationOverlays({
+      ...state, currentTime: 15 * 60_000,
+      positions: [{ ...state.positions[0], unrealizedPnl: '6', takeProfitPrice: null }],
+    })
+    expect(coreChart.createOverlay).toHaveBeenCalledTimes(1)
+    expect(coreChart.removeOverlay).toHaveBeenCalledExactlyOnceWith({ id: 'simulation-long-take-profit' })
+    expect(pane.querySelector('#simulation-long-take-profit')).toBeNull()
+    expect(pane.querySelector('#simulation-long-entry')).toBe(entry)
+    expect(entry.querySelector('.simulation-label-pnl')).toHaveTextContent('+6.00')
+    expect(pane.querySelector('#simulation-long-stop-loss')).toBe(stop)
+    expect(stop).toHaveAttribute('aria-pressed', 'true')
+    expect(coreChart.overrideOverlay).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'simulation-replay-time', points: [{ timestamp: 15 * 60_000 }],
+    }))
+    adapter.dispose()
   })
 })

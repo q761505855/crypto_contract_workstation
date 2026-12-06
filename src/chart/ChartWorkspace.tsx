@@ -572,7 +572,7 @@ export function ChartWorkspace({
     if (simulationOverlays !== undefined) {
       adapterRef.current?.setSimulationOverlays(showTradeOverlays
         ? simulationOverlays
-        : { currentTime: simulationOverlays.currentTime, positions: [], trades: [] })
+        : { ...simulationOverlays, positions: [], trades: [] })
     }
   }, [period.text, showTradeOverlays, simulationOverlays])
 

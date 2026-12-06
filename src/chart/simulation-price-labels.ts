@@ -10,6 +10,7 @@ export interface PriceLabelText {
 
 export interface PriceLabel extends PriceLabelText {
   id: string
+  openedAt?: number
   price: number
   side: 'left' | 'right'
   preview?: (price: number) => PriceLabelText
@@ -41,7 +42,7 @@ const DRAG_THRESHOLD = 5
 export class SimulationPriceLabels {
   private readonly layer = document.createElement('div')
   private readonly events = new AbortController()
-  private readonly controls: LabelControl[] = []
+  private readonly controls = new Map<string, LabelControl>()
   private selection?: LabelControl
   private drag?: Drag
   private frame = 0
@@ -69,7 +70,7 @@ export class SimulationPriceLabels {
     this.frame = 0
     this.selection = undefined
     this.drag = undefined
-    this.controls.length = 0
+    this.controls.clear()
     this.layer.replaceChildren()
   }
 
@@ -79,7 +80,28 @@ export class SimulationPriceLabels {
     this.layer.remove()
   }
 
-  add(label: PriceLabel): SimulationPriceLineData {
+  remove(id: string): void {
+    const control = this.controls.get(id)
+    if (!control) return
+    if (this.drag?.control === control) this.drag = undefined
+    if (this.selection === control) this.selection = undefined
+    control.element.remove()
+    this.controls.delete(id)
+  }
+
+  update(label: PriceLabel) {
+    let control = this.controls.get(label.id)
+    if (control && (control.label.openedAt !== label.openedAt || Boolean(control.label.commit) !== Boolean(label.commit))) {
+      this.remove(label.id)
+      control = undefined
+    }
+    control ??= this.add(label)
+    control.label = label
+    const price = this.drag?.control === control ? this.drag.price : undefined
+    return this.presentation(control, price ?? label.price, price !== undefined)
+  }
+
+  private add(label: PriceLabel): LabelControl {
     const element = document.createElement(label.commit ? 'button' : 'span')
     element.id = label.id
     element.className = 'simulation-price-label'
@@ -123,17 +145,17 @@ export class SimulationPriceLabels {
       element.addEventListener('lostpointercapture', event => this.finishDrag(event, false))
     }
     element.append(name, pnl)
-    this.show(control, label)
-    this.controls.push(control)
+    this.controls.set(label.id, control)
     this.layer.append(element)
-    return control.line
+    return control
   }
 
   private show(control: LabelControl, text: PriceLabelText): void {
     control.element.style.setProperty('--label-color', text.color)
     control.element.toggleAttribute('data-pnl-rate', text.pnlRate !== undefined)
-    control.name.textContent = text.name
-    control.pnl.textContent = text.pnlRate === undefined ? text.pnl ?? '' : `${text.pnl} (${text.pnlRate})`
+    if (control.name.textContent !== text.name) control.name.textContent = text.name
+    const pnl = text.pnlRate === undefined ? text.pnl ?? '' : `${text.pnl} (${text.pnlRate})`
+    if (control.pnl.textContent !== pnl) control.pnl.textContent = pnl
   }
 
   private layout(): void {
@@ -142,11 +164,12 @@ export class SimulationPriceLabels {
     const axis = this.chart.getDom(PANE.paneId, DomPosition.YAxis)
     const inset = axis ? Math.max(0, this.pane.offsetLeft + this.pane.clientWidth - axis.offsetLeft) : 0
     this.layer.style.right = `${inset}px`
-    for (const control of this.controls) {
-      control.element.hidden = !(control.y >= 0 && control.y <= height)
+    const controls = [...this.controls.values()]
+    for (const control of controls) {
+      control.element.hidden = this.drag?.control !== control && !(control.y >= 0 && control.y <= height)
     }
     for (const side of ['left', 'right']) {
-      const visible = this.controls.filter(({ label, element }) => label.side === side && !element.hidden)
+      const visible = controls.filter(({ label, element }) => label.side === side && !element.hidden)
         .sort((a, b) => a.y - b.y)
       if (!visible.length) continue
       const rowHeight = visible[0].element.offsetHeight
@@ -183,18 +206,22 @@ export class SimulationPriceLabels {
     this.select(this.selection === control ? undefined : control)
   }
 
-  private draw(control: LabelControl, price: number, preview = false): void {
-    const { label, line, element } = control
+  private presentation(control: LabelControl, price: number, preview = false) {
+    const { label, element } = control
     const text = preview ? label.preview?.(price) ?? label : label
     const active = this.selection === control
-    element.setAttribute('aria-pressed', String(active))
+    if (element instanceof HTMLButtonElement && element.getAttribute('aria-pressed') !== String(active)) {
+      element.setAttribute('aria-pressed', String(active))
+    }
     this.show(control, text)
-    this.chart.overrideOverlay({
-      id: label.id,
-      zLevel: active ? 1 : 0,
-      points: [{ value: price }],
-      extendData: { ...line, active, color: text.color } satisfies SimulationPriceLineData,
-    })
+    if (control.line.active !== active || control.line.color !== text.color) {
+      control.line = { ...control.line, active, color: text.color }
+    }
+    return { zLevel: active ? 1 : 0, points: [{ value: price }], extendData: control.line }
+  }
+
+  private draw(control: LabelControl, price: number, preview = false): void {
+    this.chart.overrideOverlay({ id: control.label.id, ...this.presentation(control, price, preview) })
   }
 
   private startDrag(control: LabelControl, event: PointerEvent): void {
