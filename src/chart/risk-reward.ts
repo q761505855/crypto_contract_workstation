@@ -83,7 +83,7 @@ export const drawRiskReward: OverlayCreateFiguresCallback = ({ overlay, coordina
       if (price(entryPrice) === price(stopPrice)) text = '入场与止损同价'
       else if (result) {
         const percentage = lossPercent === undefined ? '' : `（${lossPercent}%）`
-        text = `参考下单 ${result.toFixed()} ${contract.unit} · 固定亏损 ${lossAmount} ${contract.currency}${percentage}`
+        text = `参考下单 ${result.toFixed(2)} ${contract.unit} · 固定亏损 ${lossAmount} ${contract.currency}${percentage}`
       }
       else text = '当前价位无法计算下单量'
     }

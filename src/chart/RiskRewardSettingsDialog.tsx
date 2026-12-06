@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
-import { validateRiskRewardPreferences, type RiskRewardPreferences } from './risk-reward-preferences'
+import { isPositiveRiskRewardAmount, isRiskRewardPercent, validateRiskRewardPreferences, type RiskRewardPreferences } from './risk-reward-preferences'
+import { percentageLossAmount } from './risk-reward-sizing'
 
 export function RiskRewardSettingsDialog({ preferences, currency, onSave, onClose }: {
   preferences: RiskRewardPreferences
@@ -9,23 +10,20 @@ export function RiskRewardSettingsDialog({ preferences, currency, onSave, onClos
   onClose: () => void
 }) {
   const [fixedLoss, setFixedLoss] = useState(preferences.mode !== 'ratio')
-  const [lossUnit, setLossUnit] = useState(preferences.mode === 'fixed-loss-percent' ? 'percent' : 'amount')
-  const [amount, setAmount] = useState(preferences.lossAmount?.toString() ?? '')
   const [capital, setCapital] = useState(preferences.percentage?.capital.toString() ?? '')
   const [percent, setPercent] = useState(preferences.percentage?.percent.toString() ?? '')
   const [error, setError] = useState('')
-  const currencyLabel = currency ?? '账户币种'
+  const percentage = { capital: Number(capital), percent: Number(percent) }
+  const lossAmount = isPositiveRiskRewardAmount(percentage.capital) && isRiskRewardPercent(percentage.percent)
+    ? percentageLossAmount(percentage).toString()
+    : undefined
   const save = (event: FormEvent) => {
     event.preventDefault()
-    const mode = !fixedLoss ? 'ratio' : lossUnit === 'amount' ? 'fixed-loss' : 'fixed-loss-percent'
-    const amountInput = Number(amount)
-    const validAmount = Number.isFinite(amountInput) && amountInput > 0
     let validated: RiskRewardPreferences
     try {
       validated = validateRiskRewardPreferences({
-        mode,
-        lossAmount: mode === 'fixed-loss' || validAmount ? amountInput : preferences.lossAmount,
-        percentage: mode === 'fixed-loss-percent' ? { capital: Number(capital), percent: Number(percent) } : preferences.percentage,
+        mode: fixedLoss ? 'fixed-loss-percent' : 'ratio',
+        percentage: fixedLoss ? percentage : preferences.percentage,
       })
     } catch (invalid) {
       setError(invalid instanceof Error ? invalid.message.replace(/^riskReward /, '') : '请检查盈亏比设置。')
@@ -47,36 +45,20 @@ export function RiskRewardSettingsDialog({ preferences, currency, onSave, onClos
         </select>
       </label>
       {fixedLoss && <>
-        <label>亏损额度方式
-          <select value={lossUnit} onChange={event => {
-            setLossUnit(event.currentTarget.value === 'percent' ? 'percent' : 'amount')
-            setError('')
-          }}>
-            <option value="amount">按金额</option>
-            <option value="percent">按百分比</option>
-          </select>
-        </label>
-        {lossUnit === 'amount' ? <label>亏损金额（{currencyLabel}）
-          <input type="number" step="any" required value={amount} onChange={event => {
-            setAmount(event.currentTarget.value)
+        <label>账户资金（{currency ?? '账户币种'}）
+          <input type="number" step="any" required value={capital} onChange={event => {
+            setCapital(event.currentTarget.value)
             setError('')
           }} />
-        </label> : <>
-          <label>账户资金（{currencyLabel}）
-            <input type="number" step="any" required value={capital} onChange={event => {
-              setCapital(event.currentTarget.value)
-              setError('')
-            }} />
-          </label>
-          <label>亏损百分比（%）
-            <input type="number" step="any" max="100" required value={percent} onChange={event => {
-              setPercent(event.currentTarget.value)
-              setError('')
-            }} />
-          </label>
-          <p>亏损额度按手动填写的账户资金乘以亏损百分比计算。</p>
-        </>}
-        <p>按入场与止损价差计算参考下单量，保留小数。亏损估算仅计价格变动。</p>
+        </label>
+        <label>亏损百分比（%）
+          <input type="number" step="any" max="100" required value={percent} onChange={event => {
+            setPercent(event.currentTarget.value)
+            setError('')
+          }} />
+        </label>
+        <p>亏损额 <output aria-label="亏损额">{lossAmount === undefined ? '—' : currency ? `${lossAmount} ${currency}` : lossAmount}</output></p>
+        {preferences.mode === 'fixed-loss' && <p>保存后将使用本次计算的亏损额。</p>}
       </>}
       {error && <p role="alert">{error}</p>}
       <div className="workspace-dialog-actions">

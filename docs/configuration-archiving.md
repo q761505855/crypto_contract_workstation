@@ -43,7 +43,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
 | 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 和 CVD） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
-| 盈亏比计算模式、固定亏损金额及百分比模式的账户资金与亏损百分比 | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
+| 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
 | 蜡烛图类型（含 Heikin Ashi、收盘价折线和纽约现金时段 K 线） | `chart.candleType.v1`；`chart/candle-preferences.ts` | `candleType` | `config/preferences.json` |
 | K 线透明度（所有蜡烛样式、OHLC、收盘价折线及面积图） | `chart.candleTransparency.v1`；`chart/candle-preferences.ts` | `candleTransparency` | `config/preferences.json` |
@@ -117,7 +117,9 @@ Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或�
 
 盈亏比是绘图业务数据，使用做多或做空类型及入场、止损、止盈三个锚点。绘图沿用 Schema 1，随本地绘图、「全部数据」JSON 和 GitHub 绘图存档往返，既有绘图可继续恢复。导入前校验锚点数量、时间、价格和方向对应的价格顺序。盈亏比绘制过程中的方向选择是临时状态。
 
-「指标 → 盈亏比设置」的 `riskReward` 随浏览器、应用配置／全部数据 JSON 和 GitHub「应用配置」往返，沿用 Schema 1、配置校验和及冲突处理。模式与两种亏损额度的输入作为一组比较和恢复。默认普通盈亏比（`ratio`）。按金额（`fixed-loss`）要求 `lossAmount` 为大于 0 的有限数字，按百分比（`fixed-loss-percent`）要求 `percentage.capital` 为大于 0 的有限数字，`percentage.percent` 为大于 0 且不超过 100 的有限数字。切换模式时可保留已保存的两种输入。旧存档缺少整个 `riskReward` 时保留本机配置，旧普通模式和按金额模式按存档恢复，缺少 `percentage` 时百分比输入留空。显式空值以及非法金额或百分比在写入前拒绝。自动恢复时图表应用新设置，手动导入或拉取后按现有提示刷新。图上的参考下单量按当前设置和品种规格即时计算。
+「指标 → 盈亏比设置」的 `riskReward` 随浏览器、应用配置／全部数据 JSON 和 GitHub「应用配置」往返，沿用 Schema 1、配置校验和及冲突处理。模式与输入作为一组比较和恢复。默认普通盈亏比（`ratio`）。固定亏损保存为 `fixed-loss-percent`，要求 `percentage.capital` 为大于 0 的有限数字，`percentage.percent` 为大于 0 且不超过 100 的有限数字。切换为普通盈亏比时保留已保存的资金和百分比。亏损额与参考下单量由当前设置计算。
+
+旧存档缺少整个 `riskReward` 时保留本机配置。旧固定金额模式（`fixed-loss`）仍按原 `lossAmount` 计算图表参考下单量，缺少账户资金和百分比时设置框留空。填写并保存后按新输入计算亏损额。旧 `lossAmount` 字段须为大于 0 的有限数字，显式空值和非法输入在写入前拒绝。自动恢复时图表应用新设置，手动导入或拉取后按现有提示刷新。
 
 副图窗口默认大小保存为 `chartWindowSize: { width, height }`，宽和高都是正的安全整数，单位为浏览器内容区 CSS 像素。点击“设为默认大小”会捕获两项并作为一个设置同步。新开副图读取最新值，因此保存或恢复后下一次打开就生效。应用配置、全部数据 JSON 和 GitHub“应用配置”均可导出和恢复。旧存档缺字段时保留本地值，本地缺失或损坏则使用 1100 × 760。导入时出现 `null`、空对象、缺少任一尺寸、零、负值或小数会在任何写入前拒绝。存档保持 Schema 1。
 

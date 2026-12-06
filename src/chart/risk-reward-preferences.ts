@@ -15,21 +15,25 @@ export type RiskRewardPreferences = { lossAmount?: number; percentage?: RiskRewa
 
 const DEFAULT_RISK_REWARD: RiskRewardPreferences = { mode: 'ratio' }
 
-function isPositiveAmount(value: unknown): value is number {
+export function isPositiveRiskRewardAmount(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+export function isRiskRewardPercent(value: unknown): value is number {
+  return isPositiveRiskRewardAmount(value) && value <= 100
 }
 
 export function validateRiskRewardPreferences(value: unknown): RiskRewardPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('riskReward 盈亏比设置无效')
   const { mode, lossAmount, percentage } = value as Record<string, unknown>
   if (mode !== 'ratio' && mode !== 'fixed-loss' && mode !== 'fixed-loss-percent') throw new Error('riskReward 盈亏比模式无效')
-  if (lossAmount !== undefined && !isPositiveAmount(lossAmount)) throw new Error('riskReward 亏损金额必须大于 0')
+  if (lossAmount !== undefined && !isPositiveRiskRewardAmount(lossAmount)) throw new Error('riskReward 亏损金额必须大于 0')
   let validatedPercentage: RiskRewardPercentage | undefined
   if (percentage !== undefined) {
     if (!percentage || typeof percentage !== 'object' || Array.isArray(percentage)) throw new Error('riskReward 亏损百分比设置无效')
     const { capital, percent } = percentage as Record<string, unknown>
-    if (!isPositiveAmount(capital)) throw new Error('riskReward 账户资金必须大于 0')
-    if (!isPositiveAmount(percent) || percent > 100) throw new Error('riskReward 亏损百分比必须大于 0 且不超过 100%')
+    if (!isPositiveRiskRewardAmount(capital)) throw new Error('riskReward 账户资金必须大于 0')
+    if (!isRiskRewardPercent(percent)) throw new Error('riskReward 亏损百分比必须大于 0 且不超过 100%')
     validatedPercentage = { capital, percent }
   }
   const saved = { ...(lossAmount === undefined ? {} : { lossAmount }), ...(validatedPercentage && { percentage: validatedPercentage }) }

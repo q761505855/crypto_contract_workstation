@@ -217,7 +217,7 @@ test('draws, edits and restores long and short risk/reward measurements', async 
   }, short.id)).toBe(3)
 })
 
-test('calculates fractional lots from fixed loss amounts and percentages and restores its settings', async ({ page }) => {
+test('previews fixed losses, shows lots to two decimals and restores its settings', async ({ page }) => {
   const now = Date.UTC(2026, 10, 20, 14, 45, 30)
   await page.clock.setFixedTime(now)
   await connectFixture(page, false, { historyAvailable: stamp => stamp >= now - 180 * 15 * minute })
@@ -239,18 +239,28 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
     await expect(dialog).toBeVisible()
   }
   const mode = dialog.getByLabel('计算模式')
-  const lossUnit = dialog.getByLabel('亏损额度方式')
-  const amount = dialog.getByLabel(/亏损金额/)
   const capital = dialog.getByLabel(/账户资金/)
   const percent = dialog.getByLabel(/亏损百分比/)
+  const lossAmount = dialog.getByLabel('亏损额', { exact: true })
   const save = dialog.getByRole('button', { name: '保存' })
   await openSettings()
   await expect(mode).toHaveValue('ratio')
   await mode.selectOption('fixed-loss')
-  await expect(dialog.getByLabel('亏损金额（USD）')).toBeVisible()
+  await expect(dialog.getByLabel('账户资金（USD）')).toBeVisible()
+  await expect(dialog.getByRole('spinbutton')).toHaveCount(2)
+  await expect(dialog.getByRole('combobox')).toHaveCount(1)
+  await expect(lossAmount).toHaveText('—')
   await save.click()
-  await expect(dialog.getByRole('alert')).toContainText('大于 0')
-  await amount.fill('37.25')
+  await expect(dialog.getByRole('alert')).toContainText('账户资金必须大于 0')
+  await capital.fill('2500')
+  await percent.fill('101')
+  await expect(lossAmount).toHaveText('—')
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('不超过 100%')
+  await percent.fill('1.25')
+  await expect(lossAmount).toHaveText('31.25 USD')
+  await capital.fill('25000')
+  await expect(lossAmount).toHaveText('312.5 USD')
   await save.click()
   await expect(dialog).toBeHidden()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
@@ -265,7 +275,7 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
   await page.getByRole('button', { name: '做多盈亏比', exact: true }).click()
   await click(0.25, 0.5)
   await click(0.4, 0.68)
-  await expect.poll(label).toMatch(/^参考下单 \d+\.\d+ 手 · 固定亏损 37\.25 USD$/)
+  await expect.poll(label).toMatch(/^参考下单 \d+\.\d{2} 手 · 固定亏损 312\.5 USD（1\.25%）$/)
   await click(0.42, 0.18)
   const chartPoints = () => page.evaluate(() => {
     const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
@@ -276,10 +286,10 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
     const { x, y } = coreChart.convertToPixel(overlay.points[1], { paneId: 'candle_pane' }) as { x: number; y: number }
     return { x, y, entry: Number(overlay.points[0].value?.toFixed(5)), stop: Number(overlay.points[1].value?.toFixed(5)) }
   })
-  const lots = async () => Number((await label())?.match(/^参考下单 (\S+) 手/)?.[1])
+  const lots = async () => (await label())?.match(/^参考下单 (\S+) 手/)?.[1]
   await expect.poll(chartPoints).not.toBeNull()
   const initial = (await chartPoints())!
-  await expect.poll(lots).toBeCloseTo(37.25 / ((initial.entry - initial.stop) * 100000), 8)
+  await expect.poll(lots).toBe((312.5 / ((initial.entry - initial.stop) * 100000)).toFixed(2))
   const stopX = bounds.left + initial.x
   const stopY = bounds.top + initial.y
   await page.mouse.click(stopX, stopY)
@@ -289,36 +299,15 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
   await page.mouse.up()
   await expect.poll(async () => (await chartPoints())?.stop).toBeLessThan(initial.stop)
   const revised = (await chartPoints())!
-  await expect.poll(lots).toBeCloseTo(37.25 / ((revised.entry - revised.stop) * 100000), 8)
+  await expect.poll(lots).toBe((312.5 / ((revised.entry - revised.stop) * 100000)).toFixed(2))
 
   await page.reload()
-  await expect.poll(label).toContain('固定亏损 37.25 USD')
+  await expect.poll(label).toContain('固定亏损 312.5 USD（1.25%）')
   await openSettings()
   await expect(mode).toHaveValue('fixed-loss')
-  await expect(amount).toHaveValue('37.25')
-  await lossUnit.selectOption('percent')
-  await expect(dialog.getByLabel('账户资金（USD）')).toBeVisible()
-  await save.click()
-  await expect(dialog.getByRole('alert')).toContainText('账户资金必须大于 0')
-  await capital.fill('2500')
-  await percent.fill('101')
-  await save.click()
-  await expect(dialog.getByRole('alert')).toContainText('不超过 100%')
-  await percent.fill('1.25')
-  await save.click()
-  await expect(dialog).toBeHidden()
-  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
-  await expect.poll(label).toContain('固定亏损 31.25 USD（1.25%）')
-  await expect.poll(lots).toBeCloseTo(31.25 / ((revised.entry - revised.stop) * 100000), 8)
-
-  await page.reload()
-  await expect.poll(label).toContain('固定亏损 31.25 USD（1.25%）')
-  await openSettings()
-  await expect(lossUnit).toHaveValue('percent')
-  await expect(capital).toHaveValue('2500')
+  await expect(capital).toHaveValue('25000')
   await expect(percent).toHaveValue('1.25')
-  await lossUnit.selectOption('amount')
-  await expect(amount).toHaveValue('37.25')
+  await expect(lossAmount).toHaveText('312.5 USD')
   await dialog.getByRole('button', { name: '取消' }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.getByRole('button', { name: '工具', exact: true }).click()
@@ -329,7 +318,7 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
   ])
   const archive = JSON.parse(await readFile((await download.path())!, 'utf8'))
   expect(archive.data.preferences.riskReward).toEqual({
-    mode: 'fixed-loss-percent', lossAmount: 37.25, percentage: { capital: 2500, percent: 1.25 },
+    mode: 'fixed-loss-percent', percentage: { capital: 25000, percent: 1.25 },
   })
   archive.data.preferences.riskReward.percentage = { capital: 1000, percent: 1.45 }
   page.once('dialog', prompt => prompt.accept())
@@ -340,9 +329,10 @@ test('calculates fractional lots from fixed loss amounts and percentages and res
   await page.reload()
   await expect.poll(label).toContain('固定亏损 14.5 USD（1.45%）')
   await openSettings()
-  await expect(lossUnit).toHaveValue('percent')
+  await expect(mode).toHaveValue('fixed-loss')
   await expect(capital).toHaveValue('1000')
   await expect(percent).toHaveValue('1.45')
+  await expect(lossAmount).toHaveText('14.5 USD')
 })
 
 test('edits, locks, unlocks and deletes a selected drawing', async ({ page }) => {
@@ -758,17 +748,21 @@ test('restores chart settings from GitHub on startup and updates the open chart'
     await page.getByRole('button', { name: '盈亏比设置', exact: true }).click()
   }
   await openRiskRewardSettings()
-  await expect(riskRewardDialog.getByLabel(/亏损金额/)).toHaveValue('62.5')
-  await riskRewardDialog.getByLabel(/亏损金额/).fill('113')
+  await expect(riskRewardDialog.getByLabel('计算模式')).toHaveValue('fixed-loss')
+  await expect(riskRewardDialog.getByLabel(/账户资金/)).toHaveValue('')
+  await expect(riskRewardDialog.getByLabel(/亏损百分比/)).toHaveValue('')
+  await riskRewardDialog.getByLabel(/账户资金/).fill('113')
+  await riskRewardDialog.getByLabel(/亏损百分比/).fill('5')
   head = 'config-update'
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
   await expect(shortcut).toHaveCount(0)
   await expect(riskRewardDialog).toBeHidden()
   await openRiskRewardSettings()
-  await expect(riskRewardDialog.getByLabel('亏损额度方式')).toHaveValue('percent')
+  await expect(riskRewardDialog.getByLabel('计算模式')).toHaveValue('fixed-loss')
   await expect(riskRewardDialog.getByLabel(/账户资金/)).toHaveValue('2500')
   await expect(riskRewardDialog.getByLabel(/亏损百分比/)).toHaveValue('3.5')
+  await expect(riskRewardDialog.getByLabel('亏损额', { exact: true })).toHaveText('87.5 USD')
   await riskRewardDialog.getByRole('button', { name: '取消' }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
