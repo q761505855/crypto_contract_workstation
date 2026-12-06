@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CTraderTradingTerms } from '../simulation/ctrader-trading'
 import type { OkxTradingTerms } from '../simulation/okx-trading'
-import { cmeRiskRewardContract, fixedLossSize, riskRewardContract } from './risk-reward-sizing'
+import { cmeRiskRewardContract, fixedLossSize, percentageLossAmount, riskRewardContract } from './risk-reward-sizing'
 
 describe('fixed-loss risk reward sizing', () => {
   it('uses cTrader lot size and converts the price loss at the stop into the account currency', () => {
@@ -28,5 +28,12 @@ describe('fixed-loss risk reward sizing', () => {
     expect(okx).toMatchObject({ unit: '张', currency: 'USDT' })
     expect(fixedLossSize(1.25, '20000', '19900', okx)?.toString()).toBe('1.25')
     expect(fixedLossSize(25, '19000', '18990', cmeRiskRewardContract(20))?.toString()).toBe('0.125')
+  })
+
+  it('uses the percentage of capital as the loss amount and keeps decimal precision', () => {
+    const amount = percentageLossAmount({ capital: 1000.01, percent: 2.5 })
+    expect(amount.toString()).toBe('25.00025')
+    expect(fixedLossSize(amount, '19000', '19010', cmeRiskRewardContract(20))?.toString()).toBe('0.12500125')
+    expect(percentageLossAmount({ capital: 1000.01, percent: 100 }).toString()).toBe('1000.01')
   })
 })

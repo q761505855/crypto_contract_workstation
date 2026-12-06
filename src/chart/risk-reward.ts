@@ -76,12 +76,15 @@ export const drawRiskReward: OverlayCreateFiguresCallback = ({ overlay, coordina
   label(entry.y, `${side === 'long' ? '做多' : '做空'} ${price(entryPrice)}${ratio}`, entryColor)
   const sizing = overlay.extendData as RiskRewardSizing | null | undefined
   if (sizing && stopPrice !== undefined && loss > 0 && Number.isFinite(loss)) {
-    const { contract, lossAmount, loading } = sizing
+    const { contract, lossAmount, lossPercent, loading } = sizing
     const result = contract && fixedLossSize(lossAmount, price(entryPrice), price(stopPrice), contract)
     let text = loading ? '正在读取合约规格…' : '当前品种暂无可用的合约规格'
     if (contract) {
       if (price(entryPrice) === price(stopPrice)) text = '入场与止损同价'
-      else if (result) text = `参考下单 ${result.toFixed()} ${contract.unit} · 固定亏损 ${lossAmount} ${contract.currency}`
+      else if (result) {
+        const percentage = lossPercent === undefined ? '' : `（${lossPercent}%）`
+        text = `参考下单 ${result.toFixed()} ${contract.unit} · 固定亏损 ${lossAmount} ${contract.currency}${percentage}`
+      }
       else text = '当前价位无法计算下单量'
     }
     label(entry.y, text, entryColor, entry.y < 30 ? 18 : -18)

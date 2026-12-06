@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js'
 import { quoteToAccount } from '../simulation/ctrader-trading'
 import type { ReplayTradingTerms } from '../simulation/okx-trading'
+import type { RiskRewardPercentage } from './risk-reward-preferences'
 
 export interface RiskRewardContract {
   unit: '手' | '张'
@@ -10,7 +11,8 @@ export interface RiskRewardContract {
 }
 
 export interface RiskRewardSizing {
-  lossAmount: number
+  lossAmount: number | Decimal
+  lossPercent?: number
   contract?: RiskRewardContract
   loading: boolean
 }
@@ -27,7 +29,11 @@ export function cmeRiskRewardContract(multiplier: number): RiskRewardContract {
   return { unit: '张', currency: 'USD', size: multiplier }
 }
 
-export function fixedLossSize(amount: number, entry: string, stop: string, contract: RiskRewardContract) {
+export function percentageLossAmount({ capital, percent }: RiskRewardPercentage): Decimal {
+  return new Decimal(capital).mul(percent).div(100)
+}
+
+export function fixedLossSize(amount: number | Decimal, entry: string, stop: string, contract: RiskRewardContract) {
   const stopPrice = new Decimal(stop)
   if (!stopPrice.gt(0)) return
   const quoteLoss = new Decimal(entry).minus(stopPrice).abs().mul(contract.size)

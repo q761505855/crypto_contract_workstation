@@ -41,7 +41,7 @@ import { DrawingSelectionToolbar } from './DrawingSelectionToolbar'
 import { RiskRewardToolbar } from './RiskRewardToolbar'
 import { RiskRewardSettingsDialog } from './RiskRewardSettingsDialog'
 import { readRiskRewardPreferences, saveRiskRewardPreferences } from './risk-reward-preferences'
-import type { RiskRewardContract } from './risk-reward-sizing'
+import { percentageLossAmount, type RiskRewardContract } from './risk-reward-sizing'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
 import { OkxLocalDataDialog } from '../components/OkxLocalDataDialog'
 import { resolveDayDownloadRange, TradeDownloadRange, type DayDownloadSelection } from '../components/TradeDownloadRange'
@@ -174,7 +174,7 @@ export function ChartWorkspace({
     contract?: RiskRewardContract
   }>()
   const riskRewardContract = riskRewardMarket?.loader === loadRiskRewardContract ? riskRewardMarket?.contract : undefined
-  const needsRiskRewardContract = riskRewardSettingsOpen || riskRewardPreferences.mode === 'fixed-loss'
+  const needsRiskRewardContract = riskRewardSettingsOpen || riskRewardPreferences.mode !== 'ratio'
   const [drawingDraft, setDrawingDraft] = useState<DrawingDraft | null>(null)
   const [drawingSelection, setDrawingSelection] = useState<DrawingSelection | null>(null)
   const [localDownload, setLocalDownload] = useState<{ anchor: string | undefined; symbol: string } | null>(null)
@@ -524,11 +524,14 @@ export function ChartWorkspace({
   }, [loadRiskRewardContract, needsRiskRewardContract])
 
   useEffect(() => {
-    adapterRef.current?.setRiskRewardSizing?.(riskRewardPreferences.mode === 'fixed-loss' ? {
-      lossAmount: riskRewardPreferences.lossAmount,
+    const preferences = riskRewardPreferences
+    adapterRef.current?.setRiskRewardSizing?.(preferences.mode === 'ratio' ? null : {
+      ...(preferences.mode === 'fixed-loss-percent'
+        ? { lossAmount: percentageLossAmount(preferences.percentage), lossPercent: preferences.percentage.percent }
+        : { lossAmount: preferences.lossAmount }),
       contract: riskRewardContract,
       loading: loadRiskRewardContract !== undefined && riskRewardMarket?.loader !== loadRiskRewardContract,
-    } : null)
+    })
   }, [drawingStore, loadRiskRewardContract, riskRewardContract, riskRewardMarket, riskRewardPreferences])
 
   useEffect(() => {

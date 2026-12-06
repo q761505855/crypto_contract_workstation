@@ -74,7 +74,13 @@ it('round-trips fixed loss settings in configuration and full backups and valida
   local.setItem(RISK_REWARD_KEY, '{"mode":"fixed-loss","lossAmount":0}')
   expect(readRiskRewardPreferences(local)).toEqual({ mode: 'ratio' })
 
-  const fixed = saveRiskRewardPreferences({ mode: 'fixed-loss', lossAmount: 21.75 }, local)
+  const oldFixed = { mode: 'fixed-loss', lossAmount: 21.75 }
+  local.setItem(RISK_REWARD_KEY, JSON.stringify(oldFixed))
+  expect(readRiskRewardPreferences(local)).toEqual(oldFixed)
+  const fixed = saveRiskRewardPreferences({
+    mode: 'fixed-loss-percent', lossAmount: 21.75, percentage: { capital: 1000.01, percent: 2.5 },
+  }, local)
+  expect(readRiskRewardPreferences(local)).toEqual(fixed)
   for (const envelope of [await backups.exportPreferences(), await backups.exportAll()]) {
     expect(envelope.data.preferences?.riskReward).toEqual(fixed)
     await restores.import(envelope)
@@ -83,6 +89,10 @@ it('round-trips fixed loss settings in configuration and full backups and valida
     await restores.import({ ...envelope, data: { ...envelope.data, preferences: legacy } })
     expect(readRiskRewardPreferences(target)).toEqual(fixed)
     for (const riskReward of [null, {}, [], { mode: 'fixed-loss' }, { mode: 'ratio', lossAmount: null },
+      { mode: 'fixed-loss-percent' }, { mode: 'ratio', percentage: null },
+      ...[null, [], {}, { capital: 1000 }, { percent: 1 }, { capital: 1000, percent: 101 },
+        { capital: 1000, percent: 0 }, { capital: 1000, percent: '2.5' }, { capital: 0, percent: 1 },
+        { capital: Infinity, percent: 1 }].map(percentage => ({ mode: 'fixed-loss-percent', percentage })),
       ...[0, -1, '', '20', Infinity].map(lossAmount => ({ mode: 'fixed-loss', lossAmount }))]) {
       await expect(restores.import({ ...envelope, data: { ...envelope.data,
         preferences: { ...legacy, priceSource: 'okx', riskReward } } })).rejects.toThrow('riskReward')
@@ -91,6 +101,8 @@ it('round-trips fixed loss settings in configuration and full backups and valida
     }
     await restores.import({ ...envelope, data: { ...envelope.data, preferences: { ...legacy, riskReward: { mode: 'ratio' } } } })
     expect(readRiskRewardPreferences(target)).toEqual({ mode: 'ratio' })
+    await restores.import({ ...envelope, data: { ...envelope.data, preferences: { ...legacy, riskReward: oldFixed } } })
+    expect(readRiskRewardPreferences(target)).toEqual(oldFixed)
   }
 })
 

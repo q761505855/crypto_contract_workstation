@@ -74,7 +74,7 @@ function backup(): BackupEnvelope {
     candleUpColor: '#19aaff80',
     candleDownColor: '#ffad3500',
     candleTransparency: 37,
-    riskReward: { mode: 'fixed-loss', lossAmount: 125.75 },
+    riskReward: { mode: 'fixed-loss-percent', lossAmount: 125.75, percentage: { capital: 10000.5, percent: 1.25 } },
     showCandleHoverDetails: false,
     binanceRestBaseUrl: 'https://fapi.binance.com',
     favoriteSymbols: ['BTCUSDT'],
@@ -566,6 +566,9 @@ describe('GitHubSyncService', () => {
 
     const before = (await targetBackups.exportAll()).data
     for (const riskReward of [null, '', [], {}, { mode: 'other' }, { mode: 'fixed-loss' },
+      { mode: 'fixed-loss-percent' }, { mode: 'fixed-loss', lossAmount: 10, percentage: null },
+      ...[{}, { capital: 1000 }, { capital: 1000, percent: 0 }, { capital: 1000, percent: 100.01 },
+        { capital: '1000', percent: 2.5 }].map(percentage => ({ mode: 'fixed-loss-percent', percentage })),
       ...[null, '', 0, -1, '100'].map(lossAmount => ({ mode: 'fixed-loss', lossAmount }))]) {
       await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', riskReward })
       await expect(target.readConfig(client(remote))).rejects.toThrow('riskReward')
