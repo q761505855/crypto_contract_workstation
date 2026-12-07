@@ -14,6 +14,7 @@ import type { ReplayCandleEvent, ReplayCandleListener, ReplayController } from '
 import type { MarketCandle } from '../market-data/models'
 import { isLocalPriceSource, isOkxPriceSource, isPriceSource, priceSourceLabel } from '../market-data/price-source-preferences'
 import type { SimulationStateStore } from '../storage/simulation-state-store'
+import type { ReplayCloudStorage } from '../github-sync/replay-cloud-storage'
 import type { LocalArchiveMarket } from '../market-data/local-archive-market'
 
 type ReplayArchives = Pick<LocalArchiveMarket, 'historyRevision' | 'activeDays' | 'availableArchiveDays' | 'setActiveDays' | 'archiveDay'>
@@ -27,6 +28,7 @@ interface CTraderReplayRuntime {
   replaySessions: Omit<ReplaySessionStore, 'getLatestActive'>
   replayTicks?: CTraderReplayTicks
   simulationStates?: SimulationStateStore
+  replayCloud?: Pick<ReplayCloudStorage, 'backupOnExit'>
 }
 
 interface ReplayCursor {
@@ -114,10 +116,11 @@ export function useCTraderReplayController(
   loadSession(id: string, onLoaded?: () => void): Promise<void>
   editSessionDetails(id: string, details: ReplaySessionDetails): Promise<void>
   saveSessionArchiveDays(symbol: string): Promise<void>
+  refreshSessions(): Promise<void>
   setMode(mode: ReplayMode): void
   setTickSpeed(speed: number): void
 } {
-  const { service, replaySessions, replayTicks, simulationStates } = runtime
+  const { service, replaySessions, replayTicks, simulationStates, replayCloud } = runtime
   const source = service.source ?? 'ctrader'
   const supportsTicks = service.loadTicks !== undefined
   const legacyTick = source === 'ctrader' && stepTimeframe === 'tick'
@@ -129,7 +132,7 @@ export function useCTraderReplayController(
   const operationRef = useRef<ReplayOperation | null>(null)
   const lifecycle = useRef(0)
   const listeners = useRef(new Set<ReplayCandleListener>())
-  const saveQueue = useRef(Promise.resolve())
+  const saveQueue = useRef(Promise.resolve(true))
   const [view, setView] = useState<{ session: ReplaySession; tradeUntilUs?: number } | null>(null)
   const session = view?.session ?? null
   const [sessions, setSessions] = useState<ReplaySession[]>([])
@@ -171,10 +174,20 @@ export function useCTraderReplayController(
     setSessions(current => [saved, ...current.filter(item => item.id !== saved.id)])
   }, [])
 
+  const refreshSessions = useCallback(async () => {
+    setSessions(await replaySessions.list())
+  }, [replaySessions])
+
   const queueSave = useCallback((saved: ReplaySession) => {
     saveQueue.current = saveQueue.current
-      .then(() => replaySessions.update(saved))
-      .catch(reason => setError(`自动保存回放会话失败：${message(reason)}`))
+      .then(async () => {
+        await replaySessions.update(saved)
+        return true
+      })
+      .catch(reason => {
+        setError(`自动保存回放会话失败：${message(reason)}`)
+        return false
+      })
     return saveQueue.current
   }, [replaySessions])
 
@@ -434,6 +447,16 @@ export function useCTraderReplayController(
     }
     if (lifecycle.current !== activeLifecycle) return
     const cursor = cursorRef.current
+    let simulationSaved = true
+    if (cursor !== null && replayCloud) {
+      setBusy(true)
+      try { await notify({ type: 'flush', candle: cursor.candle }) }
+      catch (reason) {
+        simulationSaved = false
+        setError(`自动保存模拟交易失败：${message(reason)}`)
+      }
+      if (lifecycle.current !== activeLifecycle || cursorRef.current !== cursor) return
+    }
     cursorRef.current = null
     clockRef.current = null
     setEndNotice('')
@@ -443,9 +466,10 @@ export function useCTraderReplayController(
     if (cursor !== null) {
       updateCursor(cursor, { active: false })
       remember(cursor.session)
-      await queueSave(cursor.session)
+      const replaySaved = await queueSave(cursor.session)
+      if (simulationSaved && replaySaved) replayCloud?.backupOnExit(cursor.session.id)
     }
-  }, [pause, queueSave, remember])
+  }, [notify, pause, queueSave, remember, replayCloud])
 
   const deleteSession = useCallback((id: string) => run('删除回放会话失败', async () => {
     if (cursorRef.current?.session.id === id) return
@@ -740,7 +764,7 @@ export function useCTraderReplayController(
     session, sessions, busy, isPlaying, error, preparationStatus, mode, supportsTicks, tradeUntilUs: view?.tradeUntilUs,
     endNotice, dismissEndNotice: () => setEndNotice(''),
     createSession, loadSession, deleteSession, endSession, next, previous, reset, jumpToEnd,
-    editSessionDetails, saveSessionArchiveDays,
+    editSessionDetails, saveSessionArchiveDays, refreshSessions,
     play, pause, setSpeed, setMode, setTickSpeed, setHasTrades, subscribeCandle, clearError: () => setError(''), getCurrentCandle,
   }
 }

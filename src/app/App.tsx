@@ -739,6 +739,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       </WorkspaceDialog>
       {dataManagerOpen && <DataManager onClose={() => setDataManagerOpen(false)} runtime={marketRuntime} />}
       {sessionsOpen && <ReplaySessionManager replay={replay} source={source} onClose={() => setSessionsOpen(false)}
+        cloud={marketRuntime.replayCloud}
         onLoaded={() => {
           setMarketWarning('')
           setLocalLoadStatus(undefined)

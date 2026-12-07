@@ -18,7 +18,7 @@ import {
   validateWorkspacePreferences,
   type WorkspacePreferences,
 } from '../workspace/preferences'
-import { unwrap, type IDBPTransaction } from 'idb'
+import { unwrap } from 'idb'
 import {
   CHART_INDICATORS_PREFERENCE,
   loadChartIndicatorPreferences,
@@ -62,11 +62,8 @@ import type {
   SimulationTrade,
 } from '../simulation/models'
 import { normalizeSimulationStatePrices } from '../simulation/models'
-import {
-  openWorkstationDatabase,
-  type WorkstationDatabase,
-} from './market-data-store'
-import { IndexedDbSimulationStateStore } from './simulation-state-store'
+import { openWorkstationDatabase } from './market-data-store'
+import { IndexedDbSimulationStateStore, readSimulationState, replaceSimulationState, REPLAY_STORES } from './simulation-state-store'
 import { ctraderStorage } from './ctrader-storage'
 import { CTRADER_ACCOUNT_KEY, readCTraderAccount, validateCTraderAccount } from '../market-data/ctrader-account-preferences'
 import { CTRADER_PERIODS } from '../chart/chart-config'
@@ -122,6 +119,18 @@ export interface BackupEnvelope {
   kind: BackupKind
   exportedAt: number
   data: BackupData
+}
+
+export interface ReplayArchive {
+  session: ReplaySession
+  simulation?: SimulationState
+}
+
+export function replayArchiveEnvelope(archive: ReplayArchive, exportedAt = Date.now()): BackupEnvelope {
+  return {
+    fileType: BACKUP_FILE_TYPE, schemaVersion: BACKUP_SCHEMA_VERSION, kind: 'session', exportedAt,
+    data: { sessions: [archive.session], simulations: archive.simulation ? [archive.simulation] : [] },
+  }
 }
 
 export interface BackupImportReport {
@@ -1042,16 +1051,37 @@ export class WorkstationBackupService {
   }
 
   async exportSession(sessionId: string): Promise<BackupEnvelope> {
+    const archive = await this.readReplayArchive(sessionId)
+    if (archive === undefined) throw new Error('找不到要导出的回放会话')
+    return replayArchiveEnvelope(archive, this.now())
+  }
+
+  async readReplayArchive(sessionId: string): Promise<ReplayArchive | undefined> {
     const database = await openWorkstationDatabase(this.databaseName)
-    const session = await database.get('replaySessions', sessionId)
-    if (session === undefined) {
-      throw new Error('找不到要导出的回放会话')
+    const transaction = database.transaction(REPLAY_STORES)
+    const [session, simulation] = await Promise.all([
+      transaction.objectStore('replaySessions').get(sessionId), readSimulationState(transaction, sessionId), transaction.done,
+    ])
+    return session && { session, simulation }
+  }
+
+  async restoreReplayArchive(archive: ReplayArchive, expected: ReplayArchive | undefined, canRestore: () => boolean): Promise<void> {
+    const { sessions: [session] = [], simulations: [simulation] = [] } = validateBackupEnvelope(replayArchiveEnvelope(archive)).data
+    const database = await openWorkstationDatabase(this.databaseName)
+    const transaction = database.transaction(REPLAY_STORES, 'readwrite')
+    const [currentSession, currentSimulation] = await Promise.all([
+      transaction.objectStore('replaySessions').get(session.id), readSimulationState(transaction, session.id),
+    ])
+    const current = currentSession && { session: currentSession, simulation: currentSimulation }
+    if (!canRestore() || JSON.stringify(current) !== JSON.stringify(expected)) {
+      await transaction.done
+      throw new Error('本机会话已打开或发生修改，请关闭会话后重新检查云端版本')
     }
-    const simulation = await this.simulations.load(sessionId)
-    return this.envelope('session', {
-      sessions: [session],
-      simulations: simulation === undefined ? [] : [normalizeSimulationStatePrices(simulation)],
-    })
+    await Promise.all([
+      transaction.objectStore('replaySessions').put(session),
+      replaceSimulationState(transaction, session.id, simulation),
+      transaction.done,
+    ])
   }
 
   async exportAll(): Promise<BackupEnvelope> {
@@ -1143,7 +1173,7 @@ export class WorkstationBackupService {
       }
       for (const state of envelope.data.simulations ?? []) {
         onProgress?.('正在恢复会话与交易…')
-        await this.replaceSimulation(transaction, state)
+        await replaceSimulationState(transaction, state.sessionId, state)
       }
       await transaction.done
     } catch (error) {
@@ -1216,42 +1246,4 @@ export class WorkstationBackupService {
     )
   }
 
-  private async replaceSimulation(
-    transaction: IDBPTransaction<
-      WorkstationDatabase,
-      BackupStoreName[],
-      'readwrite'
-    >,
-    state: SimulationState,
-  ): Promise<void> {
-    const min = Number.MIN_SAFE_INTEGER
-    const max = Number.MAX_SAFE_INTEGER
-    const range = IDBKeyRange.bound(
-      [state.sessionId, min],
-      [state.sessionId, max],
-    )
-    const trades = transaction.objectStore('simulationTrades')
-    const ledger = transaction.objectStore('simulationLedger')
-    let tradeCursor = await trades.index('by-session-time').openCursor(range)
-    while (tradeCursor !== null) {
-      await tradeCursor.delete()
-      tradeCursor = await tradeCursor.continue()
-    }
-    let ledgerCursor = await ledger.index('by-session-time').openCursor(range)
-    while (ledgerCursor !== null) {
-      await ledgerCursor.delete()
-      ledgerCursor = await ledgerCursor.continue()
-    }
-    await transaction.objectStore('simulationStates').put({
-      ...state,
-      trades: [],
-      ledger: [],
-    })
-    for (const [index, trade] of state.trades.entries()) {
-      await trades.put({ ...trade, _sequence: index })
-    }
-    for (const [index, entry] of state.ledger.entries()) {
-      await ledger.put({ ...entry, _sequence: index })
-    }
-  }
 }

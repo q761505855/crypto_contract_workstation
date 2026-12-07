@@ -24,10 +24,17 @@ if (new URLSearchParams(window.location.search).has(CHART_WINDOW_QUERY)) {
     await runtime.configSync.start()
   }
   runtime.drawingSync.start()
+  runtime.replayCloud?.start()
   window.addEventListener('pagehide', event => {
     runtime.drawingSync.stop()
+    runtime.replayCloud?.stop()
     if (!event.persisted) runtime.disposeMarketConnection()
   })
-  window.addEventListener('pageshow', event => { if (event.persisted) runtime.drawingSync.start() })
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      runtime.drawingSync.start()
+      runtime.replayCloud?.start()
+    }
+  })
   root.render(<App runtime={runtime} />)
 }

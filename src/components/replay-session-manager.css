@@ -52,13 +52,15 @@
 }
 
 .replay-session-list label,
-.replay-session-form label {
+.replay-session-form label,
+.replay-cloud-storage label {
   display: grid;
   gap: 4px;
 }
 
 .replay-session-manager input,
-.replay-session-manager textarea {
+.replay-session-manager textarea,
+.replay-cloud-storage select {
   width: 100%;
   padding: 8px;
   border: 1px solid #34465f;
@@ -75,6 +77,19 @@
 .replay-session-archives summary { cursor: pointer; }
 .replay-session-actions { flex-wrap: wrap; }
 .replay-session-actions .dialog-done { margin: 0; }
+
+.replay-cloud-storage {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #34465f;
+}
+
+.replay-cloud-storage h3,
+.replay-cloud-storage p { margin: 0; }
+.replay-cloud-storage .button-row { flex-wrap: wrap; }
+.replay-cloud-storage > button { justify-self: start; }
+.replay-cloud-storage select { min-width: 0; }
 
 @media (max-width: 620px) {
   .replay-session-layout { grid-template-columns: minmax(0, 1fr); }

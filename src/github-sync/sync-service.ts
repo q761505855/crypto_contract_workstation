@@ -1,12 +1,14 @@
 import type { MarketCandle, MarketSymbol } from '../market-data/models'
 import type { ReplaySession } from '../replay/models'
-import { normalizeSimulationStatePrices, type SimulationState } from '../simulation/models'
+import type { SimulationState } from '../simulation/models'
 import {
   BACKUP_FILE_TYPE,
   BACKUP_SCHEMA_VERSION,
   type BackupEnvelope,
   type BackupPreferences,
+  type ReplayArchive,
   WorkstationBackupService,
+  replayArchiveEnvelope,
   validateBackupEnvelope,
 } from '../storage/backup-service'
 import {
@@ -85,6 +87,48 @@ export interface RemoteConfig {
   snapshot: GitHubSnapshot
   manifest: SyncManifest | null
   preferences: BackupPreferences | null
+}
+
+export interface RemoteReplayEntry {
+  id: string
+  session: SyncManifestEntry
+  simulation?: SyncManifestEntry
+  version: string
+}
+
+interface RemoteReplayIndex {
+  snapshot: GitHubSnapshot
+  manifest: SyncManifest | null
+  sessions: Map<string, RemoteReplayEntry>
+}
+
+export interface PreparedReplayArchive {
+  id: string
+  files: SyncFile[]
+  version: string
+}
+
+function replayVersion(session: { checksum: string }, simulation?: { checksum: string }): string {
+  return `${session.checksum}:${simulation?.checksum ?? ''}`
+}
+
+function replayDocuments(archive: ReplayArchive): [Omit<SyncFile, 'checksum' | 'size'>, Omit<SyncFile, 'checksum' | 'size'>?] {
+  const { sessions, simulations } = validateBackupEnvelope(replayArchiveEnvelope(archive)).data
+  const [session] = sessions!
+  const [simulation] = simulations!
+  if (/[/\\%\x00-\x1f]/.test(session.id)) throw new Error('回放会话 ID 无法用于云端文件路径')
+  const sessionFile = { path: `sessions/${session.id}.json`, bytes: jsonBytes(session), category: 'session' } as const
+  return simulation ? [sessionFile, { path: `trades/${session.id}.json`, bytes: jsonBytes(simulation), category: 'trade' }] : [sessionFile]
+}
+
+async function checksumFile(file: Omit<SyncFile, 'checksum' | 'size'>): Promise<SyncFile> {
+  return { ...file, size: file.bytes.length, checksum: await sha256(file.bytes) }
+}
+
+export async function prepareReplayArchive(archive: ReplayArchive): Promise<PreparedReplayArchive> {
+  const [session, trade] = replayDocuments(archive)
+  const [sessionFile, tradeFile] = await Promise.all([checksumFile(session), trade && checksumFile(trade)])
+  return { id: archive.session.id, files: tradeFile ? [sessionFile, tradeFile] : [sessionFile], version: replayVersion(sessionFile, tradeFile) }
 }
 
 function configDocuments(preferences: BackupPreferences): { path: string; bytes: Uint8Array; category: 'config' }[] {
@@ -347,6 +391,68 @@ export class GitHubSyncService {
     await client.commitFiles([...pending, { path: 'manifest.json', bytes: jsonBytes(next) }], '自动同步工作站应用配置', remote.snapshot)
   }
 
+  async readReplayIndex(client: GitHubContentsClient, signal?: AbortSignal): Promise<RemoteReplayIndex> {
+    this.validateTarget(client)
+    const snapshot = await client.getSnapshot({ signal })
+    const file = await client.getFile('manifest.json', { ref: snapshot.commitSha, signal })
+    const remote = file ? manifest(parseJson(file.bytes, 'manifest.json')) : null
+    const sessions = new Map<string, RemoteReplayEntry>()
+    const simulations = new Map<string, SyncManifestEntry>()
+    for (const entry of remote?.files ?? []) {
+      if (entry.category !== 'session' && entry.category !== 'trade') continue
+      const path = /^(sessions|trades)\/([^/]+)\.json$/.exec(entry.path)
+      if (!path || path[1] !== (entry.category === 'session' ? 'sessions' : 'trades')) throw new Error(`远端会话路径无效：${entry.path}`)
+      if (entry.category === 'trade') simulations.set(path[2], entry)
+      else sessions.set(path[2], { id: path[2], session: entry, version: replayVersion(entry) })
+    }
+    for (const [id, simulation] of simulations) {
+      const entry = sessions.get(id)
+      if (!entry) throw new Error(`远端模拟交易缺少对应会话：${simulation.path}`)
+      entry.simulation = simulation
+      entry.version = replayVersion(entry.session, simulation)
+    }
+    return { snapshot, manifest: remote, sessions }
+  }
+
+  async readReplayArchive(client: GitHubContentsClient, index: RemoteReplayIndex, entry: RemoteReplayEntry, signal: AbortSignal, sessionOnly = false): Promise<ReplayArchive> {
+    const read = async (file: SyncManifestEntry) => {
+      const remote = await client.getFile(file.path, { ref: index.snapshot.commitSha, signal })
+      if (!remote || remote.bytes.length !== file.size || await sha256(remote.bytes) !== file.checksum) throw new Error(`远端文件校验失败：${file.path}`)
+      return parseJson(remote.bytes, file.path)
+    }
+    const [session, simulation] = await Promise.all([
+      read(entry.session), !sessionOnly && entry.simulation ? read(entry.simulation) : undefined,
+    ])
+    const envelope = validateBackupEnvelope({
+      fileType: BACKUP_FILE_TYPE, schemaVersion: BACKUP_SCHEMA_VERSION, kind: 'session', exportedAt: entry.session.updatedAt,
+      data: { sessions: [session], simulations: entry.simulation && !sessionOnly ? [simulation] : [] },
+    })
+    const validated = envelope.data.sessions![0]
+    if (validated.id !== entry.id) throw new Error(`远端文件与会话 ID 不一致：${entry.session.path}`)
+    return { session: validated, simulation: envelope.data.simulations?.[0] }
+  }
+
+  async writeReplayArchive(client: GitHubContentsClient, index: RemoteReplayIndex, archive: PreparedReplayArchive): Promise<void> {
+    this.validateTarget(client)
+    const previous = index.sessions.get(archive.id)
+    const entries = new Map((index.manifest?.files ?? []).map(entry => [entry.path, entry]))
+    const changes: { path: string; bytes: Uint8Array | null }[] = []
+    if (previous?.simulation && archive.files.length === 1) {
+      entries.delete(previous.simulation.path)
+      changes.push({ path: previous.simulation.path, bytes: null })
+    }
+    for (const file of archive.files) {
+      const current = entries.get(file.path)
+      if (current && current.category !== file.category) throw new Error(`云端清单中的会话路径已被占用：${file.path}`)
+      if (current?.checksum === file.checksum && current.size === file.size) continue
+      entries.set(file.path, this.entry(file))
+      changes.push(file)
+    }
+    if (!changes.length) return
+    const next: SyncManifest = { fileType: MANIFEST_TYPE, schemaVersion: MANIFEST_VERSION, updatedAt: this.now(), files: [...entries.values()].sort((left, right) => left.path.localeCompare(right.path)) }
+    await client.commitFiles([...changes, { path: 'manifest.json', bytes: jsonBytes(next) }], '同步工作站回放会话与模拟交易', index.snapshot)
+  }
+
   async prepare(
     selection: SyncSelection = ALL_SYNC_SELECTION,
   ): Promise<SyncFile[]> {
@@ -366,19 +472,11 @@ export class GitHubSyncService {
       files.push(...configDocuments(preferences))
     }
     if (selection.sessions) {
+      const simulations = new Map(data.simulations?.map(simulation => [simulation.sessionId, simulation]))
       for (const session of data.sessions ?? []) {
-        files.push({
-          path: `sessions/${session.id}.json`,
-          bytes: jsonBytes(session),
-          category: 'session',
-        })
-      }
-      for (const simulation of data.simulations ?? []) {
-        files.push({
-          path: `trades/${simulation.sessionId}.json`,
-          bytes: jsonBytes(normalizeSimulationStatePrices(simulation)),
-          category: 'trade',
-        })
+        const [sessionFile, tradeFile] = replayDocuments({ session, simulation: simulations.get(session.id) })
+        files.push(sessionFile)
+        if (tradeFile) files.push(tradeFile)
       }
     }
     const chunks = new Map<string, MarketChunk>()
@@ -430,11 +528,7 @@ export class GitHubSyncService {
     return Promise.all(
       files
         .sort((left, right) => left.path.localeCompare(right.path))
-        .map(async (file) => ({
-          ...file,
-          checksum: await sha256(file.bytes),
-          size: file.bytes.byteLength,
-        })),
+        .map(checksumFile),
     )
   }
 

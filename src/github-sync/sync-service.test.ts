@@ -5,6 +5,7 @@ import { orderFlowSettings } from '../chart/order-flow-preferences'
 import { PIVOTS_DEFAULT_PARAMS } from '../chart/pivots'
 import { DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../chart/chart-config'
 import { ReplayEngine } from '../replay/replay-engine'
+import { ReplayCloudStorage } from './replay-cloud-storage'
 import type { ReplaySession } from '../replay/models'
 import { SimulationEngine } from '../simulation/simulation-engine'
 import { IndexedDbReplaySessionStore } from '../storage/replay-session-store'
@@ -193,6 +194,8 @@ class MemoryGitHubClient {
     return { owner: 'owner', repository: 'repo', branch: 'main', root: this.root }
   }
 
+  canWrite() { return true }
+
   async getSnapshot(): Promise<GitHubSnapshot> {
     const commitSha = `commit-${this.head}`
     this.snapshots.set(commitSha, structuredClone(this.files))
@@ -206,7 +209,7 @@ class MemoryGitHubClient {
       : { path, sha: file.sha, bytes: new Uint8Array(file.bytes) }
   }
 
-  async commitFiles(files: readonly { path: string; bytes: Uint8Array }[], _message: string, snapshot: GitHubSnapshot): Promise<void> {
+  async commitFiles(files: readonly { path: string; bytes: Uint8Array | null }[], _message: string, snapshot: GitHubSnapshot): Promise<void> {
     this.atomicBatches.push(files.map(file => file.path))
     if (this.failAtomicPhase === 'blob') throw new Error('Injected blob upload failure')
     if (this.conflictOnceFor) {
@@ -225,7 +228,8 @@ class MemoryGitHubClient {
     if (this.failAtomicPhase === 'ref' || snapshot.commitSha !== `commit-${this.head}`) throw new GitHubConflictError('manifest.json')
     for (const file of files) {
       this.putOrder.push(file.path)
-      this.files.set(file.path, { sha: `sha-${++this.sequence}`, bytes: new Uint8Array(file.bytes) })
+      if (file.bytes === null) this.files.delete(file.path)
+      else this.files.set(file.path, { sha: `sha-${++this.sequence}`, bytes: new Uint8Array(file.bytes) })
     }
     this.head++
   }
@@ -290,6 +294,80 @@ async function seedLegacyMonth(remote: MemoryGitHubClient): Promise<void> {
 }
 
 describe('GitHubSyncService', () => {
+  it('backs up and restores one replay with trades, keeps other data, and detects cross-device edits', async () => {
+    const root = 'projects/crypto-contract-workstation/experiments/ctrader'
+    const remote = new MemoryGitHubClient(root)
+    const fromDevice = () => {
+      const database = crypto.randomUUID()
+      const values = new Map<string, string>()
+      const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+      const backups = new WorkstationBackupService(database, storage, Date.now, undefined, { includeMarketHistory: false })
+      const sync = new GitHubSyncService(backups, Date.now, { scope: 'ctrader' })
+      return { backups, sync, storage, cloud: new ReplayCloudStorage(backups, sync, client(remote), storage),
+        replays: new IndexedDbReplaySessionStore(database), simulations: new IndexedDbSimulationStateStore(database) }
+    }
+    const first = fromDevice()
+    const second = fromDevice()
+    const row = candle(Date.UTC(2024, 0, 1))
+    const replay = { ...ReplayEngine.create({ symbol: DEFAULT_SYMBOL, period: SUPPORTED_PERIODS[0],
+      startTime: row.openTime, endTime: row.openTime + 60_000 }, [row], { buffered: true }).snapshot(),
+    name: '复盘记录', active: false, hasTrades: true }
+    const extra = { ...replay, id: crypto.randomUUID(), hasTrades: false }
+    await first.replays.put(replay)
+    await first.replays.put(extra)
+    const simulation = SimulationEngine.create(replay)
+    simulation.open('long', { quantity: '1' }, row)
+    await first.simulations.save(simulation.snapshot())
+    await first.sync.upload(client(remote), 'stop', { config: true, sessions: false, marketData: false })
+    const prefs = remote.files.get('config/preferences.json')
+
+    await first.cloud.save(replay.id)
+    expect(remote.atomicBatches.at(-1)).toEqual([`sessions/${replay.id}.json`, `trades/${replay.id}.json`, 'manifest.json'])
+    expect(remote.files.get('config/preferences.json')).toEqual(prefs)
+    const [cloudSession] = await second.cloud.list()
+    expect(cloudSession.session.name).toBe(replay.name)
+    await second.replays.put(extra)
+    await second.cloud.restore(cloudSession, () => true)
+    expect(await second.simulations.load(replay.id)).toEqual(await first.simulations.load(replay.id))
+    expect((await second.replays.list()).map(session => session.id).sort()).toEqual([replay.id, extra.id].sort())
+    expect(second.cloud.hasBackup(replay.id)).toBe(true)
+
+    await first.replays.updateDetails(replay.id, { name: replay.name, notes: '第一台设备' })
+    const restarted = new ReplayCloudStorage(first.backups, first.sync, client(remote), first.storage)
+    try {
+      restarted.start()
+      await vi.waitFor(() => expect(restarted.getStatus().get(replay.id)?.phase).toBe('synced'), { timeout: 3_000 })
+    } finally { restarted.stop() }
+    await second.replays.updateDetails(replay.id, { name: replay.name, notes: '第二台设备' })
+    await second.cloud.save(replay.id)
+    expect(second.cloud.getStatus().get(replay.id)?.conflictVersion).toBeDefined()
+    expect((await second.replays.get(replay.id))?.notes).toBe('第二台设备')
+    expect((await first.cloud.list())[0].session.notes).toBe('第一台设备')
+    await expect(second.cloud.restore(cloudSession, () => true)).rejects.toThrow('云端会话已变化')
+
+    const [latest] = await second.cloud.list()
+    const trade = remote.files.get(`trades/${replay.id}.json`)!
+    const originalBytes = trade.bytes
+    trade.bytes = encoder.encode('bad file')
+    await expect(second.cloud.restore(latest, () => true)).rejects.toThrow('校验失败')
+    expect((await second.replays.get(replay.id))?.notes).toBe('第二台设备')
+    trade.bytes = originalBytes
+    await expect(second.cloud.restore(latest, () => false)).rejects.toThrow('退出当前回放')
+    await second.cloud.restore(latest, () => true)
+    expect((await second.replays.get(replay.id))?.notes).toBe('第一台设备')
+    await second.replays.delete(replay.id)
+    expect((await second.cloud.list()).map(item => item.session.id)).toEqual([replay.id])
+
+    // A session-only legacy archive still restores, including explicit empty simulation data.
+    await first.sync.upload(client(remote), 'stop', { config: false, sessions: true, marketData: false })
+    const legacy = (await second.cloud.list()).find(item => item.session.id === extra.id)!
+    const staleState = SimulationEngine.create(extra)
+    staleState.open('long', { quantity: '1' }, row)
+    await second.simulations.save(staleState.snapshot())
+    await second.cloud.restore(legacy, () => true)
+    expect(await second.simulations.load(extra.id)).toBeUndefined()
+  })
+
   it('confines the cTrader config, session and trade round trip to the experiment without accessing market history', async () => {
     const remote = new MemoryGitHubClient('projects/crypto-contract-workstation/experiments/ctrader')
     await seedLegacyMonth(remote)

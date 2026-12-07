@@ -1,11 +1,146 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { installViewportProbe } from './viewport-probe'
 
 import { config, connectFixture } from './ctrader-fixture'
+import { mockCloudConnection } from './cloud-connection-fixture'
 
 const minute = 60_000
+
+test('backs up replay trades on exit and catches up after reopening before cross-device recovery', async ({ page, browser }) => {
+  test.setTimeout(45_000)
+  const now = Date.UTC(2026, 10, 20, 15, 0, 30)
+  const start = Date.UTC(2026, 10, 20, 14, 55)
+  const root = 'projects/crypto-contract-workstation/experiments/ctrader'
+  const blobs = new Map<string, Buffer>()
+  const trees = new Map<string, Map<string, Buffer>>([['tree-0', new Map()]])
+  const commits = new Map([['head-0', 'tree-0']])
+  let head = 'head-0'
+  const github = async (target: Page) => {
+    await target.clock.install({ time: now })
+    await connectFixture(target)
+    const headers = { 'access-control-allow-origin': '*' }
+    await target.route('**/cloud-connection.json', route => route.fulfill({ headers, json: mockCloudConnection }))
+    await target.route('https://api.github.com/**', route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const path = url.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, '')
+      const current = request.method() === 'GET'
+      if (current && path.startsWith('/git/ref/heads/')) return route.fulfill({ headers, json: { object: { sha: head } } })
+      if (current && path.startsWith('/git/commits/')) return route.fulfill({ headers, json: { tree: { sha: commits.get(path.split('/').at(-1)!) } } })
+      if (current && path.startsWith('/contents/')) {
+        const file = path.slice('/contents/'.length)
+        const data = trees.get(commits.get(url.searchParams.get('ref') ?? head)!)?.get(file)
+        return data ? route.fulfill({ headers, json: { type: 'file', path: file, sha: 'mock-file', encoding: 'base64', content: data.toString('base64') } })
+          : route.fulfill({ headers, status: 404 })
+      }
+      if (path === '/git/blobs') {
+        const data = Buffer.from(request.postDataJSON().content, 'base64')
+        const sha = createHash('sha256').update(data).digest('hex')
+        blobs.set(sha, data)
+        return route.fulfill({ headers, json: { sha } })
+      }
+      if (path === '/git/trees') {
+        const { base_tree, tree } = request.postDataJSON() as { base_tree: string; tree: { path: string; sha: string | null }[] }
+        const next = new Map(trees.get(base_tree))
+        for (const item of tree) {
+          expect(item.path.startsWith(`${root}/`)).toBe(true)
+          if (item.sha === null) next.delete(item.path)
+          else next.set(item.path, blobs.get(item.sha)!)
+        }
+        const sha = `tree-${trees.size}`
+        trees.set(sha, next)
+        return route.fulfill({ headers, json: { sha } })
+      }
+      if (path === '/git/commits') {
+        const { parents, tree } = request.postDataJSON()
+        expect(parents).toEqual([head])
+        const sha = `head-${commits.size}`
+        commits.set(sha, tree)
+        return route.fulfill({ headers, json: { sha } })
+      }
+      if (path.startsWith('/git/refs/heads/')) {
+        expect(request.postDataJSON().force).toBe(false)
+        head = request.postDataJSON().sha
+        return route.fulfill({ headers, json: { object: { sha: head } } })
+      }
+      return route.fulfill({ headers, status: 404 })
+    })
+  }
+  const openManager = (target: Page) => target.getByTestId('replay-controls').getByRole('button', { name: '会话管理', exact: true }).click()
+  const currentFiles = () => trees.get(commits.get(head)!)!
+  const readCloudFile = (folder: 'sessions' | 'trades') => {
+    const file = [...currentFiles()].find(([path]) => path.startsWith(`${root}/${folder}/`))?.[1]
+    return file && JSON.parse(file.toString())
+  }
+  await github(page)
+  await page.goto('./')
+  const controls = page.getByTestId('replay-controls')
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const locate = page.getByRole('dialog', { name: '图表时间定位' })
+  const time = await page.evaluate(timestamp => {
+    const offset = new Date(timestamp).getTimezoneOffset()
+    return new Date(timestamp - offset * 60_000).toISOString().slice(0, 16)
+  }, start)
+  await locate.getByLabel('图表跳转时间').fill(time)
+  await locate.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect(controls.locator('.replay-start-time')).toContainText(time.replace('T', ' '))
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await openManager(page)
+  const manager = page.getByRole('dialog', { name: '会话管理' })
+  await manager.getByLabel('会话名称').fill('跨设备模拟记录')
+  await manager.getByLabel('备注', { exact: true }).fill('用于核对持仓的回放')
+  await manager.getByRole('button', { name: '保存名称和备注' }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await manager.getByRole('button', { name: '保存到云端' }).click()
+  await expect(manager.getByText('回放与模拟交易已保存到云端')).toBeVisible()
+  expect([...currentFiles().keys()].some(path => path.startsWith(`${root}/sessions/`))).toBe(true)
+  await manager.getByRole('button', { name: '关闭会话管理' }).click()
+
+  await page.getByRole('button', { name: '开多', exact: true }).click()
+  await expect(page.getByTestId('position-long')).toBeVisible()
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await page.clock.fastForward(6_000)
+  expect(readCloudFile('trades')?.trades ?? []).toHaveLength(0)
+  await controls.getByRole('button', { name: '回放设置', exact: true }).click()
+  await page.getByRole('button', { name: '结束会话', exact: true }).click()
+  await expect(page.getByTestId('live-workspace')).toBeVisible()
+  await expect.poll(() => readCloudFile('trades')?.trades.length).toBe(1)
+  expect(readCloudFile('sessions').active).toBe(false)
+
+  await openManager(page)
+  await manager.getByLabel('备注', { exact: true }).fill('关页后补传的备注')
+  await manager.getByRole('button', { name: '保存名称和备注' }).click()
+  await expect(manager.getByLabel('备注', { exact: true })).toBeEnabled()
+  await expect(manager.getByRole('button', { name: '保存名称和备注' })).toBeDisabled()
+  expect(readCloudFile('sessions').notes).toBe('用于核对持仓的回放')
+  await page.reload()
+  await expect.poll(() => readCloudFile('sessions').notes).toBe('关页后补传的备注')
+
+  const fresh = await browser.newContext()
+  try {
+    const other = await fresh.newPage()
+    await github(other)
+    await other.goto(page.url())
+    await openManager(other)
+    const restored = other.getByRole('dialog', { name: '会话管理' })
+    await expect(restored.getByText('暂无回放会话。')).toBeVisible()
+    await restored.getByRole('button', { name: '查看云端会话' }).click()
+    await expect(restored.getByLabel('云端会话').locator('option')).toContainText('跨设备模拟记录')
+    await restored.getByRole('button', { name: '恢复到本机' }).click()
+    await expect(restored.getByLabel('备注', { exact: true })).toHaveValue('关页后补传的备注')
+    await restored.getByRole('button', { name: '加载会话' }).click()
+    await expect(other.getByTestId('position-long')).toBeVisible()
+  } finally {
+    await fresh.close().catch(() => undefined)
+  }
+})
 
 test('loads and streams 15s candles and keeps the shortcut after reload', async ({ page }) => {
   const start = Date.UTC(2026, 10, 20, 14, 45)

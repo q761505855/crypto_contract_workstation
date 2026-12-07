@@ -383,17 +383,17 @@ export class GitHubContentsClient {
     return { commitSha: sha, treeSha: commit.tree.sha }
   }
 
-  async commitFiles(files: readonly { path: string; bytes: Uint8Array }[], message: string, snapshot: GitHubSnapshot): Promise<void> {
+  async commitFiles(files: readonly { path: string; bytes: Uint8Array | null }[], message: string, snapshot: GitHubSnapshot): Promise<void> {
     this.requireToken()
     const paths = files.map(file => { this.scopedPath(file.path); return this.target.root ? `${this.target.root}/${file.path}` : file.path })
-    const tree: { path: string; mode: string; type: string; sha: string }[] = []
+    const tree: { path: string; mode: string; type: string; sha: string | null }[] = []
     const readSha = (value: unknown): string => {
       const sha = (value as { sha?: unknown })?.sha
       if (typeof sha !== 'string') throw new Error('GitHub Git 响应格式无效')
       return sha
     }
     for (const [index, file] of files.entries()) {
-      const sha = readSha(await this.request(`${this.repoPath()}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: bytesToBase64(file.bytes), encoding: 'base64' }) }, 'file'))
+      const sha = file.bytes === null ? null : readSha(await this.request(`${this.repoPath()}/git/blobs`, { method: 'POST', body: JSON.stringify({ content: bytesToBase64(file.bytes), encoding: 'base64' }) }, 'file'))
       tree.push({ path: paths[index], mode: '100644', type: 'blob', sha })
     }
     const treeSha = readSha(await this.request(`${this.repoPath()}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: snapshot.treeSha, tree }) }, 'file'))

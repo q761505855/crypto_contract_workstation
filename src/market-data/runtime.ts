@@ -15,6 +15,7 @@ import { GitHubContentsClient } from '../github-sync/github-client'
 import type { ConfigAutoSync } from '../github-sync/config-auto-sync'
 import { DrawingStore } from '../chart/drawings'
 import { DrawingAutoSync } from '../github-sync/drawing-auto-sync'
+import { ReplayCloudStorage } from '../github-sync/replay-cloud-storage'
 import { OkxMarketService } from './okx/market'
 import { OkxLocalMarket } from './okx/local-market'
 import { okxLocalFiles } from './okx/local-files'
@@ -35,6 +36,7 @@ export interface MarketDataRuntime {
   githubSync: GitHubSyncService
   defaultGitHubClient: GitHubContentsClient
   configSync?: ConfigAutoSync
+  replayCloud?: ReplayCloudStorage
   drawings: DrawingStore
   drawingSync: DrawingAutoSync
   disposeMarketConnection(): void
@@ -49,6 +51,8 @@ export function createMarketDataRuntime(cloudToken?: string): MarketDataRuntime 
   const defaultGitHubClient = new GitHubContentsClient(defaultStorageTarget(), cloudToken)
   const drawings = new DrawingStore()
   const backups = new WorkstationBackupService(CTRADER_DATABASE_NAME, ctraderStorage, Date.now, drawings, { includeMarketHistory: false })
+  const githubSync = new GitHubSyncService(backups, Date.now, { scope: 'ctrader' })
+  const replayCloud = new ReplayCloudStorage(backups, githubSync, defaultGitHubClient, ctraderStorage)
 
   const runtime: MarketDataRuntime = {
     accountSelection,
@@ -59,7 +63,8 @@ export function createMarketDataRuntime(cloudToken?: string): MarketDataRuntime 
     replaySessions: new IndexedDbReplaySessionStore(CTRADER_DATABASE_NAME),
     simulationStates: new IndexedDbSimulationStateStore(CTRADER_DATABASE_NAME),
     backups,
-    githubSync: new GitHubSyncService(backups, Date.now, { scope: 'ctrader' }),
+    githubSync,
+    replayCloud,
     defaultGitHubClient,
     drawings,
     drawingSync: new DrawingAutoSync(drawings, defaultGitHubClient),
