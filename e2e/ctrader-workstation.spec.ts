@@ -1373,6 +1373,35 @@ test('plays and pauses the live chart with the button or a hold on the next cand
   await expect(controls.getByLabel('步进周期')).toHaveCount(0)
 })
 
+test('draws the upcoming New York open on the 15s chart', async ({ page }) => {
+  const open = Date.UTC(2026, 10, 20, 14, 30)
+  await page.clock.setFixedTime(open - 10_000)
+  await connectFixture(page, false, {
+    initialQuote: false,
+    ticks: [
+      { timestamp: open - 29_000, price: 110000 },
+      { timestamp: open - 14_000, price: 110050 },
+    ],
+  })
+  const chart = await installViewportProbe(page)
+  await page.addInitScript(() => {
+    const { fillText } = CanvasRenderingContext2D.prototype
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args: [number, number, number?]) {
+      if (text === '纽约开盘') Object.assign(window, { drewNewYorkOpen: true })
+      return Reflect.apply(fillText, this, [text, ...args])
+    }
+  })
+
+  await page.goto('./')
+  await expect(page.locator('.candle-summary')).toBeVisible()
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 15s', exact: true }).click()
+  await expect.poll(async () => (await chart()).last?.timestamp).toBe(open - 15_000)
+  await page.getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByText('市场开收盘', { exact: true }).click()
+  await expect.poll(() => page.evaluate(() => 'drewNewYorkOpen' in window), { timeout: 5000 }).toBe(true)
+})
+
 test('draws midday lines and restores market session toggles from an application archive', async ({ page }) => {
   const now = Date.UTC(2026, 10, 20, 19, 15)
   await page.clock.setFixedTime(now)

@@ -6,7 +6,7 @@ const DAY = 24 * 60 * MINUTE
 export const MARKET_SESSIONS = 'MARKET_SESSIONS'
 
 export function isMarketSessionTimeframe(timeframe: string): boolean {
-  return /[mh]$/.test(timeframe)
+  return timeframe === '15s' || /[mh]$/.test(timeframe)
 }
 
 export function marketSessionReference(lastOpen: number, knownUntil: number, timeframe: string): number {
