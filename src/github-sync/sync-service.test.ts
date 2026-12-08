@@ -4,6 +4,7 @@ import { CHART_INDICATORS_PREFERENCE, type JsonValue } from '../chart/indicator-
 import { orderFlowSettings } from '../chart/order-flow-preferences'
 import { PIVOTS_DEFAULT_PARAMS } from '../chart/pivots'
 import { DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../chart/chart-config'
+import { TRADE_MARKER_STYLE_KEY, saveTradeMarkerStyle } from '../chart/trade-overlay-preferences'
 import { ReplayEngine } from '../replay/replay-engine'
 import { ReplayCloudStorage } from './replay-cloud-storage'
 import type { ReplaySession } from '../replay/models'
@@ -93,6 +94,10 @@ function backup(): BackupEnvelope {
       cmeFeeOverrides: [{ symbol: 'CB.FUT', value: '0' }],
     },
     showTradeOverlays: false,
+    tradeMarkerStyle: {
+      entryColor: '#96a2bf', profitColor: '#61d18080', lossColor: '#e6737d',
+      transparency: 0, showNumber: false, showAmount: false,
+    },
     chartWindowSize: { width: 870, height: 540 },
     workspace: {
       schemaVersion: 1,
@@ -526,6 +531,17 @@ describe('GitHubSyncService', () => {
     }
     expect(JSON.parse(targetStorage.getItem('workspace.layout.v1')!)).toEqual(complete.workspace)
 
+    const tradeMarkerStyle = { ...complete.tradeMarkerStyle!, transparency: 100, showAmount: true }
+    saveTradeMarkerStyle(tradeMarkerStyle, sourceStorage)
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.writeConfig(client(remote), { ...complete, tradeMarkerStyle }, await source.readConfig(client(remote)))
+    expect((await target.readConfig(client(remote))).preferences).toEqual({ ...complete, tradeMarkerStyle })
+    await target.pull(client(remote))
+    expect((await targetBackups.exportPreferences()).data.preferences).toEqual({ ...complete, tradeMarkerStyle })
+    saveTradeMarkerStyle(complete.tradeMarkerStyle!, sourceStorage)
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+
     const legacyProfile = structuredClone(complete.chartIndicators!)
     Object.assign(legacyProfile.orderFlow!.profile!, { rowSizePercent: 25 })
     sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(legacyProfile))
@@ -641,6 +657,7 @@ describe('GitHubSyncService', () => {
     delete legacy.replayStepPeriod
     delete legacy.replayTradingDefaults
     delete legacy.showTradeOverlays
+    delete legacy.tradeMarkerStyle
     delete legacy.riskReward
     delete legacy.chartWindowSize
     delete legacy.ctraderAccount
@@ -657,12 +674,20 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('replay.stepPeriod.v1')).toBe('"1M"')
     expect((await targetBackups.exportPreferences()).data.preferences?.replayTradingDefaults).toEqual(complete.replayTradingDefaults)
     expect(targetStorage.getItem('chart.showTradeOverlays.v1')).toBe('false')
+    expect(targetStorage.getItem(TRADE_MARKER_STYLE_KEY)).toBe(JSON.stringify(complete.tradeMarkerStyle))
     expect((await targetBackups.exportPreferences()).data.preferences?.riskReward).toEqual(complete.riskReward)
     expect(targetStorage.getItem('chart.windowSize.v1')).toBe(JSON.stringify(complete.chartWindowSize))
     expect(targetStorage.getItem('marketData.databentoSelectedSymbol.v1')).toBe('"NQ.FUT"')
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
     const before = (await targetBackups.exportAll()).data
+    for (const tradeMarkerStyle of [null, [], {}, { ...complete.tradeMarkerStyle, lossColor: '' },
+      { ...complete.tradeMarkerStyle, transparency: -1 }, { ...complete.tradeMarkerStyle, showAmount: 'false' }]) {
+      await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', tradeMarkerStyle })
+      await expect(target.readConfig(client(remote))).rejects.toThrow(/tradeMarkerStyle/)
+      await expect(target.pull(client(remote))).rejects.toThrow(/tradeMarkerStyle/)
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
     for (const replayTradingDefaults of [null, [], {}, { ...complete.replayTradingDefaults, cmeFeeOverrides: [{ symbol: 'CB.FUT', value: -1 }] }]) {
       await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', replayTradingDefaults })
       await expect(target.readConfig(client(remote))).rejects.toThrow('replayTradingDefaults')

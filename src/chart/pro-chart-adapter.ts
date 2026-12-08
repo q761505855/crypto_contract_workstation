@@ -46,6 +46,7 @@ import { readChartHistory } from '../market-data/indicator-history'
 import { replayConfirmedUntil, replayVisibleUntil, type ReplayContext } from '../replay/models'
 import { validateCandleType, type CandleDirection, type ChartCandleType } from './candle-preferences'
 import { candleBarColor } from './chart-config'
+import { DEFAULT_TRADE_MARKER_STYLE, type TradeMarkerStyle } from './trade-overlay-preferences'
 import {
   registerSimulationPriceLine, SIMULATION_BUY_COLOR, SIMULATION_SELL_COLOR,
   SIMULATION_PRICE_LINE, SIMULATION_TRADE_LABEL, type SimulationTradeLabel,
@@ -92,6 +93,9 @@ export interface SimulationPositionOverlay {
   onEntryPriceDrag?: (price: number) => void
   onTakeProfitPriceDrag?: (price: number) => void
   onStopLossPriceDrag?: (price: number) => void
+  onClosePosition?: () => void
+  onCancelTakeProfit?: () => void
+  onCancelStopLoss?: () => void
 }
 
 export interface SimulationOverlayState {
@@ -149,7 +153,7 @@ export interface ChartAdapterPort {
   jumpToTime?(timestamp: number, followLatest?: boolean): Promise<number | null>
   loadLocalArchives?(market: LocalArchiveMarket, ticker: string, days: readonly string[], append: boolean): Promise<LoadedArchiveRange | null | undefined>
   stepViewport?(direction: -1 | 1): number | null
-  setSimulationOverlays(state: SimulationOverlayState): void
+  setSimulationOverlays(state: SimulationOverlayState, markerStyle?: TradeMarkerStyle): void
   setDrawingScope?(store: DrawingStore, scope: string | null, onSelection: (selection: DrawingSelection | null) => void,
     onDraftChange?: (draft: DrawingDraft | null) => void): void
   changeSelectedDrawing?(id: string, change: DrawingChange): void
@@ -1063,7 +1067,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.orderFlow?.applyBubblePreferences()
   }
 
-  setSimulationOverlays(state: SimulationOverlayState): void {
+  setSimulationOverlays(state: SimulationOverlayState, markerStyle: TradeMarkerStyle = DEFAULT_TRADE_MARKER_STYLE): void {
     const chart = this.coreChart
     if (chart === null) return
     if (state.sessionId !== this.simulationOverlaySession) {
@@ -1115,15 +1119,17 @@ export class ProChartAdapter implements ChartAdapterPort {
             return target ? riskText(target, price) : entryText
           },
           commit: position.onEntryPriceDrag,
+          action: position.onClosePosition && { name: `平${name}`, run: position.onClosePosition },
         })
-        for (const [target, price, commit] of [
-          ['take-profit', position.takeProfitPrice, position.onTakeProfitPriceDrag],
-          ['stop-loss', position.stopLossPrice, position.onStopLossPriceDrag],
+        for (const [target, price, commit, cancel] of [
+          ['take-profit', position.takeProfitPrice, position.onTakeProfitPriceDrag, position.onCancelTakeProfit],
+          ['stop-loss', position.stopLossPrice, position.onStopLossPriceDrag, position.onCancelStopLoss],
         ] as const) {
           if (price === null) continue
           line({
             ...riskText(target, price), id: `${id}-${target}`, side: 'right', price, commit, openedAt: position.openedAt,
             preview: value => riskText(target, value),
+            action: cancel && { name: `撤销${name}${target === 'take-profit' ? '止盈' : '止损'}`, run: cancel },
           })
         }
         if (position.liquidationPrice > 0) {
@@ -1154,7 +1160,7 @@ export class ProChartAdapter implements ChartAdapterPort {
         name: SIMULATION_TRADE_LABEL,
         lock: true,
         points: [{ dataIndex: 0 }],
-        extendData: { chart, trades, timeframe },
+        extendData: { chart, trades, timeframe, style: markerStyle },
       })
     }
     const nextIds = new Set(overlays.map(overlay => overlay.id))

@@ -6,7 +6,10 @@ import {
   CANDLE_TYPE_KEY, readCandleType, validateCandleType, type ChartCandleType,
 } from '../chart/candle-preferences'
 import { SHOW_CANDLE_HOVER_DETAILS_KEY, readShowCandleHoverDetails, validateShowCandleHoverDetails } from '../chart/candle-hover-preferences'
-import { readShowTradeOverlays, SHOW_TRADE_OVERLAYS_KEY, validateShowTradeOverlays } from '../chart/trade-overlay-preferences'
+import {
+  readShowTradeOverlays, readTradeMarkerStyle, SHOW_TRADE_OVERLAYS_KEY, TRADE_MARKER_STYLE_KEY,
+  validateShowTradeOverlays, validateTradeMarkerStyle, type TradeMarkerStyle,
+} from '../chart/trade-overlay-preferences'
 import { readRiskRewardPreferences, RISK_REWARD_KEY, validateRiskRewardPreferences, type RiskRewardPreferences } from '../chart/risk-reward-preferences'
 import { CHART_WINDOW_SIZE_KEY, readChartWindowSize, validateChartWindowSize, type ChartWindowSize } from '../chart/chart-window-preferences'
 import { CONFIG_PENDING_KEY, preferencesRestored } from './preference-events'
@@ -100,6 +103,7 @@ export interface BackupPreferences {
   replayStepPeriod?: ReplayStepPeriod
   replayTradingDefaults?: ReplayTradingDefaults
   showTradeOverlays?: boolean
+  tradeMarkerStyle?: TradeMarkerStyle
   chartWindowSize?: ChartWindowSize
   workspace?: WorkspacePreferences
 }
@@ -242,6 +246,7 @@ function validatePreferences(value: unknown, currentIndicators?: ChartIndicatorP
     ...(item.replayStepPeriod === undefined ? {} : { replayStepPeriod: validateReplayStepPeriod(item.replayStepPeriod) }),
     ...(item.replayTradingDefaults === undefined ? {} : { replayTradingDefaults: validateReplayTradingDefaults(item.replayTradingDefaults) }),
     ...(item.showTradeOverlays === undefined ? {} : { showTradeOverlays: validateShowTradeOverlays(item.showTradeOverlays) }),
+    ...(item.tradeMarkerStyle === undefined ? {} : { tradeMarkerStyle: validateTradeMarkerStyle(item.tradeMarkerStyle) }),
     ...(item.riskReward === undefined ? {} : { riskReward: validateRiskRewardPreferences(item.riskReward) }),
     ...(item.chartWindowSize === undefined ? {} : { chartWindowSize: validateChartWindowSize(item.chartWindowSize) }),
     ...(item.workspace === undefined ? {} : { workspace: validateWorkspacePreferences(item.workspace) }),
@@ -996,6 +1001,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
     replayStepPeriod: readReplayStepPeriod(storage),
     ...(replayTradingDefaults === undefined ? {} : { replayTradingDefaults }),
     showTradeOverlays: readShowTradeOverlays(storage),
+    tradeMarkerStyle: readTradeMarkerStyle(storage),
     riskReward: readRiskRewardPreferences(storage),
     priceSource: readPriceSource(storage),
     chartWindowSize: readChartWindowSize(storage),
@@ -1218,6 +1224,7 @@ export class WorkstationBackupService {
       replayStepPeriod: REPLAY_STEP_PERIOD_KEY,
       replayTradingDefaults: REPLAY_TRADING_DEFAULTS_KEY,
       showTradeOverlays: SHOW_TRADE_OVERLAYS_KEY,
+      tradeMarkerStyle: TRADE_MARKER_STYLE_KEY,
       chartWindowSize: CHART_WINDOW_SIZE_KEY,
       workspace: WORKSPACE_PREFERENCES_KEY,
       candleType: CANDLE_TYPE_KEY,

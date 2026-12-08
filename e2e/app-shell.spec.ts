@@ -442,11 +442,11 @@ test('shares replay overlays while keeping visibility independent in each chart 
     const chart = core as unknown as { getChartStore(): { getOverlayStore(): { getInstances(paneId: string): import('klinecharts').Overlay[] } } }
     const marker = chart.getChartStore().getOverlayStore().getInstances('candle_pane')
       .find(overlay => overlay.id === 'simulation-trade-markers')
-    return (marker?.extendData.trades as { label: string; color: string }[] | undefined)
-      ?.map(({ label, color }) => ({ label, color }))
+    return (marker?.extendData.trades as { number: number; side: string; realizedPnl: number | null }[] | undefined)
+      ?.map(({ number, side, realizedPnl }) => ({ number, side, realizedPnl }))
   })
-  const longMarker = { label: '开多', color: '#4fd49f' }
-  const shortMarker = { label: '开空', color: '#ff7f79' }
+  const longMarker = { number: 1, side: 'long', realizedPnl: null }
+  const shortMarker = { number: 2, side: 'short', realizedPnl: null }
   await expect.poll(() => tradeMarker()).toEqual([longMarker])
   await expect.poll(() => tradeMarker(auxiliary)).toEqual([longMarker])
   await expect.poll(() => overlays(auxiliary)).toEqual(shown)
@@ -530,15 +530,15 @@ test('shares replay overlays while keeping visibility independent in each chart 
     } as import('klinecharts').OverlayCreateFiguresCallbackParams)
     if (!Array.isArray(figures)) return null
     const labels = figures.filter(figure => figure.type === 'text').map(figure => figure.attrs)
-    const arrows = figures.filter(figure => figure.type === 'polygon').map(figure => figure.attrs.coordinates.at(-1))
+    const arrows = figures.filter(figure => figure.type === 'polygon').map(figure => figure.attrs.coordinates)
     const target = project({ timestamp, value: candle.high })
     return {
-      labels: labels.sort((first, second) => first.y - second.y).map(label => label.text),
-      aboveCandle: labels.every(label => label.y < target.y),
-      arrowsPointAtWick: arrows.length === 2 && arrows.every(arrow => arrow.x === target.x && arrow.y === target.y),
+      labels: labels.map(label => label.text).sort(),
+      directions: arrows.map(([tip, shoulder]) => tip.y < shoulder.y ? 'up' : 'down'),
+      atFill: arrows.some(([tip]) => tip.x === target.x && tip.y === target.y),
     }
   }, interval)
-  const geometry = { labels: ['开多', '开空'], aboveCandle: true, arrowsPointAtWick: true }
+  const geometry = { labels: ['#1', '#2'], directions: ['down', 'up'], atFill: true }
   await expect.poll(() => markerGeometry(page, 15 * 60_000)).toEqual(geometry)
   await selectChartPeriod(auxiliary, '1h')
   await expect.poll(() => markerGeometry(auxiliary, 60 * 60_000)).toEqual(geometry)

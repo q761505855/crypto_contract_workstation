@@ -366,7 +366,7 @@ export class GitHubSyncService {
       const value = parseJson(file.bytes, entry.path) as Record<string, unknown> | null
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) throw new Error(`${entry.path} 格式无效`)
       if (entry.path === 'config/favorites.json') preferences.favoriteSymbols = value.favoriteSymbols
-      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'replayTradingDefaults', 'showTradeOverlays', 'chartWindowSize']) {
+      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'replayTradingDefaults', 'showTradeOverlays', 'tradeMarkerStyle', 'chartWindowSize']) {
         if (value[key] !== undefined) preferences[key] = value[key]
       }
     }
@@ -772,6 +772,7 @@ export class GitHubSyncService {
           replayStepPeriod?: unknown
           replayTradingDefaults?: unknown
           showTradeOverlays?: unknown
+          tradeMarkerStyle?: unknown
           chartWindowSize?: unknown
         }
         if (
@@ -804,6 +805,9 @@ export class GitHubSyncService {
         }
         if (value.showTradeOverlays !== undefined) {
           preferences.showTradeOverlays = value.showTradeOverlays as BackupPreferences['showTradeOverlays']
+        }
+        if (value.tradeMarkerStyle !== undefined) {
+          preferences.tradeMarkerStyle = value.tradeMarkerStyle as BackupPreferences['tradeMarkerStyle']
         }
         if (value.chartWindowSize !== undefined) {
           preferences.chartWindowSize = value.chartWindowSize as BackupPreferences['chartWindowSize']

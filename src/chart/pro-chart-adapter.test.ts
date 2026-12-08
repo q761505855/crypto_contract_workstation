@@ -499,8 +499,9 @@ describe('ProChartAdapter', () => {
         {
           timestamp: 60_000,
           price: 103,
-          label: '开多',
-          color: '#00ff00',
+          side: 'long',
+          number: 1,
+          realizedPnl: null,
         },
       ],
     }
@@ -518,7 +519,7 @@ describe('ProChartAdapter', () => {
         expect.objectContaining({
           id: 'simulation-trade-markers',
           name: 'simulationTradeLabel',
-          extendData: expect.objectContaining({ trades: [{ timestamp: 60_000, price: 103, label: '开多', color: '#00ff00' }] }),
+          extendData: expect.objectContaining({ trades: state.trades }),
         }),
       ]),
       'candle_pane',

@@ -1,6 +1,7 @@
 import { registerOverlay, utils, type Chart, type OverlayFigure, type OverlayTemplate } from 'klinecharts'
 import { alignOpenTime } from '../market-data/intervals'
 import { cashRanges, displayCandles, isCashChart } from './new-york-cash'
+import type { TradeMarkerStyle } from './trade-overlay-preferences'
 
 export const SIMULATION_PRICE_LINE = 'simulationPriceLine'
 export const SIMULATION_TRADE_LABEL = 'simulationTradeLabel'
@@ -10,14 +11,16 @@ export const SIMULATION_SELL_COLOR = '#ff7f79'
 export interface SimulationTradeLabel {
   timestamp: number
   price: number
-  label: string
-  color: string
+  side: 'long' | 'short'
+  number: number
+  realizedPnl: number | null
 }
 
 interface SimulationTradeLabelData {
   chart: Chart
-  trades: SimulationTradeLabel[]
+  trades: readonly SimulationTradeLabel[]
   timeframe: string
+  style: TradeMarkerStyle
 }
 
 export interface SimulationPriceLineData {
@@ -71,27 +74,56 @@ const simulationPriceLine: OverlayTemplate = {
   },
 }
 
+const amountFormat = new Intl.NumberFormat('zh-CN', {
+  signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2,
+})
+
+function arrowColor(color: string, opacity: number): string {
+  if (color === 'transparent' || opacity === 1) return color
+  if (color.startsWith('#')) {
+    const hex = color.length <= 5 ? [...color.slice(1)].map(digit => digit.repeat(2)).join('') : color.slice(1)
+    const alpha = hex.length === 8 ? parseInt(hex.slice(6), 16) : 255
+    return `#${hex.slice(0, 6)}${Math.round(alpha * opacity).toString(16).padStart(2, '0')}`
+  }
+  const [red, green, blue, alpha = '1'] = color.match(/[\d.]+/g) ?? []
+  return `rgba(${red}, ${green}, ${blue}, ${Number(alpha) * opacity})`
+}
+
 const simulationTradeLabel: OverlayTemplate = {
   name: SIMULATION_TRADE_LABEL,
   totalStep: 2,
   createPointFigures: ({ overlay, bounding, xAxis, yAxis, defaultStyles }) => {
     if (xAxis === null || yAxis === null) return []
-    const { chart, trades, timeframe } = overlay.extendData as SimulationTradeLabelData
+    const { chart, trades, timeframe, style } = overlay.extendData as SimulationTradeLabelData
     const candles = chart.getDataList()
     const { from, to } = chart.getVisibleRange()
     const visible = new Map<number, number>()
     for (let index = Math.max(0, from); index < Math.min(to, candles.length); index++) {
       visible.set(candles[index].timestamp, index)
     }
-    const style = { size: 11, family: defaultStyles.text.family, weight: 600, paddingLeft: 5, paddingRight: 5, paddingTop: 3, paddingBottom: 3 }
-    const height = style.size + style.paddingTop + style.paddingBottom
+    const textStyle = { size: 11, family: defaultStyles.text.family, weight: 600, backgroundColor: 'transparent' }
+    const arrowHeight = 14
+    const textHeight = 14
+    const gap = 3
     const axis = chart.getStyles().yAxis
     const cashCandles = isCashChart(chart) ? displayCandles(chart) : undefined
     const insideAxisWidth = axis.inside && typeof axis.size === 'number' ? axis.size : 0
     const plotLeft = axis.position === 'left' ? insideAxisWidth : 0
     const plotRight = bounding.width - (axis.position === 'right' ? insideAxisWidth : 0)
-    const labels: { trade: SimulationTradeLabel; x: number; y: number; center: number; width: number; top: number }[] = []
-    // Newer fills get the nearest free label position.
+    const labels: { center: number; width: number; top: number; height: number }[] = []
+    const figures: OverlayFigure[] = []
+    const text = (value: string, x: number, y: number, color: string): OverlayFigure => ({
+      type: 'text', ignoreEvent: true,
+      attrs: { x, y, text: value, align: 'center', baseline: 'middle' },
+      styles: { ...textStyle, color },
+    })
+    const opacity = 1 - style.transparency / 100
+    const arrows = {
+      entry: arrowColor(style.entryColor, opacity),
+      profit: arrowColor(style.profitColor, opacity),
+      loss: arrowColor(style.lossColor, opacity),
+    }
+    // Keep newer fills nearest their execution prices when several share a candle.
     for (let index = trades.length - 1; index >= 0; index--) {
       const trade = trades[index]
       const candleIndex = visible.get(alignOpenTime(trade.timestamp, timeframe, 'floor'))
@@ -101,40 +133,39 @@ const simulationTradeLabel: OverlayTemplate = {
       const x = xAxis.convertToPixel(candleIndex)
       const y = yAxis.convertToPixel(trade.price)
       if (x < 0 || x > bounding.width || !Number.isFinite(y) || y < 0 || y > bounding.height) continue
-      const width = utils.calcTextWidth(trade.label, style.size, style.weight, style.family) + style.paddingLeft + style.paddingRight
+      const pnl = trade.realizedPnl
+      const amount = style.showAmount && pnl !== null ? amountFormat.format(pnl) : ''
+      const number = style.showNumber ? `#${trade.number}` : ''
+      const tone = pnl === null || pnl === 0 ? 'entry' : pnl > 0 ? 'profit' : 'loss'
+      const color = style[`${tone}Color`]
+      const width = Math.max(12, ...[amount, number].filter(Boolean).map(value =>
+        utils.calcTextWidth(value, textStyle.size, textStyle.weight, textStyle.family)))
       const center = Math.max(plotLeft + width / 2 + 2, Math.min(x, plotRight - width / 2 - 2))
-      const place = (below: boolean) => {
-        let top = below ? y + 9 : y - 9 - height
-        for (const label of below ? labels : [...labels].reverse()) {
-          if (Math.abs(center - label.center) < (width + label.width) / 2 + 3 &&
-              top < label.top + height + 3 && top + height + 3 > label.top) {
-            top = below ? label.top + height + 3 : label.top - height - 3
-          }
-        }
-        return top >= 0 && top + height <= bounding.height ? top : undefined
-      }
-      const preferBelow = y < bounding.height / 2
-      const top = place(preferBelow) ?? place(!preferBelow)
+      const amountSpace = amount ? textHeight : 0
+      const height = amountSpace + arrowHeight + (number ? textHeight : 0)
+      const up = trade.side === 'long'
+      const idealTop = Math.max(0, Math.min(y - amountSpace - (up ? 0 : arrowHeight), bounding.height - height))
+      const nearby = labels.filter(label => Math.abs(center - label.center) < (width + label.width) / 2 + gap)
+      const candidates = [idealTop, ...nearby.flatMap(label => [label.top - height - gap, label.top + label.height + gap])]
+      const top = candidates
+        .filter(candidate => candidate >= 0 && candidate + height <= bounding.height &&
+          nearby.every(label => candidate >= label.top + label.height + gap || candidate + height + gap <= label.top))
+        .sort((a, b) => Math.abs(a - idealTop) - Math.abs(b - idealTop))[0]
       if (top === undefined) continue
-      const next = labels.findIndex(label => label.top > top)
-      labels.splice(next < 0 ? labels.length : next, 0, { trade, x, y, center, width, top })
-    }
-    const figures: OverlayFigure[] = []
-    for (const { trade, x, y, center, top } of labels) {
-      const below = top > y
-      const arrowBase = y + (below ? 5 : -5)
-      figures.push(
-        { type: 'line', ignoreEvent: true, attrs: { coordinates: [{ x: center, y: below ? top : top + height }, { x, y: arrowBase }] }, styles: { color: trade.color, size: 1 } },
-        { type: 'polygon', ignoreEvent: true, attrs: { coordinates: [{ x: x - 3, y: arrowBase }, { x: x + 3, y: arrowBase }, { x, y }] }, styles: { style: 'fill', color: trade.color } },
-      )
-    }
-    for (const { trade, center, top } of labels) {
-      figures.push({
-        type: 'text',
-        ignoreEvent: true,
-        attrs: { x: center, y: top + height, text: trade.label, align: 'center', baseline: 'bottom' },
-        styles: { ...style, style: 'stroke_fill', color: trade.color, backgroundColor: '#141d29', borderColor: trade.color, borderSize: 1, borderRadius: 3 },
-      })
+      labels.push({ center, width, top, height })
+      const arrowTop = top + amountSpace
+      if (opacity > 0) {
+        const tip = arrowTop + (up ? 0 : arrowHeight)
+        const direction = up ? 1 : -1
+        figures.push({
+          type: 'polygon', ignoreEvent: true,
+          attrs: { coordinates: [[0, 0], [6, 7], [2, 7], [2, arrowHeight], [-2, arrowHeight], [-2, 7], [-6, 7]]
+            .map(([dx, dy]) => ({ x: center + dx, y: tip + direction * dy })) },
+          styles: { style: 'fill', color: arrows[tone] },
+        })
+      }
+      if (amount) figures.push(text(amount, center, top + textHeight / 2, color))
+      if (number) figures.push(text(number, center, arrowTop + arrowHeight + textHeight / 2, color))
     }
     return figures
   },

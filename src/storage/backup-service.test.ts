@@ -7,6 +7,7 @@ import { CHART_WINDOW_SIZE_KEY, DEFAULT_CHART_WINDOW_SIZE, saveChartWindowSize }
 import { DEFAULT_PINNED_PERIODS, PINNED_PERIODS_KEY } from '../chart/period-preferences'
 import { PIVOTS_DEFAULT_PARAMS } from '../chart/pivots'
 import { RISK_REWARD_KEY, readRiskRewardPreferences, saveRiskRewardPreferences } from '../chart/risk-reward-preferences'
+import { DEFAULT_TRADE_MARKER_STYLE, TRADE_MARKER_STYLE_KEY, readTradeMarkerStyle, saveTradeMarkerStyle } from '../chart/trade-overlay-preferences'
 import {
   CHART_INDICATORS_PREFERENCE,
   type ChartIndicatorPreferences,
@@ -690,6 +691,48 @@ describe('WorkstationBackupService', () => {
     Object.assign(archive.data.preferences!, { showTradeOverlays })
     await expect(service.import(archive)).rejects.toThrow(/showTradeOverlays/)
     expect(storage.getItem('chart.showTradeOverlays.v1')).toBeNull()
+    expect(await new IndexedDbMarketDataStore(name).getSymbols()).toEqual([])
+  })
+
+  it('round-trips marker styles in both JSON archives and preserves styles omitted by legacy archives', async () => {
+    const storage = new MemoryPreferences()
+    const source = new WorkstationBackupService(`marker-style-${crypto.randomUUID()}`, storage)
+    expect(readTradeMarkerStyle(storage)).toEqual(DEFAULT_TRADE_MARKER_STYLE)
+    storage.setItem(TRADE_MARKER_STYLE_KEY, 'null')
+    expect(readTradeMarkerStyle(storage)).toEqual(DEFAULT_TRADE_MARKER_STYLE)
+    const style = {
+      entryColor: '#ABC8', profitColor: 'rgba(14, 120, 88, .5)', lossColor: 'transparent',
+      transparency: 0, showNumber: false, showAmount: false,
+    }
+    saveTradeMarkerStyle(style, storage)
+    expect(readTradeMarkerStyle(storage)).toEqual(style)
+    for (const archive of [await source.exportPreferences(), await source.exportAll()]) {
+      expect(archive.data.preferences?.tradeMarkerStyle).toEqual(style)
+      const targetStorage = new MemoryPreferences()
+      const target = new WorkstationBackupService(`marker-style-target-${crypto.randomUUID()}`, targetStorage)
+      await target.import(archive)
+      expect((await target.exportPreferences()).data.preferences).toEqual(archive.data.preferences)
+      delete archive.data.preferences!.tradeMarkerStyle
+      await target.import(archive)
+      expect(readTradeMarkerStyle(targetStorage)).toEqual(style)
+    }
+  })
+
+  it.each([
+    null, [], {}, { ...DEFAULT_TRADE_MARKER_STYLE, profitColor: '' },
+    { ...DEFAULT_TRADE_MARKER_STYLE, transparency: 101 }, { ...DEFAULT_TRADE_MARKER_STYLE, transparency: '0' },
+    { ...DEFAULT_TRADE_MARKER_STYLE, transparency: 0.5 }, { ...DEFAULT_TRADE_MARKER_STYLE, showNumber: null },
+    { ...DEFAULT_TRADE_MARKER_STYLE, showAmount: 0 },
+  ].map(value => [value]))('rejects invalid trade marker styles before any writes (%j)', async tradeMarkerStyle => {
+    const storage = new MemoryPreferences()
+    const name = `invalid-marker-style-${crypto.randomUUID()}`
+    const service = new WorkstationBackupService(name, storage)
+    const archive = await service.exportAll()
+    archive.data.symbols = [symbol()]
+    Object.assign(archive.data.preferences!, { binanceRestBaseUrl: 'https://changed.test', tradeMarkerStyle })
+    await expect(service.import(archive)).rejects.toThrow(/tradeMarkerStyle/)
+    expect(storage.getItem(TRADE_MARKER_STYLE_KEY)).toBeNull()
+    expect(storage.getItem('marketData.binanceBaseUrl')).toBeNull()
     expect(await new IndexedDbMarketDataStore(name).getSymbols()).toEqual([])
   })
 

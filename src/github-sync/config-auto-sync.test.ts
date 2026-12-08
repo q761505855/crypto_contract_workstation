@@ -4,6 +4,7 @@ import { browserStorageKey, ctraderStorage } from '../storage/ctrader-storage'
 import { saveChartIndicatorPreferences } from '../chart/indicator-preferences'
 import { orderFlowSettings } from '../chart/order-flow-preferences'
 import { savePinnedPeriods } from '../chart/period-preferences'
+import { DEFAULT_TRADE_MARKER_STYLE } from '../chart/trade-overlay-preferences'
 import { readPriceSource, savePriceSource } from '../market-data/price-source-preferences'
 import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../replay/trading-defaults'
 import { CONFIG_BASELINE_KEY } from './config-auto-sync'
@@ -85,6 +86,19 @@ describe('automatic configuration sync', () => {
     remote.sources.ctrader.initialBalance = '18000'
     expect(mergeConfig(base, { ...base, replayTradingDefaults: local }, { ...base, replayTradingDefaults: remote }).conflicts)
       .toEqual(['replayTradingDefaults.sources.ctrader.initialBalance'])
+  })
+  it('merges independent marker style edits from a pre-style baseline', () => {
+    const local = { ...base, tradeMarkerStyle: { ...DEFAULT_TRADE_MARKER_STYLE, transparency: 0, showAmount: false } }
+    const remote = { ...base, tradeMarkerStyle: { ...DEFAULT_TRADE_MARKER_STYLE, profitColor: '#fff' } }
+    expect(mergeConfig(base, local, remote)).toEqual({
+      preferences: { ...local, tradeMarkerStyle: { ...local.tradeMarkerStyle, profitColor: '#fff' } },
+      conflicts: [],
+    })
+    remote.tradeMarkerStyle.transparency = 90
+    expect(mergeConfig(base, local, remote, 'remote')).toEqual({
+      preferences: { ...remote, tradeMarkerStyle: { ...remote.tradeMarkerStyle, showAmount: false } },
+      conflicts: ['tradeMarkerStyle.transparency'],
+    })
   })
   it('keeps each captured window size together when both devices edit it', () => {
     const before = { ...base, chartWindowSize: { width: 1100, height: 760 } }

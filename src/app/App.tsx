@@ -21,7 +21,7 @@ import { drawingScope } from '../chart/drawings'
 import { readShowTradeOverlays, saveShowTradeOverlays } from '../chart/trade-overlay-preferences'
 import { cmeRiskRewardContract, riskRewardContract } from '../chart/risk-reward-sizing'
 import type { LoadedArchiveRange, SimulationOverlayState } from '../chart/pro-chart-adapter'
-import { SIMULATION_BUY_COLOR, SIMULATION_SELL_COLOR, type SimulationTradeLabel } from '../chart/simulation-price-line'
+import type { SimulationTradeLabel } from '../chart/simulation-price-line'
 import { DataManager } from '../components/DataManager'
 import { OkxLocalDataDialog } from '../components/OkxLocalDataDialog'
 import { DatabentoDataDialog } from '../components/DatabentoDataDialog'
@@ -65,22 +65,13 @@ function formatLoadedArchiveRange({ first, last, timeZone }: LoadedArchiveRange)
   return `${clock} ${start}${start === end ? '' : ` 至 ${endLabel}`}`
 }
 
-function tradeOverlay(trade: SimulationTrade): SimulationTradeLabel {
-  const direction = trade.positionSide === 'long' ? '多' : '空'
-  const labels: Record<SimulationTrade['action'], string> = {
-    open: `开${direction}`,
-    add: `加${direction}`,
-    reduce: `减${direction}`,
-    close: `平${direction}`,
-    take_profit: `${direction}仓止盈`,
-    stop_loss: `${direction}仓止损`,
-    liquidation: `${direction}仓强平`,
-  }
+function tradeOverlay(trade: SimulationTrade, number: number): SimulationTradeLabel {
   return {
     timestamp: trade.timestamp,
     price: Number(trade.price),
-    label: labels[trade.action],
-    color: trade.side === 'buy' ? SIMULATION_BUY_COLOR : SIMULATION_SELL_COLOR,
+    side: trade.positionSide,
+    number,
+    realizedPnl: trade.action === 'open' || trade.action === 'add' ? null : Number(trade.realizedPnl),
   }
 }
 
@@ -371,6 +362,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       return { currentTime, positions: [], trades: [] }
     }
     const precision = marketSelection.symbol.pricePrecision ?? 8
+    const firstMarker = Math.max(0, state.trades.length - 100)
     return {
       sessionId: state.sessionId,
       currentTime,
@@ -395,6 +387,9 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           previewEntryRisk,
           onTakeProfitPriceDrag,
           onStopLossPriceDrag,
+          onClosePosition: simulation.busy ? undefined : () => { void simulation.closeAll(position.side) },
+          onCancelTakeProfit: simulation.busy ? undefined : () => simulation.setTakeProfit(position.side, null),
+          onCancelStopLoss: simulation.busy ? undefined : () => simulation.setStopLoss(position.side, null),
           onEntryPriceDrag: simulation.busy ? undefined : (price: number) => {
             const target = previewEntryRisk(price)
             if (target === 'take-profit') onTakeProfitPriceDrag?.(price)
@@ -402,12 +397,13 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           },
         }
       }),
-      trades: state.trades.slice(-100).map(tradeOverlay),
+      trades: state.trades.slice(firstMarker).map((trade, index) => tradeOverlay(trade, firstMarker + index + 1)),
     }
   }, [
     marketSelection.symbol.pricePrecision,
     replay.session,
     simulation.busy,
+    simulation.closeAll,
     simulation.setStopLoss,
     simulation.setTakeProfit,
     simulation.state,

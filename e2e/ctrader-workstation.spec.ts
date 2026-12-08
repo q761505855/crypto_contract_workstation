@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { installViewportProbe } from './viewport-probe'
+import { DEFAULT_TRADE_MARKER_STYLE } from '../src/chart/trade-overlay-preferences'
 
 import { config, connectFixture } from './ctrader-fixture'
 import { mockCloudConnection } from './cloud-connection-fixture'
@@ -853,13 +854,14 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   await installViewportProbe(page)
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
   const cloudFiles = (candleTransparency: number, candleUpColor: string,
-    riskReward: import('../src/chart/risk-reward-preferences').RiskRewardPreferences, pinnedPeriods: string[], initialBalance: string, candleDownColor?: string) => {
+    riskReward: import('../src/chart/risk-reward-preferences').RiskRewardPreferences, pinnedPeriods: string[], initialBalance: string,
+    tradeMarkerStyle: typeof DEFAULT_TRADE_MARKER_STYLE, candleDownColor?: string) => {
     const defaults = DEFAULT_REPLAY_TRADING_DEFAULTS
     const replayTradingDefaults = { ...defaults, sources: { ...defaults.sources, ctrader: { ...defaults.sources.ctrader, initialBalance } } }
     const files = new Map([
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
-        riskReward, pinnedPeriods, replayTradingDefaults,
+        riskReward, pinnedPeriods, replayTradingDefaults, tradeMarkerStyle,
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -873,8 +875,10 @@ test('restores chart and replay settings from GitHub on startup and while the wo
     return files
   }
   const snapshots = new Map([
-    ['config-start', cloudFiles(35, '#288ade80', { mode: 'fixed-loss', lossAmount: 62.5 }, ['15s'], '20000', '#e3713300')],
-    ['config-update', cloudFiles(0, '#431bea', { mode: 'fixed-loss-percent', percentage: { capital: 2500, percent: 3.5 } }, [], '31000')],
+    ['config-start', cloudFiles(35, '#288ade80', { mode: 'fixed-loss', lossAmount: 62.5 }, ['15s'], '20000',
+      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#8ea1bc', transparency: 75 }, '#e3713300')],
+    ['config-update', cloudFiles(0, '#431bea', { mode: 'fixed-loss-percent', percentage: { capital: 2500, percent: 3.5 } }, [], '31000',
+      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#9f8ccd', transparency: 0, showNumber: false, showAmount: false })],
   ])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
@@ -898,6 +902,9 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   const shortcut = page.getByRole('button', { name: '快捷周期 15s', exact: true })
   await expect(shortcut).toBeVisible()
   await expect.poll(readCandleStyles).toEqual({ transparency: 35, up: '#288ade80', down: '#e3713300' })
+  const markerStyleKey = 'crypto-contract-workstation:ctrader:chart.tradeMarkerStyle.v1'
+  const savedMarkerStyle = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), markerStyleKey)
+  await expect.poll(savedMarkerStyle).toMatchObject({ entryColor: '#8ea1bc', transparency: 75 })
   const riskRewardDialog = page.getByRole('dialog', { name: '盈亏比设置' })
   const openRiskRewardSettings = async () => {
     await page.getByText('指标', { exact: true }).click()
@@ -925,6 +932,11 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   await expect(page.getByRole('slider', { name: 'K 线透明度' })).toHaveValue('0')
   await expect(page.getByLabel('阳线颜色', { exact: true })).toHaveValue('#431bea')
   await expect(page.getByLabel('阴线颜色透明度', { exact: true })).toHaveValue('100')
+  await page.getByText('交易标记样式', { exact: true }).click()
+  await expect(page.getByRole('slider', { name: '箭头透明度' })).toHaveValue('0')
+  await expect(page.getByLabel('开仓箭头颜色', { exact: true })).toHaveValue('#9f8ccd')
+  await expect(page.getByRole('switch', { name: '显示成交编号' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: '显示盈亏金额' })).not.toBeChecked()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.getByTestId('replay-controls').getByRole('button', { name: '回放设置', exact: true }).click()
   const setup = page.getByRole('dialog', { name: '回放会话设置' })
@@ -939,7 +951,7 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   await expect(setup.getByLabel('初始资金')).toHaveValue('20000')
 })
 
-test('applies candle colors and chart transparency and restores both from an application archive', async ({ page }) => {
+test('applies candle and trade marker styles and restores them from an application archive', async ({ page }) => {
   const now = Date.UTC(2026, 10, 20, 14, 45, 30)
   const readChart = await installViewportProbe(page)
   await page.clock.setFixedTime(now)
@@ -992,6 +1004,25 @@ test('applies candle colors and chart transparency and restores both from an app
   const downColor = page.getByLabel('阴线颜色', { exact: true })
   const upTransparency = page.getByLabel('阳线颜色透明度', { exact: true })
   const downTransparency = page.getByLabel('阴线颜色透明度', { exact: true })
+  const openMarkerStyle = () => page.getByText('交易标记样式', { exact: true }).click()
+  const arrowTransparency = page.getByRole('slider', { name: '箭头透明度' })
+  const profitColor = page.getByLabel('盈利箭头颜色', { exact: true })
+  const number = page.getByRole('switch', { name: '显示成交编号' })
+  const amount = page.getByRole('switch', { name: '显示盈亏金额' })
+  const setMarkerStyle = async () => {
+    await openMarkerStyle()
+    await arrowTransparency.press('Home')
+    await profitColor.fill('#1acb84')
+    await number.click()
+    await amount.click()
+  }
+  const expectMarkerStyle = async () => {
+    await openMarkerStyle()
+    await expect(arrowTransparency).toHaveValue('0')
+    await expect(profitColor).toHaveValue('#1acb84')
+    await expect(number).not.toBeChecked()
+    await expect(amount).not.toBeChecked()
+  }
   const readBarStyles = () => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     return coreChart.getStyles().candle.bar
@@ -1021,6 +1052,7 @@ test('applies candle colors and chart transparency and restores both from an app
   await transparency.fill('50')
   await expect(transparency).toHaveAttribute('aria-valuetext', '50%')
   await expect.poll(async () => (await readPlotColors()).body[3]).toBe(128)
+  await setMarkerStyle()
   await closeSettings()
   await selectType('面积图')
   await expect.poll(readType).toBe('area')
@@ -1040,6 +1072,7 @@ test('applies candle colors and chart transparency and restores both from an app
   await expect(transparency).toHaveValue('50')
   await expect(upColor).toHaveValue('#15d4a7')
   await expect(downTransparency).toHaveValue('50')
+  await expectMarkerStyle()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.locator('.klinecharts-pro-modal').getByText('恢复默认', { exact: true }).click()
   await openSettings()
@@ -1047,10 +1080,16 @@ test('applies candle colors and chart transparency and restores both from an app
   await expect(upColor).toHaveValue('#2dc08e')
   await expect(downColor).toHaveValue('#f92855')
   await expect(downTransparency).toHaveValue('0')
+  await openMarkerStyle()
+  await expect(arrowTransparency).toHaveValue('35')
+  await expect(number).toBeChecked()
+  await expect(amount).toBeChecked()
+  await openMarkerStyle()
   await transparency.fill('50')
   await upColor.fill('#15d4a7')
   await downColor.fill('#c28937')
   await downTransparency.fill('50')
+  await setMarkerStyle()
   await closeSettings()
   await page.setViewportSize({ width: 1280, height: 720 })
   await selectType('收盘价折线')
@@ -1066,6 +1105,7 @@ test('applies candle colors and chart transparency and restores both from an app
   const archive = await (await download).path()
   expect(JSON.parse(await readFile(archive!, 'utf8')).data.preferences).toMatchObject({
     candleType: 'line', candleTransparency: 50, candleUpColor: '#15d4a7', candleDownColor: '#c2893780',
+    tradeMarkerStyle: { ...DEFAULT_TRADE_MARKER_STYLE, profitColor: '#1acb84', transparency: 0, showNumber: false, showAmount: false },
   })
   await page.getByTestId('close-data-manager').click()
   await selectType('全实心')
@@ -1074,6 +1114,11 @@ test('applies candle colors and chart transparency and restores both from an app
   await transparency.press('Home')
   await upColor.fill('#123456')
   await downTransparency.fill('0')
+  await openMarkerStyle()
+  await arrowTransparency.press('End')
+  await profitColor.fill('#288ade')
+  await number.click()
+  await amount.click()
   await closeSettings()
   await openDataManager()
   page.once('dialog', dialog => dialog.accept())
@@ -1087,6 +1132,7 @@ test('applies candle colors and chart transparency and restores both from an app
   await expect(upColor).toHaveValue('#15d4a7')
   await expect(downColor).toHaveValue('#c28937')
   await expect(downTransparency).toHaveValue('50')
+  await expectMarkerStyle()
 })
 
 test('New York cash candles keep time slots and exclude pre-market volume from the opening hourly bar', async ({ page }) => {

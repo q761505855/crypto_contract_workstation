@@ -231,6 +231,14 @@
 
 .chart-hover-details-setting .klinecharts-pro-switch { flex-shrink: 0; }
 
+.trade-marker-style-settings > summary {
+  padding: 10px;
+  border: 1px solid var(--klinecharts-pro-border-color);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.trade-marker-style-settings > .chart-price-settings { margin: 8px 0 0; }
+
 .risk-reward-settings,
 .risk-reward-settings label {
   display: grid;

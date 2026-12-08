@@ -585,6 +585,7 @@ button:disabled {
 .simulation-price-label[data-side='right'] { right: 8px; --label-max-width: calc(52% - 8px); }
 .simulation-price-label { max-width: var(--label-max-width); }
 .simulation-price-label[data-pnl-rate] { max-width: max(var(--label-max-width), min(200px, calc(100% - 12px))); }
+.simulation-price-label[data-selected] { z-index: 1; }
 .simulation-price-label::after {
   content: '';
   position: absolute;
@@ -597,9 +598,32 @@ button:disabled {
 }
 .simulation-price-label[data-side='left']::after { left: 100%; }
 .simulation-price-label[data-side='right']::after { left: 0; }
-.chart-host button.simulation-price-label { pointer-events: auto; touch-action: none; cursor: pointer; }
-.chart-host button.simulation-price-label[aria-pressed='true'] { z-index: 1; cursor: ns-resize; }
-.workspace-shell .chart-host button.simulation-price-label:hover { border-color: var(--label-color); background: #1b2938; }
+.chart-host .simulation-price-label .simulation-label-trigger,
+.chart-host .simulation-price-label .simulation-label-action {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+.chart-host .simulation-price-label .simulation-label-trigger { min-width: 0; }
+.chart-host .simulation-price-label button { pointer-events: auto; touch-action: none; }
+.chart-host .simulation-label-trigger[aria-pressed='true'] { cursor: ns-resize; }
+.chart-host .simulation-price-label button:hover { background: #25364a; }
+.chart-host .simulation-price-label button:focus-visible { z-index: 1; outline-offset: 1px; }
+.chart-host .simulation-price-label .simulation-label-action {
+  display: grid;
+  place-items: center;
+  flex: 0 0 25px;
+  border-left: 1px solid var(--label-color);
+  font-size: 17px;
+}
+.chart-host .simulation-price-label .simulation-label-action[hidden] { display: none; }
 
 .simulation-label-name,
 .simulation-label-pnl,
@@ -609,7 +633,7 @@ button:disabled {
 .simulation-label-pnl { flex-shrink: 0; border-left: 1px solid var(--label-color); font-variant-numeric: tabular-nums; }
 .simulation-price-label[data-side='left'] .simulation-label-pnl { color: #111820; background: var(--label-color); border-radius: 0 3px 3px 0; }
 .simulation-label-handle { display: none; border-right: 1px solid var(--label-color); }
-.simulation-price-label[aria-pressed='true'] .simulation-label-handle { display: grid; place-items: center; }
+.simulation-price-label[data-selected] .simulation-label-handle { display: grid; place-items: center; }
 .simulation-label-handle::before {
   content: '';
   width: 10px;
@@ -620,12 +644,13 @@ button:disabled {
 
 @media (pointer: coarse), (max-width: 767px) {
   .chart-host .simulation-price-label { font-size: 11px; }
-  .chart-host button.simulation-price-label::before {
+  .chart-host .simulation-price-label button::before {
     content: '';
     position: absolute;
     inset: calc(1px - min(11px, var(--label-hit-above, 11px))) -1px
       calc(1px - min(11px, var(--label-hit-below, 11px)));
   }
+  .chart-host .simulation-price-label .simulation-label-action { flex-basis: 32px; }
   .simulation-label-name, .simulation-label-pnl, .simulation-label-handle { padding-inline: 5px; }
 }
 

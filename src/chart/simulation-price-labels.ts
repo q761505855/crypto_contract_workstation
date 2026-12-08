@@ -15,11 +15,14 @@ export interface PriceLabel extends PriceLabelText {
   side: 'left' | 'right'
   preview?: (price: number) => PriceLabelText
   commit?: (price: number) => void
+  action?: { name: string; run: () => void }
 }
 
 interface LabelControl {
   label: PriceLabel
   element: HTMLElement
+  trigger?: HTMLButtonElement
+  action?: HTMLButtonElement
   name: HTMLSpanElement
   pnl: HTMLSpanElement
   y: number
@@ -102,8 +105,7 @@ export class SimulationPriceLabels {
   }
 
   private add(label: PriceLabel): LabelControl {
-    const element = document.createElement(label.commit ? 'button' : 'span')
-    element.id = label.id
+    const element = document.createElement('div')
     element.className = 'simulation-price-label'
     element.dataset.side = label.side
     element.hidden = true
@@ -123,28 +125,48 @@ export class SimulationPriceLabels {
         },
       },
     }
-    if (element instanceof HTMLButtonElement) {
-      element.type = 'button'
-      element.setAttribute('aria-label', label.name)
-      element.setAttribute('aria-pressed', 'false')
+    const trigger = document.createElement(label.commit ? 'button' : 'span')
+    trigger.id = label.id
+    trigger.className = 'simulation-label-trigger'
+    if (trigger instanceof HTMLButtonElement) {
+      control.trigger = trigger
+      trigger.type = 'button'
+      trigger.setAttribute('aria-label', label.name)
+      trigger.setAttribute('aria-pressed', 'false')
       if (label.pnl !== undefined) {
         pnl.id = `${label.id}-pnl`
-        element.setAttribute('aria-describedby', pnl.id)
+        trigger.setAttribute('aria-describedby', pnl.id)
       }
       const handle = document.createElement('span')
       handle.className = 'simulation-label-handle'
       handle.setAttribute('aria-hidden', 'true')
-      element.append(handle)
-      element.addEventListener('click', event => {
+      trigger.append(handle)
+      trigger.addEventListener('click', event => {
         if (event.detail === 0) this.toggle(control)
       })
-      element.addEventListener('pointerdown', event => this.startDrag(control, event))
-      element.addEventListener('pointermove', event => this.moveDrag(event))
-      element.addEventListener('pointerup', event => this.finishDrag(event, true))
-      element.addEventListener('pointercancel', event => this.finishDrag(event, false))
-      element.addEventListener('lostpointercapture', event => this.finishDrag(event, false))
+      trigger.addEventListener('pointerdown', event => this.startDrag(control, trigger, event))
+      trigger.addEventListener('pointermove', event => this.moveDrag(event))
+      trigger.addEventListener('pointerup', event => this.finishDrag(event, true))
+      trigger.addEventListener('pointercancel', event => this.finishDrag(event, false))
+      trigger.addEventListener('lostpointercapture', event => this.finishDrag(event, false))
+
+      const action = document.createElement('button')
+      action.type = 'button'
+      action.className = 'simulation-label-action'
+      action.textContent = '×'
+      action.hidden = true
+      action.addEventListener('click', () => {
+        const current = control.label.action
+        if (this.drag || this.selection !== control || !current) return
+        trigger.focus({ preventScroll: true })
+        this.select(undefined)
+        current.run()
+      })
+      control.action = action
     }
-    element.append(name, pnl)
+    trigger.append(name, pnl)
+    element.append(trigger)
+    if (control.action) element.append(control.action)
     this.controls.set(label.id, control)
     this.layer.append(element)
     return control
@@ -207,11 +229,19 @@ export class SimulationPriceLabels {
   }
 
   private presentation(control: LabelControl, price: number, preview = false) {
-    const { label, element } = control
+    const { label, trigger, action } = control
     const text = preview ? label.preview?.(price) ?? label : label
     const active = this.selection === control
-    if (element instanceof HTMLButtonElement && element.getAttribute('aria-pressed') !== String(active)) {
-      element.setAttribute('aria-pressed', String(active))
+    if (trigger && trigger.getAttribute('aria-pressed') !== String(active)) {
+      trigger.setAttribute('aria-pressed', String(active))
+    }
+    control.element.toggleAttribute('data-selected', active)
+    if (action) {
+      action.hidden = !active || !label.action
+      if (label.action) {
+        action.setAttribute('aria-label', label.action.name)
+        action.title = label.action.name
+      }
     }
     this.show(control, text)
     if (control.line.active !== active || control.line.color !== text.color) {
@@ -224,13 +254,13 @@ export class SimulationPriceLabels {
     this.chart.overrideOverlay({ id: control.label.id, ...this.presentation(control, price, preview) })
   }
 
-  private startDrag(control: LabelControl, event: PointerEvent): void {
+  private startDrag(control: LabelControl, trigger: HTMLButtonElement, event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || this.drag) return
     this.drag = {
       control, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
       moved: false,
     }
-    control.element.setPointerCapture(event.pointerId)
+    trigger.setPointerCapture(event.pointerId)
   }
 
   private moveDrag(event: PointerEvent): void {

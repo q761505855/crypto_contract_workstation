@@ -865,10 +865,24 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
   await page.keyboard.press('Escape')
   await page.mouse.up()
   await expect(stopLossPnl).toHaveText('-405.74 (-0.39%)')
-  await position.getByRole('button', { name: '减仓 / 平仓', exact: true }).click()
-  await page.getByRole('button', { name: '全部平仓', exact: true }).click()
+  const cancelTakeProfit = page.getByRole('button', { name: '撤销多仓止盈', exact: true })
+  const cancelStopLoss = page.getByRole('button', { name: '撤销多仓止损', exact: true })
+  await expect(cancelTakeProfit).toBeHidden()
+  await takeProfit.click()
+  await expect(cancelStopLoss).toBeHidden()
+  await cancelTakeProfit.click()
+  await expect(takeProfit).toBeHidden()
+  await expect(stopLoss).toBeVisible()
+  await stopLoss.click()
+  await cancelStopLoss.click()
+  await expect(stopLoss).toBeHidden()
+  await expect(position).toBeVisible()
+  const close = page.getByRole('button', { name: '平多仓', exact: true })
+  await expect(close).toBeHidden()
+  await page.getByRole('button', { name: '多仓', exact: true }).click()
+  await close.click()
   await expect(position).toBeHidden()
-  await expect.poll(() => page.evaluate(stamp => {
+  const readMarkers = () => page.evaluate(stamp => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     const marker = coreChart.getOverlayById('simulation-trade-markers')
     if (!marker?.createPointFigures) return null
@@ -884,20 +898,31 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
       xAxis: { convertToPixel: (dataIndex: number) => convert({ dataIndex }).x },
       yAxis: { convertToPixel: (value: number) => convert({ value }).y },
     } as import('klinecharts').OverlayCreateFiguresCallbackParams)
-    const tips = (Array.isArray(drawn) ? drawn : [drawn]).filter(figure => figure.type === 'polygon')
-      .map(figure => figure.attrs.coordinates.at(-1))
+    const figures = Array.isArray(drawn) ? drawn : [drawn]
+    const arrows = figures.filter(figure => figure.type === 'polygon').map(figure => figure.attrs.coordinates)
+    const labels = figures.filter(figure => figure.type === 'text').map(figure => figure.attrs.text)
     const fill = convert({ dataIndex: candleIndex, value: 26003 })
     const wick = convert({ dataIndex: candleIndex, value: candles[candleIndex].high })
     return {
-      trades: (marker.extendData.trades as { label: string; price: number }[]).map(({ label, price }) => ({ label, price })),
-      count: tips.length,
-      atFill: tips.every(tip => tip.x === fill.x && tip.y === fill.y),
+      trades: (marker.extendData.trades as { number: number; price: number }[]).map(({ number, price }) => ({ number, price })),
+      labels,
+      count: arrows.length,
+      pointUp: arrows.every(([tip, shoulder]) => tip.y < shoulder.y),
+      atFill: arrows.some(([tip]) => tip.x === fill.x && tip.y === fill.y),
       belowWick: fill.y > wick.y,
     }
-  }, at)).toEqual({
-    trades: [{ label: '开多', price: 26003 }, { label: '平多', price: 26003 }],
-    count: 2, atFill: true, belowWick: true,
+  }, at)
+  await expect.poll(readMarkers).toEqual({
+    trades: [{ number: 1, price: 26003 }, { number: 2, price: 26003 }],
+    labels: ['0.00', '#2', '#1'],
+    count: 2, pointUp: true, atFill: true, belowWick: true,
   })
+  await page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
+  await page.getByText('交易标记样式', { exact: true }).click()
+  await page.getByRole('switch', { name: '显示成交编号' }).click()
+  await page.getByRole('slider', { name: '箭头透明度' }).press('End')
+  await expect.poll(readMarkers).toMatchObject({ count: 0, labels: ['0.00'] })
+  await page.locator('.klinecharts-pro-modal .close-icon').click()
   await page.getByRole('tab', { name: '账户流水', exact: true }).click()
   await expect(page.getByRole('tabpanel', { name: '账户流水' }).getByText('-5.7400 USD', { exact: true })).toHaveCount(2)
 })

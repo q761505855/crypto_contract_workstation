@@ -57,6 +57,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | K 线步进（含 1s、5s、15s，兼容旧 Tick 值） | `replay.stepPeriod.v1`；`replay/step-preferences.ts` | `replayStepPeriod` | `config/preferences.json` |
 | 新建回放的初始资金、额外滑点率、杠杆和手填 CME 单边手续费 | `replay.tradingDefaults.v1`；`replay/trading-defaults.ts` | `replayTradingDefaults` | `config/preferences.json` |
 | 回放主图交易标记显隐 | `chart.showTradeOverlays.v1`；`chart/trade-overlay-preferences.ts` | `showTradeOverlays` | `config/preferences.json` |
+| 模拟成交箭头配色、透明度、编号与盈亏金额显隐 | `chart.tradeMarkerStyle.v1`；`chart/trade-overlay-preferences.ts` | `tradeMarkerStyle` | `config/preferences.json` |
 | 独立副图窗口的默认大小 | `chart.windowSize.v1`；`chart/chart-window-preferences.ts` | `chartWindowSize` | `config/preferences.json` |
 | 工作区账户／下单／持仓展开／收起、旧回放／状态显隐兼容字段、桌面／手机图表高度、旧持仓面板高度兼容字段 | `workspace.layout.v1`；`workspace/preferences.ts` | `workspace` | `config/preferences.json` |
 
@@ -135,6 +136,10 @@ Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或�
 回放中的步进周期独立于图表周期，默认 `1m`，`1M` 表示一月。实时行情下的步进和播放始终使用图表当前周期，视口位置、播放状态和浏览速度只保留在当前页面。`replayStepPeriod` 支持 `tick`、`1s`、`5s`、`15s`，随应用配置／全部数据 JSON 和 GitHub“应用配置”往返，沿用现有差异比较、校验和及冲突处理。旧存档缺少字段时保留目标浏览器的值，本地无值或损坏时用默认值。显式空串、`null` 和其他非法值在任何导入写入前拒绝。云端自动恢复会更新回放栏的选择，手动恢复后按界面提示刷新。
 
 回放栏的 `showTradeOverlays` 默认 `true`，显式 `false` 隐藏主图的成交标记及仓位交易线。仅接受布尔值，非法值在导入写入前拒绝。该字段随应用配置／全部数据 JSON 和 GitHub“应用配置”往返。旧存档缺少字段时保留本地选择，本地缺失或损坏时默认显示。恢复会更新主图开关和标记显隐，手动恢复其他会话数据时按界面提示刷新。各独立副图的显隐是窗口内的临时状态，刷新或重新打开时默认显示。
+
+主图「设置 → 交易标记样式」保存 `tradeMarkerStyle`。该对象包含开仓／持平、盈利、亏损三种颜色 `entryColor`、`profitColor`、`lossColor`，默认蓝灰、绿、红。颜色使用标准图表颜色格式。箭头全局透明度 `transparency` 接受 0–100 的整数百分比，默认 35%，与单个颜色的透明度叠加。0% 保留颜色本身的透明度，100% 隐藏箭头。编号 `showNumber` 和已实现盈亏金额 `showAmount` 是两个独立的布尔开关，默认开启。主图修改即时生效。独立副图打开时读取已保存样式，独立窗口内修改仅在该窗口生效。
+
+这六项设置随本地、应用配置／全部数据 JSON 和 GitHub「应用配置」往返，沿用 Schema 1、差异比较和校验和。不同设置可分别合并，同一项并发编辑沿用现有冲突处理。旧档缺少整个字段时保留本机值，本机缺失或损坏时使用默认样式。显式 `0`、`false` 和透明色按原值恢复。存档提供该对象时必须包含完整设置，空值及非法设置在任何写入前拒绝。自动恢复重建图表，手动恢复后按提示刷新。成交编号根据会话成交顺序生成，选中线条属于临时界面状态。平仓及撤销保护单的结果沿用现有会话与交易存档。
 
 新建回放的 `replayTradingDefaults` 保存四个行情来源的初始资金和额外滑点率，各来源下按品种保存自定义杠杆，未内置费率的 Databento-CME 品种可另存每张单边手续费。点击「应用设置」或「开始历史回放」后保存。初始资金默认 `"10000"`，额外滑点率默认 `"0"`，杠杆和手续费按各来源原有规则取默认值。若已保存的杠杆超过新会话实际取得的品种上限，新会话使用该上限。活动会话中的钱包余额、杠杆和滑点仍按会话保存，加载已有会话时使用会话的参数快照。
 

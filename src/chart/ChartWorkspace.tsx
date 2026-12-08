@@ -34,6 +34,8 @@ import {
   readCandleTransparency, saveCandleColor, saveCandleTransparency, saveCandleType, type CandleDirection,
 } from './candle-preferences'
 import { ChartColorField } from './ChartColorField'
+import { TradeMarkerStyleFields } from './TradeMarkerStyleFields'
+import { DEFAULT_TRADE_MARKER_STYLE, readTradeMarkerStyle, saveTradeMarkerStyle, type TradeMarkerStyle } from './trade-overlay-preferences'
 import { DEFAULT_SHOW_CANDLE_HOVER_DETAILS, readShowCandleHoverDetails, saveShowCandleHoverDetails } from './candle-hover-preferences'
 import type { DrawingStore } from './drawings'
 import type { DrawingDraft, DrawingSelection } from './drawing-overlays'
@@ -190,6 +192,11 @@ export function ChartWorkspace({
   const [chartSettingsContainer, setChartSettingsContainer] = useState<HTMLElement | null>(null)
   const [candleTransparency, setCandleTransparency] = useState(readCandleTransparency)
   const [candleColors, setCandleColors] = useState(() => ({ up: readCandleColor('up'), down: readCandleColor('down') }))
+  const [tradeMarkerStyle, setTradeMarkerStyle] = useState(readTradeMarkerStyle)
+  const changeTradeMarkerStyle = useCallback((value: TradeMarkerStyle) => {
+    if (!auxiliary) saveTradeMarkerStyle(value)
+    setTradeMarkerStyle(value)
+  }, [auxiliary])
   const [showCandleHoverDetails, setShowCandleHoverDetails] = useState(readShowCandleHoverDetails)
   const changeCandleHoverDetails = useCallback((visible: boolean) => {
     if (!auxiliary) saveShowCandleHoverDetails(visible)
@@ -415,6 +422,7 @@ export function ChartWorkspace({
     const restored = () => {
       applyCandleColor('up', readCandleColor('up'))
       applyCandleColor('down', readCandleColor('down'))
+      setTradeMarkerStyle(readTradeMarkerStyle())
       setRiskRewardPreferences(readRiskRewardPreferences())
       setRiskRewardSettingsOpen(false)
     }
@@ -463,6 +471,7 @@ export function ChartWorkspace({
         changeCandleColor('down', DEFAULT_CANDLE_COLORS.down)
         changeCandleTransparency(DEFAULT_CANDLE_TRANSPARENCY)
         changeCandleHoverDetails(DEFAULT_SHOW_CANDLE_HOVER_DETAILS)
+        changeTradeMarkerStyle(DEFAULT_TRADE_MARKER_STYLE)
       }
     }
     synchronize()
@@ -472,7 +481,7 @@ export function ChartWorkspace({
       observer.disconnect()
       host.removeEventListener('click', restore, true)
     }
-  }, [changeCandleColor, changeCandleHoverDetails, changeCandleTransparency])
+  }, [changeCandleColor, changeCandleHoverDetails, changeCandleTransparency, changeTradeMarkerStyle])
 
   useEffect(() => {
     const query = window.matchMedia?.('(max-width: 767px), (max-width: 1023px) and (max-height: 520px)')
@@ -572,9 +581,9 @@ export function ChartWorkspace({
     if (simulationOverlays !== undefined) {
       adapterRef.current?.setSimulationOverlays(showTradeOverlays
         ? simulationOverlays
-        : { ...simulationOverlays, positions: [], trades: [] })
+        : { ...simulationOverlays, positions: [], trades: [] }, tradeMarkerStyle)
     }
-  }, [period.text, showTradeOverlays, simulationOverlays])
+  }, [period.text, showTradeOverlays, simulationOverlays, tradeMarkerStyle])
 
   useEffect(() => {
     if (jumpRequest === null) return
@@ -890,6 +899,7 @@ export function ChartWorkspace({
                   <span className="thumb" />
                 </span>
               </button>
+              <TradeMarkerStyleFields style={tradeMarkerStyle} onChange={changeTradeMarkerStyle} />
             </div>, chartSettingsContainer,
           )}
           {periodToolbar === null ? indicatorInfoToggle : createPortal(indicatorInfoToggle, periodToolbar)}
