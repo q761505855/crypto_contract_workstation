@@ -434,7 +434,7 @@ test('shares replay overlays while keeping visibility independent in each chart 
     return chart?.getChartStore().getOverlayStore().getInstances('candle_pane')
       .filter(overlay => overlay.groupId === 'simulation').map(overlay => overlay.id === 'simulation-trade-markers' ? 'trade' : overlay.id).sort() ?? []
   })
-  const shown = ['simulation-long-entry', 'simulation-long-liquidation', 'simulation-long-stop-loss', 'simulation-long-take-profit', 'simulation-replay-time', 'trade']
+  const shown = ['simulation-long-entry', 'simulation-long-liquidation', 'simulation-long-stop-loss', 'simulation-long-take-profit', 'trade']
   await expect.poll(overlays).toEqual(shown)
   const tradeMarker = (view = page) => view.evaluate(() => {
     const core = (window as unknown as { __viewportTestAdapter?: { coreChart: import('klinecharts').Chart | null } }).__viewportTestAdapter?.coreChart
@@ -457,14 +457,14 @@ test('shares replay overlays while keeping visibility independent in each chart 
   await auxiliaryToggle.click()
   await expect(auxiliaryToggle).toHaveAttribute('aria-pressed', 'false')
   await expect(observerToggle).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => overlays(auxiliary)).toEqual(['simulation-replay-time'])
+  await expect.poll(() => overlays(auxiliary)).toEqual([])
   await expect.poll(() => overlays(observer)).toEqual(shown)
   await expect.poll(overlays).toEqual(shown)
   expect(await mainPreference()).toBe(savedVisibility)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-  await expect.poll(overlays).toEqual(['simulation-replay-time'])
-  await expect.poll(() => overlays(auxiliary)).toEqual(['simulation-replay-time'])
+  await expect.poll(overlays).toEqual([])
+  await expect.poll(() => overlays(auxiliary)).toEqual([])
   await expect(page.getByTestId('position-long')).toContainText('70000 / 50000')
   await page.getByRole('button', { name: '空', exact: true }).click()
   await page.getByRole('button', { name: '开空', exact: true }).click()
@@ -472,7 +472,7 @@ test('shares replay overlays while keeping visibility independent in each chart 
   await expect.poll(() => tradeMarker(observer)).toEqual([longMarker, shortMarker])
   await controls.getByRole('button', { name: '下一根', exact: true }).click()
   await expect(controls.getByRole('button', { name: '下一根', exact: true })).toBeEnabled()
-  await expect.poll(overlays).toEqual(['simulation-replay-time'])
+  await expect.poll(overlays).toEqual([])
   await page.clock.runFor(1_500)
   await expect.poll(() => {
     const file = github.files.get('projects/crypto-contract-workstation/config/preferences.json')
@@ -486,16 +486,16 @@ test('shares replay overlays while keeping visibility independent in each chart 
   await page.reload()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByTestId('position-long')).toContainText('70000 / 50000')
-  await expect.poll(overlays).toEqual(['simulation-replay-time'])
+  await expect.poll(overlays).toEqual([])
   await expect(auxiliaryToggle).toHaveAttribute('aria-pressed', 'false')
-  await expect.poll(() => overlays(auxiliary)).toEqual(['simulation-replay-time'])
+  await expect.poll(() => overlays(auxiliary)).toEqual([])
   const allOverlays = [...shown, 'simulation-short-entry', 'simulation-short-liquidation'].sort()
   await expect.poll(() => overlays(observer)).toEqual(allOverlays)
   await auxiliaryToggle.click()
   await expect.poll(() => overlays(auxiliary)).toEqual(allOverlays)
-  await expect.poll(overlays).toEqual(['simulation-replay-time'])
+  await expect.poll(overlays).toEqual([])
   await auxiliaryToggle.click()
-  await expect.poll(() => overlays(auxiliary)).toEqual(['simulation-replay-time'])
+  await expect.poll(() => overlays(auxiliary)).toEqual([])
   await auxiliary.reload()
   await expect(auxiliaryToggle).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => overlays(auxiliary)).toEqual(allOverlays)
@@ -542,14 +542,14 @@ test('shares replay overlays while keeping visibility independent in each chart 
   await expect.poll(() => markerGeometry(page, 15 * 60_000)).toEqual(geometry)
   await selectChartPeriod(auxiliary, '1h')
   await expect.poll(() => markerGeometry(auxiliary, 60 * 60_000)).toEqual(geometry)
-  const replayCursor = (view: typeof page) => view.evaluate(() => {
+  const latestCandleTime = (view: typeof page) => view.evaluate(() => {
     const core = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter.coreChart
-    return core.getOverlayById('simulation-replay-time')?.points[0].timestamp ?? null
+    return core.getDataList().at(-1)?.timestamp ?? null
   })
-  const mainCursor = (await replayCursor(page))!
-  const hourCursor = alignOpenTime(mainCursor, '1h', 'floor')
-  expect(hourCursor).toBeLessThan(mainCursor)
-  await expect.poll(() => replayCursor(auxiliary)).toBe(hourCursor)
+  const mainCandleTime = (await latestCandleTime(page))!
+  const hourCandleTime = alignOpenTime(mainCandleTime, '1h', 'floor')
+  expect(hourCandleTime).toBeLessThan(mainCandleTime)
+  await expect.poll(() => latestCandleTime(auxiliary)).toBe(hourCandleTime)
   await expect(page.getByRole('button', { name: '图表周期', exact: true })).toHaveText(/15m/)
   await observerToggle.click()
   await page.getByRole('button', { name: '实时行情', exact: true }).click()
@@ -559,7 +559,7 @@ test('shares replay overlays while keeping visibility independent in each chart 
   await expect(auxiliaryToggle).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => overlays(auxiliary)).toEqual(allOverlays)
   await expect(observerToggle).toHaveAttribute('aria-pressed', 'false')
-  await expect.poll(() => overlays(observer)).toEqual(['simulation-replay-time'])
+  await expect.poll(() => overlays(observer)).toEqual([])
 })
 
 test('plays while the mouse holds the next candle button and stops on release outside it', async ({ page }) => {

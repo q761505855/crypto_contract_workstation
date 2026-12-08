@@ -26,7 +26,7 @@ test.beforeEach(async ({ page }) => {
   }))
 })
 
-test('最新价虚线隐藏，成交分布只命中可见图形和边框', async ({ page }) => {
+test('显示最新价横向虚线，成交分布只命中可见图形和边框', async ({ page }) => {
   const inspect = await installViewportProbe(page)
   await connectFixture(page)
   await page.goto('/')
@@ -64,7 +64,7 @@ test('最新价虚线隐藏，成交分布只命中可见图形和边框', async
       empty: at(155, valueAt(0.45)), underlying: at(155, middle), border: at(155, high),
       bar: at(12, valueAt(0.36)), label: at(12, high, 9), level: at(142, vah, 0.5), gap: at(145, vah, 0.5) }
   })
-  expect(targets.latest).toMatchObject({ line: { show: false }, text: { show: true } })
+  expect(targets.latest).toMatchObject({ line: { show: true, style: 'dashed' }, text: { show: true } })
   const readEvents = () => page.evaluate(() =>
     (window as unknown as { profilePointerEvents: string[] }).profilePointerEvents.splice(0))
   await page.mouse.move(...targets.empty)

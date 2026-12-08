@@ -1860,6 +1860,15 @@ test('replays native minute steps, reveals completed chart bars, and restores a 
   const lastCandle = () => readChart().then(chart => chart.last?.timestamp)
   await expect(controls).toContainText('第 1 步')
   await expect.poll(lastCandle).toBe(jumpAt)
+  const replayPriceMarks = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    return {
+      hasTimeLine: coreChart.getOverlayById('simulation-replay-time') != null,
+      price: coreChart.getStyles().candle.priceMark.last,
+    }
+  })
+  const expectedPriceMarks = { hasTimeLine: false, price: { line: { show: true, style: 'dashed' }, text: { show: true } } }
+  expect(await replayPriceMarks()).toMatchObject(expectedPriceMarks)
   await controls.getByRole('button', { name: '时间定位', exact: true }).click()
   await locate.getByLabel('图表跳转时间').fill(await localInput(jumpAt + 8 * minute))
   await locate.getByRole('button', { name: '跳转', exact: true }).click()
@@ -1870,6 +1879,7 @@ test('replays native minute steps, reveals completed chart bars, and restores a 
   await expect(controls).toContainText('第 2 步')
   await expect.poll(() => messages.some(message => message.type === 2137 && message.period === 1)).toBe(true)
   await expect.poll(async () => (await readChart()).last).toMatchObject({ timestamp: jumpAt + 2 * minute, ctraderClosed: false })
+  expect(await replayPriceMarks()).toMatchObject(expectedPriceMarks)
 
   const trade = page.getByRole('complementary', { name: '模拟下单面板' })
   await expect(trade.getByRole('spinbutton', { name: '手数', exact: true })).toHaveValue('0.01')

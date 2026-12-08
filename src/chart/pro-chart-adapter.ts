@@ -12,7 +12,6 @@ import type {
   Chart,
   Indicator,
   IndicatorCreate,
-  LineType,
   OverlayCreate,
 } from 'klinecharts'
 import type {
@@ -75,7 +74,6 @@ type ArchiveDatafeed = Datafeed & {
   allowOlderArchives?(): void
 }
 
-const DASHED_LINE = 'dashed' as LineType
 const ON_DATA_READY = 'onDataReady' as ActionType
 const ON_PANE_DRAG = 'onPaneDrag' as ActionType
 
@@ -100,7 +98,7 @@ export interface SimulationPositionOverlay {
 
 export interface SimulationOverlayState {
   sessionId?: string
-  /** Latest revealed timestamp before alignment to each chart's period. */
+  /** Latest revealed timestamp, or null outside replay. */
   currentTime: number | null
   positions: readonly SimulationPositionOverlay[]
   trades: readonly SimulationTradeLabel[]
@@ -1136,20 +1134,6 @@ export class ProChartAdapter implements ChartAdapterPort {
           line({ id: `${id}-liquidation`, side: 'left', price: position.liquidationPrice, name: `${name}预估强平价`, color: '#f5a65b' })
         }
       }
-      overlays.push({
-        id: 'simulation-replay-time',
-        groupId: 'simulation',
-        name: 'verticalStraightLine',
-        lock: true,
-        points: [{ timestamp: alignOpenTime(state.currentTime, timeframe, 'floor') }],
-        styles: {
-          line: {
-            color: '#8290a3',
-            size: 1,
-            style: DASHED_LINE,
-          },
-        },
-      })
     }
 
     if (state.trades.length > 0) {

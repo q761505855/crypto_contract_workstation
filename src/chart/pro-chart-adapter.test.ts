@@ -460,7 +460,7 @@ describe('ProChartAdapter', () => {
     })
   })
 
-  it('renders simulation lines and trade annotations through core overlays', () => {
+  it('renders simulation price lines and trade annotations without a replay time line', () => {
     const pane = document.createElement('div')
     const overlays = new Map<string, OverlayCreate>()
     const coreChart = {
@@ -507,6 +507,7 @@ describe('ProChartAdapter', () => {
     }
     adapter.setSimulationOverlays(state)
 
+    expect(overlays.has('simulation-replay-time')).toBe(false)
     expect(coreChart.removeOverlay).not.toHaveBeenCalled()
     expect(coreChart.createOverlay).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -544,9 +545,6 @@ describe('ProChartAdapter', () => {
     expect(entry.querySelector('.simulation-label-pnl')).toHaveTextContent('+6.00')
     expect(pane.querySelector('#simulation-long-stop-loss')).toBe(stop)
     expect(stop).toHaveAttribute('aria-pressed', 'true')
-    expect(coreChart.overrideOverlay).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'simulation-replay-time', points: [{ timestamp: 15 * 60_000 }],
-    }))
     adapter.dispose()
   })
 })
