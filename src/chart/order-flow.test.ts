@@ -337,7 +337,7 @@ describe('Bybit 成交指标', () => {
         coordinates: [{ x: origin, y: 100 }, { x: 84, y: 130 }],
         bounding: params.bounding, yAxis: params.yAxis, precision: { price: 2, volume: 0 },
       } as Parameters<typeof drawVolumeProfile>[0])
-      const bars = reference.filter(figure => figure.type === 'rect').slice(1)
+      const bars = reference.filter(figure => figure.type === 'volumeProfileBar')
         .map(figure => ({ ...figure.attrs, color: figure.styles?.color }))
       drawCandleVolumeProfile(params)
       expect(lineLayers).toEqual([])
@@ -749,17 +749,17 @@ describe('Bybit 成交指标', () => {
     } as Parameters<typeof drawVolumeProfile>[0]
     const figures = drawVolumeProfile(params)
     expect(figures[0].attrs).toEqual({ x: 50, width: 200, y: 20, height: 175 })
-    expect(figures.filter(figure => figure.type === 'rect').slice(1).map(figure => figure.styles?.color))
+    expect(figures.filter(figure => figure.type === 'volumeProfileBar').map(figure => figure.styles?.color))
       .toEqual(['#5e93d67a', '#49d4ae66', '#3b54766b', '#ff827e66'])
-    expect(figures.filter(figure => figure.type === 'line')).toHaveLength(3)
+    expect(figures.slice(1).filter(figure => figure.type === 'volumeProfileStroke')).toHaveLength(3)
 
     Object.assign(params.overlay.extendData.settings, { showDelta: false, showValues: true })
     const volumeOnly = drawVolumeProfile(params)
-    expect(volumeOnly.filter(figure => figure.type === 'rect').slice(1).map(figure => figure.styles?.color))
+    expect(volumeOnly.filter(figure => figure.type === 'volumeProfileBar').map(figure => figure.styles?.color))
       .toEqual(['#5e93d67a', '#3b54766b'])
     expect(volumeOnly.filter(figure => figure.type === 'text').slice(0, 3).map(figure => (figure.attrs as { text: string }).text))
       .toEqual(['成交量', '4', '1'])
-    expect(volumeOnly.filter(figure => figure.type === 'line')).toHaveLength(3)
+    expect(volumeOnly.slice(1).filter(figure => figure.type === 'volumeProfileStroke')).toHaveLength(3)
   })
 
   it('逐笔统计尚未完成时，选区仍按价格高低点绘制', () => {

@@ -26,6 +26,63 @@ test.beforeEach(async ({ page }) => {
   }))
 })
 
+test('最新价虚线隐藏，成交分布只命中可见图形和边框', async ({ page }) => {
+  const inspect = await installViewportProbe(page)
+  await connectFixture(page)
+  await page.goto('/')
+  await expect(page.getByRole('contentinfo')).toContainText('EURUSD')
+  await expect.poll(async () => (await inspect()).timestamps.length).toBeGreaterThan(8)
+  const targets = await page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const paneId = 'candle_pane'
+    const pane = coreChart.getDom(paneId, 'main' as import('klinecharts').DomPosition)!.getBoundingClientRect()
+    coreChart.setBarSpace(28)
+    coreChart.scrollToRealTime()
+    const end = coreChart.getDataList().length - 1
+    const first = end - 8
+    const pixel = (dataIndex: number, value?: number) => coreChart.convertToPixel({ dataIndex, value }, { paneId }) as { x: number; y: number }
+    const valueAt = (ratio: number) => (coreChart.convertFromPixel([{ y: Math.round(pane.height * ratio) }], { paneId }) as { value: number }[])[0].value
+    const high = valueAt(0.2), low = valueAt(0.8), middle = valueAt(0.5), rowHigh = valueAt(0.32), rowLow = valueAt(0.4)
+    const poc = valueAt(0.6), vah = valueAt(0.66), val = valueAt(0.72)
+    const events: string[] = []
+    Object.assign(window, { profilePointerEvents: events })
+    coreChart.createOverlay({ name: 'horizontalStraightLine', groupId: 'profile-test', points: [{ dataIndex: first, value: middle }],
+      onClick: () => { events.push('underlying click'); return true } }, paneId)
+    coreChart.createOverlay({ name: 'tradeVolumeProfile', groupId: 'profile-test', zLevel: 10,
+      points: [{ dataIndex: first, value: middle }, { dataIndex: end, value: middle }],
+      extendData: { bounds: { high, low }, profile: { poc, vah, val, rows: [{ high: rowHigh, low: rowLow, buy: 5, sell: 0 }] } },
+      onMouseEnter: () => { events.push('profile hover'); return true },
+      onPressedMoveStart: () => { events.push('profile press'); return true },
+      onClick: () => { events.push('profile click'); return true },
+      onRightClick: () => { events.push('profile right-click'); return true },
+    }, paneId)
+    const at = (offset: number, value: number, yOffset = 0) => {
+      const point = pixel(first, value)
+      return [pane.left + point.x + offset, pane.top + point.y + yOffset] as const
+    }
+    return { latest: coreChart.getStyles().candle.priceMark.last,
+      empty: at(155, valueAt(0.45)), underlying: at(155, middle), border: at(155, high),
+      bar: at(12, valueAt(0.36)), label: at(12, high, 9), level: at(142, vah, 0.5), gap: at(145, vah, 0.5) }
+  })
+  expect(targets.latest).toMatchObject({ line: { show: false }, text: { show: true } })
+  const readEvents = () => page.evaluate(() =>
+    (window as unknown as { profilePointerEvents: string[] }).profilePointerEvents.splice(0))
+  await page.mouse.move(...targets.empty)
+  await page.mouse.click(...targets.empty)
+  await page.mouse.click(...targets.empty, { button: 'right' })
+  await page.mouse.move(...targets.gap)
+  await page.mouse.click(...targets.gap)
+  expect(await readEvents()).toEqual([])
+  await page.mouse.click(...targets.underlying)
+  expect(await readEvents()).toEqual(['underlying click'])
+  for (const point of [targets.border, targets.bar, targets.label, targets.level]) {
+    await page.mouse.move(...targets.empty)
+    await page.mouse.move(...point)
+    await page.mouse.click(...point)
+    expect(await readEvents()).toEqual(['profile hover', 'profile press', 'profile click'])
+  }
+})
+
 test('大单气泡阈值单位、模式和样式可刷新恢复，也支持配置导出和导入', async ({ page }) => {
   await connectFixture(page)
   await page.addInitScript(() => {

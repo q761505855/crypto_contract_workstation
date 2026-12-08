@@ -1,5 +1,6 @@
-import { registerIndicator, registerOverlay, type IndicatorDrawParams, type IndicatorTooltipData,
-  type OverlayCreateFiguresCallbackParams, type OverlayFigure } from 'klinecharts'
+import { registerFigure, registerIndicator, registerOverlay,
+  type FigureTemplate, type IndicatorDrawParams, type IndicatorTooltipData, type LineAttrs,
+  type OverlayCreateFiguresCallbackParams, type OverlayFigure, type RectAttrs } from 'klinecharts'
 import { BIG_TRADES, DEFAULT_BIG_TRADE_NOTIONAL, VOLUME_PROFILE_TOOL, bigTradeColors, bigTradeMode, bigTradeThresholdUnits,
   paintVolumeProfileRows, volumeProfileBounds, volumeProfileCenter, volumeProfileDisplayType, volumeProfilePriceLines,
   type BigTradeMode, type BigTradeThreshold, type BigTradeUnits, type VolumeProfile, type VolumeProfileBounds } from './order-flow'
@@ -71,7 +72,76 @@ export function tradeBubbleOffset(point: TradeBubble, start: number, end: number
   return (point.trade.timeUs / 1000 - start) / (end - start) - 0.5
 }
 
-export function drawVolumeProfile({ overlay, coordinates, bounding, yAxis, precision }: OverlayCreateFiguresCallbackParams): OverlayFigure[] {
+function hasProfileColor(color: string): boolean {
+  return color !== 'transparent' && !/^#(?:[\da-f]{3}0|[\da-f]{6}00)$/i.test(color) &&
+    !/^rgba\(.+,\s*(?:0(?:\.0+)?|\.0+)\s*\)$/i.test(color)
+}
+
+const volumeProfileBar: FigureTemplate<RectAttrs, { color: string }> = {
+  name: 'volumeProfileBar',
+  draw(ctx, { x, y, width, height }, { color }) {
+    ctx.fillStyle = color
+    ctx.fillRect(x, y, width, height)
+  },
+  checkEventOn(point, { x, y, width, height }, { color }) {
+    return hasProfileColor(color) && point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+  },
+}
+
+function profileStrokePath(attrs: RectAttrs | LineAttrs, size: number): Path2D {
+  const path = new Path2D()
+  if ('coordinates' in attrs) {
+    const [start, end] = attrs.coordinates
+    const offset = size % 2 === 1 ? 0.5 : 0
+    path.moveTo(start.x, start.y + offset)
+    path.lineTo(end.x, end.y + offset)
+  } else {
+    const { x, y, width, height } = attrs
+    const inset = size / 2
+    path.rect(x + inset, y + inset, Math.max(0, width - size), Math.max(0, height - size))
+  }
+  return path
+}
+
+interface ProfileStrokeStyle {
+  color: string
+  size: number
+  style?: 'solid' | 'dashed'
+  dashedValue?: number[]
+}
+
+function applyProfileStroke(ctx: CanvasRenderingContext2D, { size, style, dashedValue = [2, 2] }: ProfileStrokeStyle): void {
+  ctx.lineWidth = size
+  ctx.lineCap = 'butt'
+  ctx.lineJoin = 'miter'
+  ctx.lineDashOffset = 0
+  ctx.setLineDash(style === 'dashed' ? dashedValue : [])
+}
+
+let profileHitContext: CanvasRenderingContext2D | null | undefined
+const volumeProfileStroke: FigureTemplate<RectAttrs | LineAttrs, ProfileStrokeStyle> = {
+  name: 'volumeProfileStroke',
+  draw(ctx, attrs, styles) {
+    if (styles.size <= 0 || !hasProfileColor(styles.color)) return
+    ctx.save()
+    applyProfileStroke(ctx, styles)
+    ctx.strokeStyle = styles.color
+    ctx.stroke(profileStrokePath(attrs, styles.size))
+    ctx.restore()
+  },
+  checkEventOn(point, attrs, styles) {
+    if (styles.size <= 0 || !hasProfileColor(styles.color)) return false
+    // Stroke tests run in plot coordinates without the chart canvas's device-pixel scaling.
+    profileHitContext ??= document.createElement('canvas').getContext('2d')
+    if (!profileHitContext) return false
+    applyProfileStroke(profileHitContext, styles)
+    return profileHitContext.isPointInStroke(profileStrokePath(attrs, styles.size), point.x, point.y)
+  },
+}
+
+const profileBorder = { borderColor: 'rgba(151,184,226,0.65)', borderSize: 1 }
+
+export function drawVolumeProfile({ overlay, coordinates, bounding, yAxis, precision, defaultStyles }: OverlayCreateFiguresCallbackParams): OverlayFigure[] {
   if (coordinates.length < 2) return []
   const [first, second] = coordinates
   const x = Math.min(first.x, second.x)
@@ -83,13 +153,14 @@ export function drawVolumeProfile({ overlay, coordinates, bounding, yAxis, preci
   const top = Math.max(0, Math.min(paneHeight - 6, Math.min(low, high) - (low === high ? 3 : 0)))
   const height = Math.max(6, Math.min(paneHeight, Math.max(low, high)) - top)
   const width = Math.max(2, right - x)
+  const { borderColor, borderSize, borderStyle, borderDashedValue } = { ...defaultStyles?.rect, ...profileBorder, ...overlay.styles?.rect }
   const figures: OverlayFigure[] = [{
-    type: 'rect', attrs: { x, y: top, width, height },
-    styles: { style: 'stroke_fill' },
+    type: volumeProfileStroke.name, attrs: { x, y: top, width, height },
+    styles: { color: borderColor, size: Math.min(borderSize, width, height), style: borderStyle, dashedValue: borderDashedValue },
   }]
   const text = (label: string, labelX: number, labelY: number, color: string) => {
     figures.push({ type: 'text', attrs: { x: labelX, y: labelY, text: label, baseline: 'bottom' },
-      styles: { color, size: 11, backgroundColor: 'rgba(18,26,39,0.86)', paddingLeft: 3, paddingRight: 3 }, ignoreEvent: true })
+      styles: { color, size: 11, backgroundColor: 'rgba(18,26,39,0.86)', borderRadius: 0, paddingLeft: 3, paddingRight: 3 } })
   }
   if (message) text(message, x + 4, Math.min(paneHeight - 2, top + 17), settings.levelColor)
   if (!profile || !yAxis) return figures
@@ -99,16 +170,15 @@ export function drawVolumeProfile({ overlay, coordinates, bounding, yAxis, preci
   paintVolumeProfileRows(profile, type, settings, {
     axisX: x, barWidth: width * settings.width / 100, paneHeight, pixelAt: value => yAxis.convertToPixel(value),
   }, (left, top, width, height, color) => {
-    figures.push({ type: 'rect', attrs: { x: left, y: top, width, height }, styles: { color }, ignoreEvent: true })
+    figures.push({ type: volumeProfileBar.name, attrs: { x: left, y: top, width, height }, styles: { color } })
   }, settings.showValues ? (row, top, height) => {
     if (height >= 13) text(formatProfileAmount(type, row), x + 4, top + height, '#e7eef8')
   } : undefined)
   let lastLabel = -Infinity
   for (const { name, value, color, solid, y: level } of volumeProfilePriceLines(profile, settings, value => yAxis.convertToPixel(value))) {
     if (level < 0 || level >= paneHeight) continue
-    figures.push({ type: 'line', attrs: { coordinates: [{ x, y: level }, { x: right, y: level }] },
-      styles: { color, size: solid ? 1.5 : 1, style: solid ? 'solid' : 'dashed', dashedValue: [4, 3] },
-      ignoreEvent: true })
+    if (right > x) figures.push({ type: volumeProfileStroke.name, attrs: { coordinates: [{ x, y: level }, { x: right, y: level }] },
+      styles: { color, size: solid ? 1.5 : 1, style: solid ? 'solid' : 'dashed', dashedValue: [4, 3] } })
     const labelY = Math.max(level, lastLabel + 13)
     if (settings.showLabels) text(`${name} ${value.toFixed(precision.price)}`, x + 4, labelY, color)
     lastLabel = labelY
@@ -201,13 +271,15 @@ function drawBigTrades({ ctx, indicator, xAxis, yAxis, visibleRange, bounding, k
 
 export function registerOrderFlow(): void {
   registerOrderFlowIndicators()
+  registerFigure(volumeProfileBar)
+  registerFigure(volumeProfileStroke)
   registerOverlay({
     name: VOLUME_PROFILE_TOOL, totalStep: 3, needDefaultPointFigure: true, createPointFigures: drawVolumeProfile,
     performEventMoveForDrawing({ points, performPoint }) {
       const value = profileDisplayCenter(this.extendData as ProfileDisplay | undefined) ?? points[0]?.value
       if (value !== undefined) performPoint.value = value
     },
-    styles: { rect: { color: 'rgba(99,145,208,0.07)', borderColor: 'rgba(151,184,226,0.65)', borderSize: 1 } },
+    styles: { rect: profileBorder },
   })
   registerIndicator({
     name: BIG_TRADES, shortName: bigTradesTitle, calcParams: [DEFAULT_BIG_TRADE_NOTIONAL], figures: [],

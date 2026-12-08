@@ -94,6 +94,7 @@ export function createChartOptions(
           ...candleBarColor('up', readCandleColor('up')),
           ...candleBarColor('down', readCandleColor('down')),
         },
+        priceMark: { last: { line: { show: false } } },
         tooltip: { showRule: 'none' as TooltipShowRule, offsetLeft: 24, offsetTop: 26 },
       },
       indicator: { tooltip: { offsetLeft: 24 } },
