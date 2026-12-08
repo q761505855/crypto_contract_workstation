@@ -26,7 +26,7 @@ cTrader 账户选择以 `ctraderAccount` 保存模拟或真实环境及账户 ID
 
 OKX 和 OKX-本地回放会话沿用 Schema 2，分别保存 `marketSource: "okx"` 和 `marketSource: "okx-local"`，以及步进游标、排他边界和会话与模拟状态中的 `tradingConfig.okx`、`config.okx` 合约规格。已结算资金费保存在账户流水，`fundingCheckedThrough` 保存逐仓处理边界。会话按来源隔离。会话／完整 JSON 与 GitHub“会话与交易”原样保存业务记录。两份规格和费率必须一致，非法规格在写入前拒绝。OKX 行情缓存、标记价格、资金费率原始响应和本地归档文件属于行情运行数据。
 
-Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进游标、排他边界和模拟状态，支持本地 IndexedDB、会话 JSON、完整 JSON 和 GitHub“会话与交易”。新会话在 `tradingConfig.cmeFeePerContractSide` 和 `config.cmeFeePerContractSide` 保存同一个 USD 每张单边手续费。未内置费率的品种在创建时可输入券商费率，输入仅用于该会话。字符串 `"0"` 表示零费率，`null` 表示仅回放行情，缺少字段的旧会话使用原有规则。非法金额或两处快照不一致会在写入前拒绝。
+Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进游标、排他边界和模拟状态，支持本地 IndexedDB、会话 JSON、完整 JSON 和 GitHub“会话与交易”。新会话在 `tradingConfig.cmeFeePerContractSide` 和 `config.cmeFeePerContractSide` 保存相同的 USD 每张单边手续费。未内置费率的品种可填写券商费率，并将它保存为该品种的新会话默认值。会话内的字符串 `"0"` 表示零费率，`null` 表示仅回放行情，缺少字段的旧会话使用原有规则。非法金额或两处快照不一致会在写入前拒绝。
 
 新建 NQ 和 MNQ 会话在 `tradingConfig.cmeContractMultiplier` 和 `config.cmeContractMultiplier` 保存相同的合约点值，分别为数字 `20` 和 `2`，单位为 USD／张／点。该字段随会话和交易存档。导入或拉取时，两份点值都缺失则沿用旧计算口径。非法点值、点值与品种不符或两份快照不一致会在写入前拒绝。
 
@@ -55,6 +55,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | Databento-CME 当前产品 | `marketData.databentoSelectedSymbol.v1`；`market-data/symbol-preferences.ts` | `databentoSelectedSymbol` | `config/preferences.json` |
 | cTrader 账户环境和 ID | `marketData.ctraderAccount.v1`；`market-data/ctrader-account-preferences.ts` | `ctraderAccount` | `config/preferences.json` |
 | K 线步进（含 1s、5s、15s，兼容旧 Tick 值） | `replay.stepPeriod.v1`；`replay/step-preferences.ts` | `replayStepPeriod` | `config/preferences.json` |
+| 新建回放的初始资金、额外滑点率、杠杆和手填 CME 单边手续费 | `replay.tradingDefaults.v1`；`replay/trading-defaults.ts` | `replayTradingDefaults` | `config/preferences.json` |
 | 回放主图交易标记显隐 | `chart.showTradeOverlays.v1`；`chart/trade-overlay-preferences.ts` | `showTradeOverlays` | `config/preferences.json` |
 | 独立副图窗口的默认大小 | `chart.windowSize.v1`；`chart/chart-window-preferences.ts` | `chartWindowSize` | `config/preferences.json` |
 | 工作区账户／下单／持仓展开／收起、旧回放／状态显隐兼容字段、桌面／手机图表高度、旧持仓面板高度兼容字段 | `workspace.layout.v1`；`workspace/preferences.ts` | `workspace` | `config/preferences.json` |
@@ -134,6 +135,10 @@ Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或�
 回放中的步进周期独立于图表周期，默认 `1m`，`1M` 表示一月。实时行情下的步进和播放始终使用图表当前周期，视口位置、播放状态和浏览速度只保留在当前页面。`replayStepPeriod` 支持 `tick`、`1s`、`5s`、`15s`，随应用配置／全部数据 JSON 和 GitHub“应用配置”往返，沿用现有差异比较、校验和及冲突处理。旧存档缺少字段时保留目标浏览器的值，本地无值或损坏时用默认值。显式空串、`null` 和其他非法值在任何导入写入前拒绝。云端自动恢复会更新回放栏的选择，手动恢复后按界面提示刷新。
 
 回放栏的 `showTradeOverlays` 默认 `true`，显式 `false` 隐藏主图的成交标记及仓位交易线。仅接受布尔值，非法值在导入写入前拒绝。该字段随应用配置／全部数据 JSON 和 GitHub“应用配置”往返。旧存档缺少字段时保留本地选择，本地缺失或损坏时默认显示。恢复会更新主图开关和标记显隐，手动恢复其他会话数据时按界面提示刷新。各独立副图的显隐是窗口内的临时状态，刷新或重新打开时默认显示。
+
+新建回放的 `replayTradingDefaults` 保存四个行情来源的初始资金和额外滑点率，各来源下按品种保存自定义杠杆，未内置费率的 Databento-CME 品种可另存每张单边手续费。点击「应用设置」或「开始历史回放」后保存。初始资金默认 `"10000"`，额外滑点率默认 `"0"`，杠杆和手续费按各来源原有规则取默认值。若已保存的杠杆超过新会话实际取得的品种上限，新会话使用该上限。活动会话中的钱包余额、杠杆和滑点仍按会话保存，加载已有会话时使用会话的参数快照。
+
+配置和完整 JSON、GitHub「应用配置」均覆盖这些默认值，沿用 Schema 1、差异比较、校验和及冲突处理。不同来源或金额字段可分别合并，同一来源的杠杆列表及 CME 手续费列表各按整个列表比较。旧存档缺少 `replayTradingDefaults` 时保留本机值，本机缺失或损坏时使用上述默认值。完整配置须提供四个来源及两个类型的覆写列表。显式空列表清除覆写，滑点或手续费 `"0"` 原样恢复。`null`、不合法的金额和杠杆、缺失的来源及重复品种在写入前拒绝。自动恢复会更新新建回放的表单，手动恢复全部存档后按界面提示刷新。
 
 会话 Schema 2 的可选 `visibleUntil` 保存分钟切片后的已揭示时间边界，随本地会话、会话／全部数据 JSON 和 GitHub“会话与交易”恢复。旧会话缺少该字段时沿用当前原始 K 线的收盘边界。导入时在写入前拒绝非分钟边界或越过有效会话进度的值。任一图表拖动确认止盈止损后，触发价和生效时间保存到同一会话的对应仓位。止盈止损输入方式属于弹窗临时状态，按百分比提交后同样保存触发价和生效时间。手动恢复后按提示刷新。
 

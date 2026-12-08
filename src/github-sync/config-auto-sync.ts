@@ -1,5 +1,6 @@
 import { WorkstationBackupService, type BackupPreferences, validateBackupEnvelope } from '../storage/backup-service'
 import { browserStorageKey } from '../storage/ctrader-storage'
+import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../replay/trading-defaults'
 import { CONFIG_PENDING_KEY, PREFERENCES_CHANGED, PREFERENCES_RESTORED } from '../storage/preference-events'
 import { GitHubConflictError, type GitHubContentsClient } from './github-client'
 import { configurationEnvelope, type GitHubSyncService } from './sync-service'
@@ -28,6 +29,10 @@ export function mergeConfig(base: BackupPreferences | undefined, local: BackupPr
     // Absent remote optional fields are legacy omissions, never deletion commands.
     if (there === undefined) return here
     if (equal(here, there)) return here
+    if (path === 'replayTradingDefaults' && object(here) && object(there)) {
+      beforeHere ??= DEFAULT_REPLAY_TRADING_DEFAULTS
+      beforeThere ??= DEFAULT_REPLAY_TRADING_DEFAULTS
+    }
     if (!atomicFields.has(path) && object(here) && object(there) && (beforeHere === undefined || object(beforeHere)) && (beforeThere === undefined || object(beforeThere))) {
       const entries = [...new Set([...Object.keys(here), ...Object.keys(there)])].map(key => [
         key, merge(object(beforeHere) ? beforeHere[key] : undefined, object(beforeThere) ? beforeThere[key] : undefined, here[key], there[key], path ? `${path}.${key}` : key),

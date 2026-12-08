@@ -5,6 +5,7 @@ import { installViewportProbe } from './viewport-probe'
 
 import { config, connectFixture } from './ctrader-fixture'
 import { mockCloudConnection } from './cloud-connection-fixture'
+import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../src/replay/trading-defaults'
 
 const minute = 60_000
 
@@ -88,6 +89,17 @@ test('backs up replay trades on exit and catches up after reopening before cross
   await locate.getByLabel('图表跳转时间').fill(time)
   await locate.getByRole('button', { name: '跳转', exact: true }).click()
   await expect(controls.locator('.replay-start-time')).toContainText(time.replace('T', ' '))
+  await controls.getByRole('button', { name: '回放设置', exact: true }).click()
+  const setup = page.getByRole('dialog', { name: '回放会话设置' })
+  await expect(setup.getByLabel('杠杆倍率（×）')).toHaveValue('200')
+  await setup.getByLabel('初始资金').fill('25000.50')
+  await setup.getByLabel('杠杆倍率（×）').fill('150')
+  await setup.getByLabel('额外模拟滑点率').fill('0.001')
+  await setup.getByRole('button', { name: '应用设置', exact: true }).click()
+  await expect.poll(() => {
+    const file = currentFiles().get(`${root}/config/preferences.json`)
+    return file && JSON.parse(file.toString()).replayTradingDefaults?.sources.ctrader
+  }).toEqual({ initialBalance: '25000.50', slippageRate: '0.001', leverageOverrides: [{ symbol: 'EURUSD', value: 150 }] })
   await controls.getByRole('button', { name: '创建回放', exact: true }).click()
   await openManager(page)
   const manager = page.getByRole('dialog', { name: '会话管理' })
@@ -98,6 +110,7 @@ test('backs up replay trades on exit and catches up after reopening before cross
   await manager.getByRole('button', { name: '保存到云端' }).click()
   await expect(manager.getByText('回放与模拟交易已保存到云端')).toBeVisible()
   expect([...currentFiles().keys()].some(path => path.startsWith(`${root}/sessions/`))).toBe(true)
+  expect(readCloudFile('sessions').tradingConfig).toMatchObject({ initialBalance: '25000.50', slippageRate: '0.001', leverage: 150 })
   await manager.getByRole('button', { name: '关闭会话管理' }).click()
 
   await page.getByRole('button', { name: '开多', exact: true }).click()
@@ -128,6 +141,12 @@ test('backs up replay trades on exit and catches up after reopening before cross
     const other = await fresh.newPage()
     await github(other)
     await other.goto(page.url())
+    await other.getByTestId('replay-controls').getByRole('button', { name: '回放设置', exact: true }).click()
+    const restoredSetup = other.getByRole('dialog', { name: '回放会话设置' })
+    await expect(restoredSetup.getByLabel('初始资金')).toHaveValue('25000.50')
+    await expect(restoredSetup.getByLabel('杠杆倍率（×）')).toHaveValue('150')
+    await expect(restoredSetup.getByLabel('额外模拟滑点率')).toHaveValue('0.001')
+    await restoredSetup.getByRole('button', { name: '关闭回放会话设置' }).click()
     await openManager(other)
     const restored = other.getByRole('dialog', { name: '会话管理' })
     await expect(restored.getByText('暂无回放会话。')).toBeVisible()
@@ -829,16 +848,18 @@ test('turns the candle hover details off in chart settings and remembers the cho
   await expect(details).toBeHidden()
 })
 
-test('restores chart settings from GitHub on startup and updates the open chart', async ({ page }) => {
+test('restores chart and replay settings from GitHub on startup and while the workspace is open', async ({ page }) => {
   await connectFixture(page)
   await installViewportProbe(page)
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
   const cloudFiles = (candleTransparency: number, candleUpColor: string,
-    riskReward: import('../src/chart/risk-reward-preferences').RiskRewardPreferences, pinnedPeriods: string[], candleDownColor?: string) => {
+    riskReward: import('../src/chart/risk-reward-preferences').RiskRewardPreferences, pinnedPeriods: string[], initialBalance: string, candleDownColor?: string) => {
+    const defaults = DEFAULT_REPLAY_TRADING_DEFAULTS
+    const replayTradingDefaults = { ...defaults, sources: { ...defaults.sources, ctrader: { ...defaults.sources.ctrader, initialBalance } } }
     const files = new Map([
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
-        riskReward, pinnedPeriods,
+        riskReward, pinnedPeriods, replayTradingDefaults,
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -852,8 +873,8 @@ test('restores chart settings from GitHub on startup and updates the open chart'
     return files
   }
   const snapshots = new Map([
-    ['config-start', cloudFiles(35, '#288ade80', { mode: 'fixed-loss', lossAmount: 62.5 }, ['15s'], '#e3713300')],
-    ['config-update', cloudFiles(0, '#431bea', { mode: 'fixed-loss-percent', percentage: { capital: 2500, percent: 3.5 } }, [])],
+    ['config-start', cloudFiles(35, '#288ade80', { mode: 'fixed-loss', lossAmount: 62.5 }, ['15s'], '20000', '#e3713300')],
+    ['config-update', cloudFiles(0, '#431bea', { mode: 'fixed-loss-percent', percentage: { capital: 2500, percent: 3.5 } }, [], '31000')],
   ])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
@@ -904,6 +925,18 @@ test('restores chart settings from GitHub on startup and updates the open chart'
   await expect(page.getByRole('slider', { name: 'K 线透明度' })).toHaveValue('0')
   await expect(page.getByLabel('阳线颜色', { exact: true })).toHaveValue('#431bea')
   await expect(page.getByLabel('阴线颜色透明度', { exact: true })).toHaveValue('100')
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await page.getByTestId('replay-controls').getByRole('button', { name: '回放设置', exact: true }).click()
+  const setup = page.getByRole('dialog', { name: '回放会话设置' })
+  await expect(setup.getByLabel('初始资金')).toHaveValue('31000')
+  await setup.getByLabel('初始资金').fill('41500')
+  head = 'config-start'
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(setup.getByLabel('初始资金')).toHaveValue('20000')
+  await setup.getByRole('button', { name: '应用设置', exact: true }).click()
+  await page.reload()
+  await page.getByTestId('replay-controls').getByRole('button', { name: '回放设置', exact: true }).click()
+  await expect(setup.getByLabel('初始资金')).toHaveValue('20000')
 })
 
 test('applies candle colors and chart transparency and restores both from an application archive', async ({ page }) => {

@@ -7,6 +7,7 @@ import { DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../chart/chart-config'
 import { ReplayEngine } from '../replay/replay-engine'
 import { ReplayCloudStorage } from './replay-cloud-storage'
 import type { ReplaySession } from '../replay/models'
+import { DEFAULT_REPLAY_TRADING_DEFAULTS, REPLAY_TRADING_DEFAULTS_KEY, saveReplayTradingDefaults } from '../replay/trading-defaults'
 import { SimulationEngine } from '../simulation/simulation-engine'
 import { IndexedDbReplaySessionStore } from '../storage/replay-session-store'
 import { IndexedDbSimulationStateStore } from '../storage/simulation-state-store'
@@ -85,6 +86,12 @@ function backup(): BackupEnvelope {
     databentoSelectedSymbol: 'NQ.FUT',
     pinnedPeriods: ['15s', '1m', '1d'],
     replayStepPeriod: '1M',
+    replayTradingDefaults: {
+      sources: { ...DEFAULT_REPLAY_TRADING_DEFAULTS.sources,
+        ctrader: { initialBalance: '25000.50', slippageRate: '0.001', leverageOverrides: [{ symbol: 'EURUSD', value: 175 }] },
+        'databento-cme': { initialBalance: '80000', slippageRate: '0', leverageOverrides: [{ symbol: 'CB.FUT', value: 8 }] } },
+      cmeFeeOverrides: [{ symbol: 'CB.FUT', value: '0' }],
+    },
     showTradeOverlays: false,
     chartWindowSize: { width: 870, height: 540 },
     workspace: {
@@ -568,6 +575,17 @@ describe('GitHubSyncService', () => {
       expect((await targetBackups.exportPreferences()).data.preferences).toEqual({ ...complete, replayStepPeriod })
     }
     sourceStorage.setItem('replay.stepPeriod.v1', '"1M"')
+    await source.writeConfig(client(remote), complete, await source.readConfig(client(remote)))
+
+    const clearedTradingDefaults = saveReplayTradingDefaults('databento-cme', 'CB.FUT', { leverage: null, cmeFee: null }, sourceStorage)
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.writeConfig(client(remote), { ...complete, replayTradingDefaults: clearedTradingDefaults }, await source.readConfig(client(remote)))
+    expect((await target.readConfig(client(remote))).preferences).toEqual({ ...complete, replayTradingDefaults: clearedTradingDefaults })
+    await target.pull(client(remote))
+    expect((await targetBackups.exportPreferences()).data.preferences).toEqual({ ...complete, replayTradingDefaults: clearedTradingDefaults })
+    expect(clearedTradingDefaults.cmeFeeOverrides).toEqual([])
+    expect(clearedTradingDefaults.sources['databento-cme'].leverageOverrides).toEqual([])
+    sourceStorage.setItem(REPLAY_TRADING_DEFAULTS_KEY, JSON.stringify(complete.replayTradingDefaults))
 
     sourceStorage.setItem('chart.candleType.v1', '"candle_solid"')
     await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
@@ -621,6 +639,7 @@ describe('GitHubSyncService', () => {
     delete legacy.candleTransparency
     delete legacy.showCandleHoverDetails
     delete legacy.replayStepPeriod
+    delete legacy.replayTradingDefaults
     delete legacy.showTradeOverlays
     delete legacy.riskReward
     delete legacy.chartWindowSize
@@ -636,6 +655,7 @@ describe('GitHubSyncService', () => {
     })
     expect(targetStorage.getItem('chart.showCandleHoverDetails.v1')).toBe('false')
     expect(targetStorage.getItem('replay.stepPeriod.v1')).toBe('"1M"')
+    expect((await targetBackups.exportPreferences()).data.preferences?.replayTradingDefaults).toEqual(complete.replayTradingDefaults)
     expect(targetStorage.getItem('chart.showTradeOverlays.v1')).toBe('false')
     expect((await targetBackups.exportPreferences()).data.preferences?.riskReward).toEqual(complete.riskReward)
     expect(targetStorage.getItem('chart.windowSize.v1')).toBe(JSON.stringify(complete.chartWindowSize))
@@ -643,6 +663,12 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
     const before = (await targetBackups.exportAll()).data
+    for (const replayTradingDefaults of [null, [], {}, { ...complete.replayTradingDefaults, cmeFeeOverrides: [{ symbol: 'CB.FUT', value: -1 }] }]) {
+      await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', replayTradingDefaults })
+      await expect(target.readConfig(client(remote))).rejects.toThrow('replayTradingDefaults')
+      await expect(target.pull(client(remote))).rejects.toThrow('replayTradingDefaults')
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
     for (const riskReward of [null, '', [], {}, { mode: 'other' }, { mode: 'fixed-loss' },
       { mode: 'fixed-loss-percent' }, { mode: 'fixed-loss', lossAmount: 10, percentage: null },
       ...[{}, { capital: 1000 }, { capital: 1000, percent: 0 }, { capital: 1000, percent: 100.01 },

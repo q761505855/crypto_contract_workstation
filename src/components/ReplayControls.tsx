@@ -11,6 +11,8 @@ import { DEFAULT_TRADING_CONFIG, isTickSpeed, MAX_TICK_SPEED, MIN_TICK_SPEED, se
 import type { useCTraderReplayController } from '../replay/useCTraderReplayController'
 import { validateReplayStepPeriod } from '../replay/step-preferences'
 import { FINE_STEP_PERIODS, isCTraderReplayStepPeriod, isFineStepPeriod, type ReplayStepPeriod } from '../replay/step-periods'
+import { DEFAULT_REPLAY_TRADING_DEFAULTS, isReplayDefaultLeverage, isReplayInitialBalance, isReplaySlippage, readReplayTradingDefaults, saveReplayTradingDefaults } from '../replay/trading-defaults'
+import { PREFERENCES_RESTORED } from '../storage/preference-events'
 import { cTraderLeverage, type CTraderTradingTerms } from '../simulation/ctrader-trading'
 import { OKX_SIMULATION_TAKER_FEE, okxMaximumLeverage, type ReplayTradingTerms as TradingTerms } from '../simulation/okx-trading'
 import { cmeContractMultiplier, defaultCmeFeePerContractSide, isCmeFeePerContractSide } from '../simulation/cme-fees'
@@ -40,6 +42,13 @@ interface ReplayControlsProps {
 
 const HOLD_TO_PLAY_MS = 450
 const TICK_SPEED_STOPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000]
+
+interface ReplaySetupDraft {
+  initialBalance?: string
+  slippageRate?: string
+  leverage?: string | null
+  cmeFee?: string
+}
 
 function TickSpeedControl({ speed, onChange, disabled }: { speed: number; onChange(speed: number): void; disabled: boolean }) {
   const marks = useId()
@@ -187,12 +196,9 @@ export function ReplayControls({
   onManageSessions,
 }: ReplayControlsProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [initialBalance, setInitialBalance] = useState(
-    DEFAULT_TRADING_CONFIG.initialBalance,
-  )
-  const [slippageRate, setSlippageRate] = useState('0')
-  const [cmeFeeDraft, setCmeFeeDraft] = useState('')
-  const [leverageDraft, setLeverageDraft] = useState<string | null>(null)
+  const [tradingDefaults, setTradingDefaults] = useState(() => readReplayTradingDefaults() ?? DEFAULT_REPLAY_TRADING_DEFAULTS)
+  const [setupDraft, setSetupDraft] = useState<ReplaySetupDraft>({})
+  const [setupError, setSetupError] = useState('')
   const [activeLeverage, setActiveLeverage] = useState<string | null>(null)
   const [activeSlippage, setActiveSlippage] = useState<string | null>(null)
   const [walletDraft, setWalletDraft] = useState<string | null>(null)
@@ -202,6 +208,11 @@ export function ReplayControls({
   const [viewportPlaying, setViewportPlaying] = useState(false)
   const [initialMode, setInitialMode] = useState<ReplayMode>(() => stepPeriod === 'tick' ? 'tick' : 'kline')
   const ticker = selection.symbol.ticker
+  const sourceDefaults = tradingDefaults.sources[priceSource]
+  const savedLeverage = sourceDefaults.leverageOverrides.find(entry => entry.symbol === ticker)?.value
+  const initialBalance = setupDraft.initialBalance ?? sourceDefaults.initialBalance
+  const slippageRate = setupDraft.slippageRate ?? sourceDefaults.slippageRate
+  const cmeFee = setupDraft.cmeFee ?? tradingDefaults.cmeFeeOverrides.find(entry => entry.symbol === ticker)?.value ?? ''
   const session = replay.session
   const playbackMode = session === null ? (replay.supportsTicks ? initialMode : 'kline') : replay.mode
   const tickMode = playbackMode === 'tick'
@@ -224,23 +235,25 @@ export function ReplayControls({
   const defaultCmeMultiplier = cme ? cmeContractMultiplier(ticker) : undefined
   const defaultCmeFee = cme ? defaultCmeFeePerContractSide(ticker) : null
   const needsCmeFee = cme && defaultCmeFee === null
-  const validCmeFee = !needsCmeFee || cmeFeeDraft === '' || isCmeFeePerContractSide(cmeFeeDraft)
+  const validCmeFee = !needsCmeFee || cmeFee === '' || isCmeFeePerContractSide(cmeFee)
   const okx = displayedTerms && 'tickSize' in displayedTerms ? displayedTerms : undefined
   const minimumLeverage = session !== null && !config?.ctrader && state ? minimumContractLeverage(state) : 1
   const sourceMaximum = displayedTerms ? ('tickSize' in displayedTerms ? okxMaximumLeverage(displayedTerms) : cTraderLeverage(displayedTerms)) : undefined
   const defaultLeverage = okx ? Math.min(DEFAULT_TRADING_CONFIG.leverage, okxMaximumLeverage(okx))
     : priceSource === 'databento-cme' ? DEFAULT_TRADING_CONFIG.leverage : sourceMaximum
   const maximumLeverage = session === null && priceSource !== 'databento-cme' ? sourceMaximum : sourceMaximum ?? MAX_ADJUSTABLE_LEVERAGE
-  const leverageText = session === null ? leverageDraft ?? (defaultLeverage?.toString() ?? '')
+  const setupLeverage = setupDraft.leverage === undefined ? savedLeverage?.toString() : setupDraft.leverage
+  const leverageText = session === null ? setupLeverage ?? (defaultLeverage?.toString() ?? '')
     : activeLeverage ?? (config?.leverage.toString() ?? '')
   const slippageText = session === null ? slippageRate : activeSlippage ?? config?.slippageRate ?? '0'
   const leverage = Number(leverageText)
-  const slippage = Number(slippageText)
-  const validLeverage = (session === null && leverageDraft === null) || leverage === config?.leverage ||
-    (Number.isInteger(leverage) && leverage >= minimumLeverage && (maximumLeverage === undefined || leverage <= maximumLeverage))
-  const validSlippage = slippageText === config?.slippageRate || (slippageText !== '' && slippage >= 0 && slippage < 1)
-  const balance = Number(initialBalance)
-  const validCreation = chartStartTime !== null && validLeverage && validSlippage && validCmeFee && Number.isFinite(balance) && balance > 0
+  const validLeverage = (session === null && setupDraft.leverage == null) || leverage === config?.leverage ||
+    (isReplayDefaultLeverage(priceSource, leverage) && leverage >= minimumLeverage && (maximumLeverage === undefined || leverage <= maximumLeverage))
+  const validSlippage = slippageText === config?.slippageRate || isReplaySlippage(slippageText)
+  const validSetup = validLeverage && validSlippage && validCmeFee && isReplayInitialBalance(initialBalance)
+  const validCreation = chartStartTime !== null && validSetup
+  const limitedSavedLeverage = session === null && setupDraft.leverage === undefined && savedLeverage !== undefined &&
+    maximumLeverage !== undefined && savedLeverage > maximumLeverage ? maximumLeverage : undefined
   const walletBalance = Number(walletDraft)
   const validWalletBalance = walletDraft !== null && walletDraft !== '' && Number.isFinite(walletBalance) && walletBalance >= 0
 
@@ -258,8 +271,19 @@ export function ReplayControls({
   }, [cme, settingsOpen, session?.id, ticker, chartStartTime, market])
 
 
-  useEffect(() => setLeverageDraft(null), [ticker])
-  useEffect(() => setCmeFeeDraft(''), [ticker, session?.id])
+  useEffect(() => {
+    const restore = () => {
+      const restored = readReplayTradingDefaults() ?? DEFAULT_REPLAY_TRADING_DEFAULTS
+      if (JSON.stringify(restored) === JSON.stringify(tradingDefaults)) return
+      setTradingDefaults(restored)
+      setSetupDraft({})
+      setSetupError('')
+    }
+    window.addEventListener(PREFERENCES_RESTORED, restore)
+    return () => window.removeEventListener(PREFERENCES_RESTORED, restore)
+  }, [tradingDefaults])
+
+  useEffect(() => { setSetupDraft({}); setSetupError('') }, [ticker, session?.id])
   useEffect(() => setSettingsOpen(false), [session?.id])
 
   function openSettings(): void {
@@ -267,19 +291,44 @@ export function ReplayControls({
     setActiveLeverage(null)
     setActiveSlippage(null)
     setWalletDraft(null)
+    setSetupError('')
     setSettingsOpen(true)
   }
 
+  function closeSetup(): void {
+    setSetupDraft({})
+    setSetupError('')
+    setSettingsOpen(false)
+  }
+
+  function saveSetup(): boolean {
+    if (!validSetup) return false
+    const { leverage: draftLeverage, cmeFee: draftFee, ...amounts } = setupDraft
+    const update = {
+      ...amounts,
+      ...(draftLeverage === undefined ? {} : { leverage: draftLeverage === null ? null : Number(draftLeverage) }),
+      ...(needsCmeFee && draftFee !== undefined ? { cmeFee: draftFee === '' ? null : draftFee } : {}),
+    }
+    try {
+      if (Object.keys(update).length) setTradingDefaults(saveReplayTradingDefaults(priceSource, ticker, update))
+      return true
+    } catch (error) {
+      setSetupError(error instanceof Error ? error.message : '无法保存回放设置')
+      return false
+    }
+  }
+
   function createSession(): void {
-    if (!validCreation || chartStartTime === null) return
+    if (!validCreation || chartStartTime === null || !saveSetup()) return
     pauseViewport()
     void replay.createSession({
       symbol: selection.symbol, period: selection.period, startTime: chartStartTime,
       initialBalance, slippageRate, playbackMode,
-      ...(leverageDraft === null ? {} : { leverage }),
-      ...(needsCmeFee && cmeFeeDraft !== '' && { cmeFeePerContractSide: cmeFeeDraft }),
+      ...(typeof setupDraft.leverage === 'string' ? { leverage } :
+        setupDraft.leverage === undefined && savedLeverage !== undefined ? { preferredLeverage: savedLeverage } : {}),
+      ...(needsCmeFee && cmeFee !== '' && { cmeFeePerContractSide: cmeFee }),
     })
-    setSettingsOpen(false)
+    closeSetup()
   }
 
   async function applyOrderSettings(): Promise<void> {
@@ -302,18 +351,28 @@ export function ReplayControls({
       <label className="panel-field">模拟杠杆（×）
         <input aria-label="杠杆倍率（×）" type="number" inputMode="numeric" step="1" min={minimumLeverage}
           max={maximumLeverage} value={leverageText}
+          aria-invalid={!validLeverage}
           placeholder={session === null ? '按账户和品种规格' : undefined}
-          onChange={event => (session === null ? setLeverageDraft : setActiveLeverage)(event.target.value)} />
+          onChange={event => {
+            const value = event.target.value
+            if (session === null) setSetupDraft(current => ({ ...current, leverage: value }))
+            else setActiveLeverage(value)
+          }} />
       </label>
-      {defaultLeverage !== undefined && <button type="button" onClick={() => {
-        if (session === null) setLeverageDraft(null)
+      {(defaultLeverage !== undefined || (session === null && setupLeverage != null)) && <button type="button" onClick={() => {
+        if (session === null) setSetupDraft(current => ({ ...current, leverage: null }))
         else setActiveLeverage(String(defaultLeverage))
       }}>使用默认杠杆</button>}
     </div>
     {defaultLeverage !== undefined && <p className="muted-text">默认 {defaultLeverage}×。调整后按所选倍率和品种档位计算新增保证金。</p>}
+    {limitedSavedLeverage !== undefined && <p className="muted-text">保存的杠杆超过当前规格，新会话将使用 {limitedSavedLeverage}×。</p>}
     <label className="panel-field">额外模拟滑点率
       <input type="number" inputMode="decimal" min="0" step="any" aria-label="额外模拟滑点率" value={slippageText}
-        onChange={event => (session === null ? setSlippageRate : setActiveSlippage)(event.target.value)} />
+        aria-invalid={!validSlippage} onChange={event => {
+          const value = event.target.value
+          if (session === null) setSetupDraft(current => ({ ...current, slippageRate: value }))
+          else setActiveSlippage(value)
+        }} />
     </label>
     <p className="muted-text">滑点率需小于 1，0.001 表示 0.1%。</p>
   </>
@@ -369,14 +428,18 @@ export function ReplayControls({
       <button type="button" disabled={interactionLocked || !validCreation} onClick={createSession}>{replay.busy ? '准备中…' : '创建回放'}</button>
       {replay.busy && replay.preparationStatus && <span className="replay-preparation" role="status">{replay.preparationStatus}</span>}
       {!settingsOpen && replay.error && <span className="replay-error" role="alert">{replay.error}</span>}
-      <WorkspaceDialog open={settingsOpen} title="回放会话设置" onClose={() => setSettingsOpen(false)}>
+      <WorkspaceDialog open={settingsOpen} title="回放会话设置" onClose={closeSetup}>
         <p className="muted-text">{selection.symbol.ticker} · {selection.period.text} · 起点：{startLabel}</p>
         <label className="panel-field">
           初始资金{cme ? '（USD）' : terms ? '（' + terms.accountCurrency + '）' : ''}
           <input
             aria-label="初始资金"
             min="0"
-            onChange={(event) => setInitialBalance(event.target.value)}
+            aria-invalid={!isReplayInitialBalance(initialBalance)}
+            onChange={event => {
+              const value = event.target.value
+              setSetupDraft(current => ({ ...current, initialBalance: value }))
+            }}
             step="100"
             type="number"
             value={initialBalance}
@@ -389,14 +452,18 @@ export function ReplayControls({
         {cme ? defaultCmeFee !== null
           ? <p className="muted-text">NinjaTrader Free 总手续费 {defaultCmeFee} USD / 张 / 单边</p>
           : <label className="panel-field">单边手续费（USD / 张）
-              <input aria-label="单边手续费（USD / 张）" type="number" inputMode="decimal" min="0" step="any" value={cmeFeeDraft}
-                aria-invalid={!validCmeFee} onChange={event => setCmeFeeDraft(event.target.value)} />
+              <input aria-label="单边手续费（USD / 张）" type="number" inputMode="decimal" min="0" step="any" value={cmeFee}
+                aria-invalid={!validCmeFee} onChange={event => {
+                  const value = event.target.value
+                  setSetupDraft(current => ({ ...current, cmeFee: value }))
+                }} />
               <span className="muted-text">请填写券商的每张总手续费。留空仅回放行情。</span>
             </label>
           : <ReplayTradingTerms terms={terms ?? undefined} source={priceSource}
             waiting={termsError || (chartStartTime === null ? '请先在图表上选定回放起点。' : '正在读取账户和品种规格…')} />}
         {replay.error && <span className="replay-error" role="alert">{replay.error}</span>}
-        <div className="button-row"><button type="button" onClick={() => setSettingsOpen(false)}>应用设置</button><button type="button" disabled={interactionLocked || !validCreation} onClick={createSession}>开始历史回放</button></div>
+        {setupError && <span className="replay-error" role="alert">{setupError}</span>}
+        <div className="button-row"><button type="button" disabled={!validSetup} onClick={() => { if (saveSetup()) closeSetup() }}>应用设置</button><button type="button" disabled={interactionLocked || !validCreation} onClick={createSession}>开始历史回放</button></div>
       </WorkspaceDialog>
     </section>
   }

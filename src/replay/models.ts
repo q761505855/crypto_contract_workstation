@@ -107,6 +107,8 @@ export interface CreateReplaySessionInput {
   tradingConfig?: ReplayTradingConfig
   initialBalance?: string
   leverage?: number
+  /** Saved new-session preference, limited by the contract available at creation. */
+  preferredLeverage?: number
   slippageRate?: string
   cmeFeePerContractSide?: string
 }

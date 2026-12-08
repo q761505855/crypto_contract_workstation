@@ -64,6 +64,19 @@ function stores(saved?: ReplaySession) {
 }
 
 describe('cTrader replay', () => {
+  it('uses the actual contract cap for saved leverage while validating an explicit new entry', async () => {
+    const market = service([mondayFirst])
+    const replaySessions = stores()
+    const { result } = renderHook(() => useCTraderReplayController({ service: market, replaySessions }, '1m'))
+    await waitFor(() => expect(result.current.busy).toBe(false))
+    const input = { symbol, period: m1, startTime: monday, endTime: monday + hour }
+    await act(() => result.current.createSession({ ...input, leverage: 600 }))
+    expect(result.current.session).toBeNull()
+    expect(result.current.error).toContain('500×')
+    await act(() => result.current.createSession({ ...input, preferredLeverage: 600 }))
+    expect(result.current.session?.tradingConfig.leverage).toBe(500)
+  })
+
   it('finds local days for a legacy session, saves the selection, and reports missing saved archives without replacing it', async () => {
     const day = '2026-01-12'
     let selected: readonly string[] = [day]

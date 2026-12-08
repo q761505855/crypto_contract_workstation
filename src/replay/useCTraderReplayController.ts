@@ -320,15 +320,16 @@ export function useCTraderReplayController(
       const candle = await history.find(input.symbol.ticker, input.period.text, input.startTime, endTime, 1, signal)
       if (candle === undefined) throw new Error('所选区间没有已收盘的 K 线，请将图表移到更早的时间。')
       const terms = source === 'databento-cme' ? undefined : await service.getReplayTradingTerms(input.symbol.ticker, candle.openTime, signal)
+      const preferred = input.preferredLeverage
       const economics = !terms ? {
-        leverage: input.leverage ?? DEFAULT_TRADING_CONFIG.leverage,
+        leverage: input.leverage ?? preferred ?? DEFAULT_TRADING_CONFIG.leverage,
         feeRate: '0', maintenanceMarginRate: '0', liquidationFeeRate: '0',
       } : 'tickSize' in terms ? {
-        leverage: input.leverage ?? Math.min(DEFAULT_TRADING_CONFIG.leverage, okxMaximumLeverage(terms)),
+        leverage: input.leverage ?? Math.min(preferred ?? DEFAULT_TRADING_CONFIG.leverage, okxMaximumLeverage(terms)),
         feeRate: OKX_SIMULATION_TAKER_FEE, maintenanceMarginRate: terms.tiers[0].maintenanceMarginRate,
         liquidationFeeRate: OKX_SIMULATION_TAKER_FEE, okx: terms,
       } : {
-        leverage: input.leverage ?? cTraderLeverage(terms),
+        leverage: input.leverage ?? Math.min(preferred ?? cTraderLeverage(terms), cTraderLeverage(terms)),
         feeRate: '0', maintenanceMarginRate: '0', liquidationFeeRate: '0', ctrader: terms,
       }
       const multiplier = source === 'databento-cme' ? cmeContractMultiplier(input.symbol.ticker) : undefined

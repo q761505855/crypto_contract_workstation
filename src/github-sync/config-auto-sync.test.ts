@@ -5,6 +5,7 @@ import { saveChartIndicatorPreferences } from '../chart/indicator-preferences'
 import { orderFlowSettings } from '../chart/order-flow-preferences'
 import { savePinnedPeriods } from '../chart/period-preferences'
 import { readPriceSource, savePriceSource } from '../market-data/price-source-preferences'
+import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../replay/trading-defaults'
 import { CONFIG_BASELINE_KEY } from './config-auto-sync'
 import { CONFIG_PENDING_KEY, PREFERENCES_RESTORED } from '../storage/preference-events'
 import { ConfigAutoSync, mergeConfig } from './config-auto-sync'
@@ -69,6 +70,21 @@ describe('automatic configuration sync', () => {
     const remote = { ...before, candleUpColor: '#0088ff80' }
     expect(mergeConfig(before, local, remote)).toEqual({ preferences: local, conflicts: ['candleUpColor'] })
     expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
+  })
+  it('merges different replay defaults from a legacy baseline and reports conflicting edits', () => {
+    const defaults = DEFAULT_REPLAY_TRADING_DEFAULTS
+    const local = structuredClone(defaults)
+    local.sources.ctrader.initialBalance = '24000'
+    const remote = structuredClone(defaults)
+    remote.sources.ctrader.slippageRate = '0.02'
+    const merged = mergeConfig(base, { ...base, replayTradingDefaults: local }, { ...base, replayTradingDefaults: remote })
+    expect(merged.conflicts).toEqual([])
+    expect(merged.preferences.replayTradingDefaults?.sources.ctrader).toEqual({
+      initialBalance: '24000', slippageRate: '0.02', leverageOverrides: [],
+    })
+    remote.sources.ctrader.initialBalance = '18000'
+    expect(mergeConfig(base, { ...base, replayTradingDefaults: local }, { ...base, replayTradingDefaults: remote }).conflicts)
+      .toEqual(['replayTradingDefaults.sources.ctrader.initialBalance'])
   })
   it('keeps each captured window size together when both devices edit it', () => {
     const before = { ...base, chartWindowSize: { width: 1100, height: 760 } }

@@ -366,7 +366,7 @@ export class GitHubSyncService {
       const value = parseJson(file.bytes, entry.path) as Record<string, unknown> | null
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) throw new Error(`${entry.path} 格式无效`)
       if (entry.path === 'config/favorites.json') preferences.favoriteSymbols = value.favoriteSymbols
-      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'showTradeOverlays', 'chartWindowSize']) {
+      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'replayTradingDefaults', 'showTradeOverlays', 'chartWindowSize']) {
         if (value[key] !== undefined) preferences[key] = value[key]
       }
     }
@@ -770,6 +770,7 @@ export class GitHubSyncService {
           candleTransparency?: unknown
           showCandleHoverDetails?: unknown
           replayStepPeriod?: unknown
+          replayTradingDefaults?: unknown
           showTradeOverlays?: unknown
           chartWindowSize?: unknown
         }
@@ -797,6 +798,9 @@ export class GitHubSyncService {
         }
         if (value.replayStepPeriod !== undefined) {
           preferences.replayStepPeriod = value.replayStepPeriod as BackupPreferences['replayStepPeriod']
+        }
+        if (value.replayTradingDefaults !== undefined) {
+          preferences.replayTradingDefaults = value.replayTradingDefaults as BackupPreferences['replayTradingDefaults']
         }
         if (value.showTradeOverlays !== undefined) {
           preferences.showTradeOverlays = value.showTradeOverlays as BackupPreferences['showTradeOverlays']

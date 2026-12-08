@@ -16,6 +16,7 @@ import type { MarketCandle, MarketSymbol } from '../market-data/models'
 import { DATABENTO_SYMBOL_STORAGE_KEY, OKX_SYMBOL_STORAGE_KEY, SELECTED_SYMBOL_STORAGE_KEY } from '../market-data/symbol-preferences'
 import { PRICE_SOURCE_KEY, readPriceSource } from '../market-data/price-source-preferences'
 import type { ReplaySession } from '../replay/models'
+import { readReplayTradingDefaults, saveReplayTradingDefaults } from '../replay/trading-defaults'
 import { SimulationEngine } from '../simulation/simulation-engine'
 import { OKX_SIMULATION_TAKER_FEE, type OkxTradingTerms } from '../simulation/okx-trading'
 import { IndexedDbMarketDataStore, openWorkstationDatabase } from './market-data-store'
@@ -39,6 +40,38 @@ class MemoryPreferences implements Pick<Storage, 'getItem' | 'setItem'> {
     this.values.set(key, value)
   }
 }
+
+it('round-trips replay trading defaults in both JSON archives and preserves them when legacy archives omit the group', async () => {
+  const local = new MemoryPreferences()
+  const targetStorage = new MemoryPreferences()
+  const source = new WorkstationBackupService(`trading-defaults-${crypto.randomUUID()}`, local)
+  const target = new WorkstationBackupService(`trading-defaults-${crypto.randomUUID()}`, targetStorage)
+  const legacy = await source.exportAll()
+  expect(legacy.data.preferences?.replayTradingDefaults).toBeUndefined()
+
+  saveReplayTradingDefaults('ctrader', 'EURUSD', { initialBalance: '80000.25', leverage: 200 }, local)
+  const saved = saveReplayTradingDefaults('databento-cme', 'CB.FUT', { cmeFee: '0', slippageRate: '0' }, local)
+  for (const archive of [await source.exportPreferences(), await source.exportAll()]) {
+    expect(archive.data.preferences?.replayTradingDefaults).toEqual(saved)
+    await target.import(archive)
+    expect((await target.exportPreferences()).data.preferences).toEqual(archive.data.preferences)
+  }
+  await target.import(legacy)
+  expect(readReplayTradingDefaults(targetStorage)).toEqual(saved)
+
+  const cleared = saveReplayTradingDefaults('databento-cme', 'CB.FUT', { cmeFee: null }, local)
+  await target.import(await source.exportPreferences())
+  expect(readReplayTradingDefaults(targetStorage)).toEqual(cleared)
+  expect(cleared.cmeFeeOverrides).toEqual([])
+
+  const invalid = await source.exportAll()
+  invalid.data.symbols = [symbol()]
+  invalid.data.preferences!.binanceRestBaseUrl = 'https://changed.test'
+  invalid.data.preferences!.replayTradingDefaults!.sources.ctrader.slippageRate = '1'
+  const before = (await target.exportAll()).data
+  await expect(target.import(invalid)).rejects.toThrow('slippageRate')
+  expect((await target.exportAll()).data).toEqual(before)
+})
 
 it('round-trips candle hover visibility and rejects malformed saved settings before any write', async () => {
   const key = SHOW_CANDLE_HOVER_DETAILS_KEY
