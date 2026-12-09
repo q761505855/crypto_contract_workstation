@@ -4,6 +4,9 @@ import type { CloudReplaySession, ReplayCloudStorage } from '../github-sync/repl
 import { isLocalPriceSource, isPriceSource, priceSourceLabel, type PriceSource } from '../market-data/price-source-preferences'
 import { REPLAY_NAME_LIMIT, REPLAY_NOTES_LIMIT, sessionPlaybackMode, type ReplaySession } from '../replay/models'
 import type { useCTraderReplayController } from '../replay/useCTraderReplayController'
+import type { SimulationState } from '../simulation/models'
+import type { SimulationStateStore } from '../storage/simulation-state-store'
+import { ReplaySessionAnalysis } from './ReplaySessionAnalysis'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import './replay-session-manager.css'
 
@@ -131,10 +134,13 @@ function ReplayCloudControls({ cloud, selected, replay, busy, run, onRestored }:
   </section>
 }
 
-export function ReplaySessionManager({ replay, source, cloud, onClose, onLoaded, onOpenLocalData }: {
+export function ReplaySessionManager({ replay, source, cloud, simulationStore, activeSimulation, simulationBusy, onClose, onLoaded, onOpenLocalData }: {
   replay: SessionActions
   source: PriceSource
   cloud?: ReplayCloudStorage
+  simulationStore: Pick<SimulationStateStore, 'load'>
+  activeSimulation: SimulationState | null
+  simulationBusy: boolean
   onClose(): void
   onLoaded(): void
   onOpenLocalData?: () => void
@@ -144,29 +150,65 @@ export function ReplaySessionManager({ replay, source, cloud, onClose, onLoaded,
   const [cloudBusy, setCloudBusy] = useState(false)
   const [cloudError, setCloudError] = useState('')
   const [cloudNotice, setCloudNotice] = useState('')
-  const term = query.trim().toLocaleLowerCase()
-  const sessions = replay.sessions.filter(session => [titleOf(session), session.symbol.ticker, sourceName(session), session.notes]
-    .some(value => value?.toLocaleLowerCase().includes(term)))
-  const selected = sessions.find(session => session.id === selectedId) ?? sessions[0]
-  return <WorkspaceDialog open title="会话管理" className="replay-session-manager" closeDisabled={replay.busy || cloudBusy} onClose={onClose}>
+  const [analysisOpen, setAnalysisOpen] = useState(false)
+  const [analysisBusy, setAnalysisBusy] = useState(false)
+  const [analysisQuery, setAnalysisQuery] = useState('')
+  const [analysisIds, setAnalysisIds] = useState(new Set<string>())
+  const busy = replay.busy || cloudBusy || analysisBusy
+  const matchingSessions = (search: string) => {
+    const term = search.trim().toLocaleLowerCase()
+    return replay.sessions.filter(session => [titleOf(session), session.symbol.ticker, sourceName(session), session.notes]
+      .some(value => value?.toLocaleLowerCase().includes(term)))
+  }
+  const detailSessions = matchingSessions(query)
+  const sessions = analysisOpen ? matchingSessions(analysisQuery) : detailSessions
+  const selected = detailSessions.find(session => session.id === selectedId) ?? detailSessions[0]
+  const visibleQuery = analysisOpen ? analysisQuery : query
+  const analysisSessions = replay.sessions.filter(session => analysisIds.has(session.id))
+  const allVisibleSelected = sessions.length > 0 && sessions.every(session => analysisIds.has(session.id))
+  const toggleSessions = (ids: readonly string[], checked: boolean) => setAnalysisIds(previous => {
+    const next = new Set(previous)
+    for (const id of ids) {
+      if (checked) next.add(id)
+      else next.delete(id)
+    }
+    return next
+  })
+  return <WorkspaceDialog open title="会话管理" className={`replay-session-manager${analysisOpen ? ' replay-session-analysis-mode' : ''}`} closeDisabled={busy} onClose={onClose}>
+    <div className="replay-session-toolbar">
+      <button type="button" disabled={busy} onClick={() => setAnalysisOpen(open => !open)}>{analysisOpen ? '返回会话详情' : '会话分析'}</button>
+    </div>
     <div className="replay-session-layout">
       <section className="replay-session-list" aria-label="会话列表">
-        <label>搜索会话<input type="search" value={query} disabled={replay.busy || cloudBusy} placeholder="名称、品种或备注"
-          onChange={event => setQuery(event.target.value)} /></label>
+        <label>搜索会话<input type="search" value={visibleQuery} disabled={busy} placeholder="名称、品种或备注"
+          onChange={event => (analysisOpen ? setAnalysisQuery : setQuery)(event.target.value)} /></label>
+        {analysisOpen && <div className="button-row replay-analysis-selection">
+          <button type="button" disabled={busy || !sessions.length}
+            onClick={() => toggleSessions(sessions.map(session => session.id), !allVisibleSelected)}>{allVisibleSelected ? '取消勾选可见会话' : '勾选可见会话'}</button>
+          <button type="button" disabled={busy || !analysisSessions.length} onClick={() => setAnalysisIds(new Set())}>清空</button>
+        </div>}
         {sessions.length ? <ul>{sessions.map(session => <li key={session.id}>
-          <button type="button" aria-pressed={session.id === selected?.id} disabled={replay.busy || cloudBusy} onClick={() => {
+          {analysisOpen ? <label className="replay-analysis-session">
+            <input type="checkbox" checked={analysisIds.has(session.id)} disabled={busy}
+              onChange={event => toggleSessions([session.id], event.target.checked)} />
+            <span><strong>{titleOf(session)}</strong><small>{sourceName(session)} · {session.symbol.ticker}{session.hasTrades && ' · 有成交'}</small></span>
+          </label> : <button type="button" aria-pressed={session.id === selected?.id} disabled={busy} onClick={() => {
             setSelectedId(session.id)
             replay.clearError()
           }}>
             <strong>{titleOf(session)}</strong>
             <span>{sourceName(session)} · {session.symbol.ticker}</span>
-          </button>
-        </li>)}</ul> : <p className="muted-text">{replay.busy ? '正在读取会话…' : term ? '没有匹配的会话。' : '暂无回放会话。'}</p>}
+          </button>}
+        </li>)}</ul> : <p className="muted-text">{replay.busy ? '正在读取会话…' : visibleQuery.trim() ? '没有匹配的会话。' : '暂无回放会话。'}</p>}
       </section>
-      {selected && <SessionDetails key={JSON.stringify([selected.id, selected.name, selected.notes])} session={selected} replay={replay} source={source} cloudBusy={cloudBusy}
-        onLoaded={onLoaded} onOpenLocalData={onOpenLocalData} />}
+      {analysisOpen && <ReplaySessionAnalysis key={JSON.stringify(analysisSessions.map(session => session.id).sort())}
+        selected={analysisSessions} titleOf={titleOf} store={simulationStore} activeState={activeSimulation}
+        busy={busy || simulationBusy} analyzing={analysisBusy} onBusyChange={setAnalysisBusy} />}
+      {selected && <div hidden={analysisOpen} className="replay-session-detail-view"><SessionDetails
+        key={JSON.stringify([selected.id, selected.name, selected.notes])} session={selected} replay={replay} source={source} cloudBusy={cloudBusy}
+        onLoaded={onLoaded} onOpenLocalData={onOpenLocalData} /></div>}
     </div>
-    {cloud && <ReplayCloudControls cloud={cloud} replay={replay} selected={selected} busy={replay.busy || cloudBusy}
+    {cloud && <div hidden={analysisOpen}><ReplayCloudControls cloud={cloud} replay={replay} selected={selected} busy={busy}
       run={work => {
         setCloudBusy(true)
         setCloudError('')
@@ -177,7 +219,7 @@ export function ReplaySessionManager({ replay, source, cloud, onClose, onLoaded,
         setSelectedId(id)
         setQuery('')
         setCloudNotice('会话已恢复，可从本机会话列表加载。')
-      }} />}
+      }} /></div>}
     {cloudBusy && <p role="status">正在处理云端会话…</p>}
     {cloudNotice && <p role="status">{cloudNotice}</p>}
     {cloudError && <p className="panel-error" role="alert">{cloudError}</p>}

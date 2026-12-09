@@ -12,7 +12,14 @@ function Money({ value, currency, signed = false }: { value: string | null; curr
   return <>{signed && Number(value) > 0 ? '+' : ''}{displayAmount(value)} {currency && <small>{currency}</small>}</>
 }
 
-function BalanceChart({ points, currency }: { points: readonly BalancePoint[]; currency: string }) {
+export function BalanceChart({ points, currency, balanceLabel = '钱包余额', orderLabel = '按入账顺序',
+  note = '余额计入已实现盈亏、费用及隔夜调整。' }: {
+  points: readonly BalancePoint[]
+  currency: string
+  balanceLabel?: string
+  orderLabel?: string
+  note?: string
+}) {
   const [mode, setMode] = useState<'balance' | 'drawdown'>('balance')
   const [picked, setPicked] = useState<number | null>(null)
   const fill = useId()
@@ -33,7 +40,7 @@ function BalanceChart({ points, currency }: { points: readonly BalancePoint[]; c
   }, [points, mode, last])
   const format = (value: number) => mode === 'drawdown' ? chartPercent.format(value) : displayAmount(value, digits)
   const time = formatDisplayTime(points[index].timestamp, undefined, 'second')
-  const label = mode === 'balance' ? '钱包余额' : '回撤'
+  const label = mode === 'balance' ? balanceLabel : '回撤'
   const selectedValue = `${format(values[index])}${mode === 'balance' && currency ? ` ${currency}` : ''}`
   const select = (next: number) => setPicked(Math.max(0, Math.min(last, next)))
 
@@ -46,7 +53,7 @@ function BalanceChart({ points, currency }: { points: readonly BalancePoint[]; c
     <header className="review-card-heading">
       <h3 id={heading}>资金曲线</h3>
       <div className="review-series" role="group" aria-label="曲线显示">
-        <button type="button" aria-pressed={mode === 'balance'} onClick={() => setMode('balance')}>钱包余额</button>
+        <button type="button" aria-pressed={mode === 'balance'} onClick={() => setMode('balance')}>{balanceLabel}</button>
         <button type="button" aria-pressed={mode === 'drawdown'} onClick={() => setMode('drawdown')}>回撤</button>
       </div>
     </header>
@@ -82,9 +89,9 @@ function BalanceChart({ points, currency }: { points: readonly BalancePoint[]; c
           <span className="review-chart-dot" style={{ left: `${x(index)}%`, top: `${y(values[index])}%` }} aria-hidden="true" />
         </div>
       </div>
-      <div className="review-chart-endpoints" aria-hidden="true"><span>初始</span><span>按入账顺序</span><span>最新</span></div>
+      <div className="review-chart-endpoints" aria-hidden="true"><span>初始</span><span>{orderLabel}</span><span>最新</span></div>
     </>}
-    <p className="review-note">余额计入已实现盈亏、费用及隔夜调整。</p>
+    {note && <p className="review-note">{note}</p>}
   </section>
 }
 

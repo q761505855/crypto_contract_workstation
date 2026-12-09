@@ -1,23 +1,14 @@
 import Decimal from 'decimal.js'
 import type { PositionSide, SimulationLedgerEntry, SimulationTrade } from './models'
 
-export function summarizeClosedPositions(trades: readonly SimulationTrade[]) {
+export function closedPositionPnl(trades: readonly SimulationTrade[]): Decimal[] {
   const active = new Map<PositionSide, { quantity: Decimal; netPnl: Decimal }>()
-  const zero = new Decimal(0)
-  let winTotal = zero
-  let lossTotal = zero
-  let largestWin: Decimal | null = null
-  let largestLoss: Decimal | null = null
-  let wins = 0
-  let losses = 0
-  let breakevens = 0
-  let liquidations = 0
+  const outcomes: Decimal[] = []
 
   for (const trade of trades) {
     const { action, positionSide } = trade
     const quantity = new Decimal(trade.quantity)
     const netPnl = new Decimal(trade.realizedPnl).minus(trade.fee).minus(trade.liquidationFee)
-    if (action === 'liquidation') liquidations += 1
     if (action === 'open') {
       active.set(positionSide, { quantity, netPnl })
       continue
@@ -30,15 +21,28 @@ export function summarizeClosedPositions(trades: readonly SimulationTrade[]) {
     if (position.quantity.gt(0)) continue
 
     active.delete(positionSide)
-    if (!position.quantity.isZero()) continue
-    if (position.netPnl.gt(0)) {
+    if (position.quantity.isZero()) outcomes.push(position.netPnl)
+  }
+  return outcomes
+}
+
+export function summarizePositionPnl(outcomes: readonly Decimal[]) {
+  let winTotal = new Decimal(0)
+  let lossTotal = new Decimal(0)
+  let largestWin: Decimal | null = null
+  let largestLoss: Decimal | null = null
+  let wins = 0
+  let losses = 0
+  let breakevens = 0
+  for (const pnl of outcomes) {
+    if (pnl.gt(0)) {
       wins += 1
-      winTotal = winTotal.plus(position.netPnl)
-      largestWin = Decimal.max(largestWin ?? zero, position.netPnl)
-    } else if (position.netPnl.lt(0)) {
+      winTotal = winTotal.plus(pnl)
+      largestWin = Decimal.max(largestWin ?? pnl, pnl)
+    } else if (pnl.lt(0)) {
       losses += 1
-      lossTotal = lossTotal.plus(position.netPnl)
-      largestLoss = Decimal.min(largestLoss ?? zero, position.netPnl)
+      lossTotal = lossTotal.plus(pnl)
+      largestLoss = Decimal.min(largestLoss ?? pnl, pnl)
     } else {
       breakevens += 1
     }
@@ -51,14 +55,18 @@ export function summarizeClosedPositions(trades: readonly SimulationTrade[]) {
     wins,
     losses,
     breakevens,
-    liquidations,
     winRate: wins + losses ? new Decimal(wins).div(wins + losses).toString() : null,
     payoffRatio: averageWin && averageLoss ? averageWin.div(averageLoss.abs()).toString() : null,
+    profitFactor: losses ? winTotal.div(lossTotal.abs()).toString() : wins ? 'Infinity' : null,
     averageWin: averageWin?.toString() ?? null,
     averageLoss: averageLoss?.toString() ?? null,
     largestWin: largestWin?.toString() ?? null,
     largestLoss: largestLoss?.toString() ?? null,
   }
+}
+
+export function summarizeClosedPositions(trades: readonly SimulationTrade[]) {
+  return { ...summarizePositionPnl(closedPositionPnl(trades)), liquidations: trades.filter(trade => trade.action === 'liquidation').length }
 }
 
 export interface BalancePoint {

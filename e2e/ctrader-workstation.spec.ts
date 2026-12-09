@@ -3,12 +3,93 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { installViewportProbe } from './viewport-probe'
 import { DEFAULT_TRADE_MARKER_STYLE } from '../src/chart/trade-overlay-preferences'
+import { DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../src/chart/chart-config'
+import type { MarketCandle } from '../src/market-data/models'
+import { DEFAULT_TRADING_CONFIG, type ReplaySession } from '../src/replay/models'
+import { SimulationEngine } from '../src/simulation/simulation-engine'
 
 import { config, connectFixture } from './ctrader-fixture'
 import { mockCloudConnection } from './cloud-connection-fixture'
 import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../src/replay/trading-defaults'
 
 const minute = 60_000
+
+test('compares replay sessions with equal capital after restoring legacy records', async ({ page }) => {
+  const start = Date.UTC(2026, 10, 19, 14)
+  const currentTime = start + 86_400_000
+  const makeSession = (id: string, name: string, initialBalance: string): ReplaySession => ({
+    id, name, schemaVersion: 2, symbol: DEFAULT_SYMBOL, period: SUPPORTED_PERIODS[0],
+    startTime: start, currentTime, endTime: currentTime + minute, currentIndex: 1, candleCount: 2,
+    speed: 1, status: 'completed', active: false, hasTrades: true, createdAt: start, updatedAt: currentTime,
+    tradingConfig: { ...DEFAULT_TRADING_CONFIG, initialBalance, feeRate: '0', slippageRate: '0' },
+  })
+  const candle = (openTime: number, price: string): MarketCandle => ({
+    symbol: DEFAULT_SYMBOL.ticker, timeframe: '1m', openTime, closeTime: openTime + minute - 1,
+    open: price, high: price, low: price, close: price, volume: '1', quoteVolume: price, tradeCount: 1,
+    isClosed: true, source: 'binance',
+  })
+  const first = makeSession('winning', '等资金盈利会话', '1000')
+  const second = makeSession('losing', '等资金亏损会话', '4000')
+  const empty = { ...makeSession('empty', '等资金空白会话', '1000'), hasTrades: false }
+  const winner = SimulationEngine.create(first)
+  const loser = SimulationEngine.create(second)
+  winner.open('long', { quantity: '5' }, candle(start, '100'))
+  winner.closeAll('long', candle(start + minute, '120'))
+  loser.open('long', { quantity: '20' }, candle(start, '100'))
+  loser.closeAll('long', candle(currentTime, '90'))
+  const simulation = winner.snapshot()
+  const archive = {
+    fileType: 'crypto-contract-workstation-backup', schemaVersion: 1, kind: 'session', exportedAt: currentTime,
+    data: {
+      sessions: [first, second, empty],
+      simulations: [{ ...simulation, schemaVersion: 1, position: null, positions: undefined }, loser.snapshot()],
+    },
+  }
+
+  await connectFixture(page)
+  await page.goto('./')
+  await page.getByRole('button', { name: '工具', exact: true }).click()
+  await page.getByTestId('open-data-manager').click()
+  page.once('dialog', prompt => prompt.accept())
+  await page.getByTestId('import-backup-file').setInputFiles({
+    name: 'replays.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(archive)),
+  })
+  await expect(page.getByTestId('backup-status')).toContainText('3 个会话，2 个模拟账户')
+  await page.reload()
+  await page.getByTestId('replay-controls').getByRole('button', { name: '会话管理', exact: true }).click()
+  const manager = page.getByRole('dialog', { name: '会话管理' })
+  await manager.getByLabel('备注', { exact: true }).fill('分析后继续编辑')
+  await manager.getByRole('button', { name: '会话分析', exact: true }).click()
+  const analysis = manager.getByRole('region', { name: '会话分析' })
+  const analyze = analysis.getByRole('button', { name: '分析所选会话' })
+  await expect(analyze).toBeDisabled()
+  await manager.getByRole('checkbox', { name: /等资金盈利会话/ }).check()
+  await manager.getByRole('searchbox', { name: '搜索会话' }).fill('亏损')
+  await manager.getByRole('button', { name: '勾选可见会话', exact: true }).click()
+  await analyze.click()
+  const metric = (name: string) => analysis.locator('.review-metric').filter({ has: page.getByText(name, { exact: true }) }).locator('dd').first()
+  await expect(metric('已入账收益率')).toHaveText('2.50%')
+  await expect(metric('盈利因子')).toHaveText('2.00')
+  await expect(metric('胜率')).toHaveText('50.00%')
+  await expect(metric('盈亏比')).toHaveText('2.00 : 1')
+  await expect(metric('年化夏普比率')).toHaveText('4.79')
+  await expect(metric('平均开仓敞口')).toHaveText('50.00%')
+  await expect(analysis.getByRole('slider', { name: '标准化余额曲线' })).toHaveAttribute('aria-valuetext', /10,250\.00 点/)
+  await analysis.getByRole('button', { name: '回撤', exact: true }).click()
+  await expect(analysis.getByRole('slider', { name: '回撤曲线' })).toHaveAttribute('aria-valuetext', /-2\.381%/)
+  await analysis.getByLabel('查看').selectOption('losing')
+  await expect(metric('已入账收益率')).toHaveText('-5.00%')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await manager.getByRole('searchbox').fill('')
+  await manager.getByRole('checkbox', { name: /等资金空白会话/ }).check()
+  await analyze.click()
+  await expect(analysis.getByRole('status')).toHaveText('已分析 2 / 3 个会话')
+  await expect(analysis.getByRole('row', { name: /等资金空白会话/ })).toContainText('无成交')
+  await expect(metric('已入账收益率')).toHaveText('2.50%')
+  await manager.getByRole('button', { name: '返回会话详情' }).click()
+  await expect(manager.getByLabel('备注', { exact: true })).toHaveValue('分析后继续编辑')
+})
 
 test('backs up replay trades on exit and catches up after reopening before cross-device recovery', async ({ page, browser }) => {
   test.setTimeout(45_000)

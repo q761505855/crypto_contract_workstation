@@ -735,7 +735,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       </WorkspaceDialog>
       {dataManagerOpen && <DataManager onClose={() => setDataManagerOpen(false)} runtime={marketRuntime} />}
       {sessionsOpen && <ReplaySessionManager replay={replay} source={source} onClose={() => setSessionsOpen(false)}
-        cloud={marketRuntime.replayCloud}
+        cloud={marketRuntime.replayCloud} simulationStore={marketRuntime.simulationStates} activeSimulation={simulation.state} simulationBusy={simulation.busy}
         onLoaded={() => {
           setMarketWarning('')
           setLocalLoadStatus(undefined)
