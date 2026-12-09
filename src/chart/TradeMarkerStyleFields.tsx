@@ -2,9 +2,9 @@ import { ChartColorField } from './ChartColorField'
 import type { TradeMarkerStyle } from './trade-overlay-preferences'
 
 const colors = [
-  ['entryColor', '开仓箭头颜色'],
-  ['profitColor', '盈利箭头颜色'],
-  ['lossColor', '亏损箭头颜色'],
+  ['entryColor', '成交编号与持平金额颜色'],
+  ['profitColor', '盈利金额颜色'],
+  ['lossColor', '亏损金额颜色'],
 ] as const
 
 const toggles = [

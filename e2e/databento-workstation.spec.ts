@@ -899,7 +899,7 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
       yAxis: { convertToPixel: (value: number) => convert({ value }).y },
     } as import('klinecharts').OverlayCreateFiguresCallbackParams)
     const figures = Array.isArray(drawn) ? drawn : [drawn]
-    const arrows = figures.filter(figure => figure.type === 'polygon').map(figure => figure.attrs.coordinates)
+    const arrows = figures.filter(figure => figure.type === 'polygon')
     const labels = figures.filter(figure => figure.type === 'text').map(figure => figure.attrs.text)
     const fill = convert({ dataIndex: candleIndex, value: 26003 })
     const wick = convert({ dataIndex: candleIndex, value: candles[candleIndex].high })
@@ -907,15 +907,16 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
       trades: (marker.extendData.trades as { number: number; price: number }[]).map(({ number, price }) => ({ number, price })),
       labels,
       count: arrows.length,
-      pointUp: arrows.every(([tip, shoulder]) => tip.y < shoulder.y),
-      atFill: arrows.some(([tip]) => tip.x === fill.x && tip.y === fill.y),
+      directions: arrows.map(({ attrs: { coordinates: [tip, shoulder] } }) => tip.y < shoulder.y ? 'up' : 'down'),
+      colors: arrows.map(arrow => arrow.styles?.color),
+      atFill: arrows.some(({ attrs: { coordinates: [tip] } }) => tip.x === fill.x && tip.y === fill.y),
       belowWick: fill.y > wick.y,
     }
   }, at)
   await expect.poll(readMarkers).toEqual({
     trades: [{ number: 1, price: 26003 }, { number: 2, price: 26003 }],
     labels: ['0.00', '#2', '#1'],
-    count: 2, pointUp: true, atFill: true, belowWick: true,
+    count: 2, directions: ['down', 'up'], colors: ['#ff7f79a6', '#4fd49fa6'], atFill: true, belowWick: true,
   })
   await page.getByTestId('chart-host').getByText('设置', { exact: true }).locator('..').click()
   await page.getByText('交易标记样式', { exact: true }).click()

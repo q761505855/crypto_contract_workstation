@@ -934,7 +934,7 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   await expect(page.getByLabel('阴线颜色透明度', { exact: true })).toHaveValue('100')
   await page.getByText('交易标记样式', { exact: true }).click()
   await expect(page.getByRole('slider', { name: '箭头透明度' })).toHaveValue('0')
-  await expect(page.getByLabel('开仓箭头颜色', { exact: true })).toHaveValue('#9f8ccd')
+  await expect(page.getByLabel('成交编号与持平金额颜色', { exact: true })).toHaveValue('#9f8ccd')
   await expect(page.getByRole('switch', { name: '显示成交编号' })).not.toBeChecked()
   await expect(page.getByRole('switch', { name: '显示盈亏金额' })).not.toBeChecked()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
@@ -1006,7 +1006,7 @@ test('applies candle and trade marker styles and restores them from an applicati
   const downTransparency = page.getByLabel('阴线颜色透明度', { exact: true })
   const openMarkerStyle = () => page.getByText('交易标记样式', { exact: true }).click()
   const arrowTransparency = page.getByRole('slider', { name: '箭头透明度' })
-  const profitColor = page.getByLabel('盈利箭头颜色', { exact: true })
+  const profitColor = page.getByLabel('盈利金额颜色', { exact: true })
   const number = page.getByRole('switch', { name: '显示成交编号' })
   const amount = page.getByRole('switch', { name: '显示盈亏金额' })
   const setMarkerStyle = async () => {

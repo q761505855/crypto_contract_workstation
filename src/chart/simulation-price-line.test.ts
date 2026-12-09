@@ -16,33 +16,38 @@ const trades: SimulationTradeLabel[] = [
   { timestamp: 60_000, price: 100, side: 'long', number: 2, realizedPnl: 12.5 },
   { timestamp: 120_000, price: 100, side: 'short', number: 3, realizedPnl: -2.5 },
   { timestamp: 180_000, price: 100, side: 'short', number: 4, realizedPnl: 0 },
+  { timestamp: 240_000, price: 100, side: 'short', number: 5, realizedPnl: null },
 ]
 
-function draw(style: TradeMarkerStyle): OverlayFigure[] {
+function draw(style: TradeMarkerStyle, fills = trades): OverlayFigure[] {
   const chart = {
     getDataList: () => trades,
-    getVisibleRange: () => ({ from: 0, to: 4 }),
+    getVisibleRange: () => ({ from: 0, to: trades.length }),
     getStyles: () => ({ yAxis: {}, candle: { type: 'candle_solid' } }),
   } as unknown as Chart
   return marker.createPointFigures!({
-    overlay: { extendData: { chart, trades, timeframe: '1m', style } },
-    bounding: { width: 440, height: 200 },
+    overlay: { extendData: { chart, trades: fills, timeframe: '1m', style } },
+    bounding: { width: 540, height: 200 },
     xAxis: { convertToPixel: (index: number) => (index + 1) * 90 },
     yAxis: { convertToPixel: () => 100 },
     defaultStyles: { text: { family: 'sans-serif' } },
   } as unknown as OverlayCreateFiguresCallbackParams) as OverlayFigure[]
 }
 
-it('draws translucent arrows in position direction and puts signed closing amounts above them', () => {
+it('draws green buy and red sell arrows and colors only the closing amount by profit or loss', () => {
   const figures = draw(DEFAULT_TRADE_MARKER_STYLE)
   const arrows = figures.filter(figure => figure.type === 'polygon')
-  expect(arrows.map(arrow => arrow.styles?.color)).toEqual(['#a6b5c9a6', '#ff7f79a6', '#4fd49fa6', '#a6b5c9a6'])
+  expect(arrows.map(arrow => arrow.styles?.color)).toEqual(['#ff7f79a6', '#4fd49fa6', '#4fd49fa6', '#ff7f79a6', '#4fd49fa6'])
   expect(arrows.map(({ attrs }) => attrs.coordinates[0].y < attrs.coordinates[1].y))
-    .toEqual([false, false, true, true])
+    .toEqual([false, true, true, false, true])
   expect(arrows.every(({ attrs }) => attrs.coordinates[0].y === 100)).toBe(true)
-  const texts = figures.filter(figure => figure.type === 'text').map(figure => figure.attrs)
-  expect(texts.map(text => text.text)).toEqual(['0.00', '#4', '-2.50', '#3', '+12.50', '#2', '#1'])
-  for (const amount of texts.filter(text => !text.text.startsWith('#'))) {
+  const texts = figures.filter(figure => figure.type === 'text')
+  const { entryColor, profitColor, lossColor } = DEFAULT_TRADE_MARKER_STYLE
+  expect(texts.map(({ attrs, styles }) => [attrs.text, styles?.color])).toEqual([
+    ['#5', entryColor], ['0.00', entryColor], ['#4', entryColor], ['-2.50', lossColor],
+    ['#3', entryColor], ['+12.50', profitColor], ['#2', entryColor], ['#1', entryColor],
+  ])
+  for (const { attrs: amount } of texts.filter(({ attrs }) => !attrs.text.startsWith('#'))) {
     const arrow = arrows.find(figure => figure.attrs.coordinates[0].x === amount.x)!
     expect(amount.y).toBeLessThan(Math.min(...arrow.attrs.coordinates.map((point: { y: number }) => point.y)))
   }
@@ -55,7 +60,22 @@ it('applies custom colors and independently hides numbers, amounts and arrows', 
   }
   const figures = draw(style)
   expect(figures.filter(figure => figure.type === 'text').map(figure => figure.attrs.text)).toEqual(['0.00', '-2.50', '+12.50'])
-  expect(figures.find(figure => figure.styles?.color === 'rgba(1, 2, 3, 0.25)')?.type).toBe('polygon')
+  expect(figures.find(figure => figure.attrs.text === '+12.50')?.styles?.color).toBe('rgba(1, 2, 3, .5)')
+  expect(figures.filter(figure => figure.type === 'polygon').map(figure => figure.styles?.color))
+    .toEqual(['#ff7f7980', '#4fd49f80', '#4fd49f80', '#ff7f7980', '#4fd49f80'])
   expect(draw({ ...style, showNumber: true, showAmount: false, transparency: 100 }).map(figure => figure.attrs.text))
-    .toEqual(['#4', '#3', '#2', '#1'])
+    .toEqual(['#5', '#4', '#3', '#2', '#1'])
+})
+
+it('packs overlapping fills close to their price and skips space for hidden arrows', () => {
+  const fills = Array.from({ length: 3 }, (_, index) => ({ ...trades[1], number: index + 1 }))
+  const figures = draw(DEFAULT_TRADE_MARKER_STYLE, fills)
+  const arrows = figures.filter(figure => figure.type === 'polygon')
+  const tips = arrows.map(({ attrs }) => attrs.coordinates[0])
+  expect(tips[0]).toEqual({ x: 180, y: 100 })
+  expect(tips.map(tip => tip.x)).toEqual([180, 180, 180])
+  expect(tips.map(tip => tip.y).sort((a, b) => a - b)).toEqual([63, 100, 137])
+
+  const labels = draw({ ...DEFAULT_TRADE_MARKER_STYLE, transparency: 100, showAmount: false }, fills)
+  expect(labels.map(figure => figure.attrs.y).sort((a, b) => a - b)).toEqual([93, 106, 119])
 })
