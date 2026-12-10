@@ -4,7 +4,11 @@ import { isRangePeriod, type RangeCandle } from './range-bars'
 import { nextOpenTime } from './intervals'
 
 export type RangeChartCandle = KLineData & {
-  range?: RangeCandle['range']; rangeEffort?: RangeCandle['effort']; rangeFlow?: RangeCandle['flow']; rangeLastTime?: number
+  range?: RangeCandle['range']
+  rangeLastTime?: number
+  candleEffort?: MarketCandle['effort']
+  effortTimeframe?: string
+  cashPrices?: MarketCandle['cashPrices']
 }
 
 export function chartCandleBounds(candle: Pick<RangeChartCandle, 'timestamp' | 'range'>, period: string) {
@@ -22,8 +26,9 @@ export function toChartCandle(candle: MarketCandle): RangeChartCandle {
     high: Number(high),
     low: Number(low),
     close: Number(close),
-    ...(range && { range: range.range, rangeLastTime: range.closeTime, rangeFlow: range.flow }),
-    ...(range?.isClosed && range.effort && { rangeEffort: range.effort }),
+    ...(range && { range: range.range, rangeLastTime: range.closeTime }),
+    ...(candle.isClosed && candle.effort && { candleEffort: candle.effort, effortTimeframe: candle.timeframe }),
+    ...(candle.isClosed && candle.cashPrices !== undefined && { cashPrices: candle.cashPrices }),
     ...(source === 'ctrader'
       ? { volume: tickVolume, volumeKind: 'quotes', ctraderClosed: candle.isClosed }
       : { volume: Number(candle.volume), turnover: Number(candle.quoteVolume) }),

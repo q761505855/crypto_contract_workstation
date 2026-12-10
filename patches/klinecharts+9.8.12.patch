@@ -1,5 +1,5 @@
 diff --git a/node_modules/klinecharts/dist/index.d.ts b/node_modules/klinecharts/dist/index.d.ts
-index db8d576..5140dc9 100644
+index db8d576..f7f53a7 100644
 --- a/node_modules/klinecharts/dist/index.d.ts
 +++ b/node_modules/klinecharts/dist/index.d.ts
 @@ -211,16 +211,20 @@ export interface CandleTooltipCustomCallbackData {
@@ -53,16 +53,18 @@ index db8d576..5140dc9 100644
  	getTimezone: () => string;
  	setOffsetRightDistance: (distance: number) => void;
  	getOffsetRightDistance: () => number;
-@@ -1110,6 +1125,7 @@ export interface Indicator<D = any> {
+@@ -1110,6 +1125,9 @@ export interface Indicator<D = any> {
  	 * Custom draw
  	 */
  	draw: Nullable<IndicatorDrawCallback<D>>;
 +	drawForeground?: (params: IndicatorDrawParams<D>) => void;
++	useSourceData?: boolean;
++	getCashPriceRange?: (indicator: Indicator<D>, visibleRange: VisibleRange) => { min: number; max: number } | undefined;
  	/**
  	 * Calculation result
  	 */
 diff --git a/node_modules/klinecharts/dist/index.esm.js b/node_modules/klinecharts/dist/index.esm.js
-index e09fd4c..c2a7e20 100644
+index e09fd4c..0e753ff 100644
 --- a/node_modules/klinecharts/dist/index.esm.js
 +++ b/node_modules/klinecharts/dist/index.esm.js
 @@ -179,12 +179,15 @@ var CandleTooltipRectPosition;
@@ -81,15 +83,17 @@ index e09fd4c..c2a7e20 100644
  })(CandleType || (CandleType = {}));
  var YAxisPosition;
  (function (YAxisPosition) {
-@@ -1052,6 +1055,7 @@ var IndicatorImp = /** @class */ (function () {
+@@ -1052,6 +1055,9 @@ var IndicatorImp = /** @class */ (function () {
          this.regenerateFigures = regenerateFigures !== null && regenerateFigures !== void 0 ? regenerateFigures : null;
          this.createTooltipDataSource = createTooltipDataSource !== null && createTooltipDataSource !== void 0 ? createTooltipDataSource : null;
          this.draw = draw !== null && draw !== void 0 ? draw : null;
 +        this.drawForeground = indicator.drawForeground;
++        this.useSourceData = indicator.useSourceData;
++        this.getCashPriceRange = indicator.getCashPriceRange;
      }
      IndicatorImp.prototype.setShortName = function (shortName) {
          if (this.shortName !== shortName) {
-@@ -1166,25 +1170,27 @@ var IndicatorImp = /** @class */ (function () {
+@@ -1166,25 +1172,27 @@ var IndicatorImp = /** @class */ (function () {
          }
          return false;
      };
@@ -116,7 +120,7 @@ index e09fd4c..c2a7e20 100644
 -                }
 -            });
 -        });
-+            if (displayDataList === dataList) {
++            if (this.useSourceData || displayDataList === dataList) {
 +                result = await this.calc(dataList, this);
 +            }
 +            else {
@@ -135,7 +139,7 @@ index e09fd4c..c2a7e20 100644
      };
      IndicatorImp.extend = function (template) {
          var Custom = /** @class */ (function (_super) {
-@@ -1927,10 +1933,8 @@ function getDefaultVisibleRange() {
+@@ -1927,10 +1935,8 @@ function getDefaultVisibleRange() {
   * See the License for the specific language governing permissions and
   * limitations under the License.
   */
@@ -148,7 +152,7 @@ index e09fd4c..c2a7e20 100644
  var DEFAULT_BAR_SPACE = 8;
  var DEFAULT_OFFSET_RIGHT_DISTANCE = 80;
  var GAP_BAR_SPACE_RATIO = 0.88;
-@@ -1961,6 +1965,8 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -1961,6 +1967,8 @@ var TimeScaleStore = /** @class */ (function () {
           * Distance from the last data to the right of the drawing area
           */
          this._offsetRightDistance = DEFAULT_OFFSET_RIGHT_DISTANCE;
@@ -157,7 +161,7 @@ index e09fd4c..c2a7e20 100644
          /**
           * The number of bar to the right of the drawing area from the last data when scrolling starts
           */
-@@ -2005,7 +2011,7 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2005,7 +2013,7 @@ var TimeScaleStore = /** @class */ (function () {
      /**
       * adjust visible range
       */
@@ -166,7 +170,7 @@ index e09fd4c..c2a7e20 100644
          var _a, _b;
          var dataList = this._chartStore.getDataList();
          var totalBarCount = dataList.length;
-@@ -2022,7 +2028,11 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2022,7 +2030,11 @@ var TimeScaleStore = /** @class */ (function () {
          }
          leftMinVisibleBarCount = Math.max(0, leftMinVisibleBarCount);
          rightMinVisibleBarCount = Math.max(0, rightMinVisibleBarCount);
@@ -178,7 +182,7 @@ index e09fd4c..c2a7e20 100644
          if (this._lastBarRightSideDiffBarCount > maxRightOffsetBarCount) {
              this._lastBarRightSideDiffBarCount = maxRightOffsetBarCount;
          }
-@@ -2040,6 +2050,9 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2040,6 +2052,9 @@ var TimeScaleStore = /** @class */ (function () {
              from = 0;
          }
          var realFrom = this._lastBarRightSideDiffBarCount > 0 ? Math.round(totalBarCount + this._lastBarRightSideDiffBarCount - visibleBarCount) - 1 : from;
@@ -188,7 +192,7 @@ index e09fd4c..c2a7e20 100644
          this._visibleRange = { from: from, to: to, realFrom: realFrom, realTo: realTo };
          this._chartStore.getActionStore().execute(ActionType.OnVisibleRangeChange, this._visibleRange);
          this._chartStore.adjustVisibleDataList();
-@@ -2052,7 +2065,7 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2052,7 +2067,7 @@ var TimeScaleStore = /** @class */ (function () {
                  data: firstData !== null && firstData !== void 0 ? firstData : null
              });
          }
@@ -197,7 +201,7 @@ index e09fd4c..c2a7e20 100644
              this._chartStore.executeLoadDataCallback({
                  type: LoadDataType.Backward,
                  data: (_b = dataList[totalBarCount - 1]) !== null && _b !== void 0 ? _b : null
-@@ -2102,9 +2115,12 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2102,9 +2117,12 @@ var TimeScaleStore = /** @class */ (function () {
          };
      };
      TimeScaleStore.prototype.setBarSpace = function (barSpace, adjustBeforeFunc) {
@@ -211,7 +215,7 @@ index e09fd4c..c2a7e20 100644
          this._barSpace = barSpace;
          this._gapBarSpace = this._calcGapBarSpace();
          adjustBeforeFunc === null || adjustBeforeFunc === void 0 ? void 0 : adjustBeforeFunc();
-@@ -2112,14 +2128,46 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2112,14 +2130,46 @@ var TimeScaleStore = /** @class */ (function () {
          this._chartStore.getTooltipStore().recalculateCrosshair(true);
          this._chartStore.getChart().adjustPaneViewport(false, true, true, true);
      };
@@ -258,7 +262,7 @@ index e09fd4c..c2a7e20 100644
      TimeScaleStore.prototype.setOffsetRightDistance = function (distance, isUpdate) {
          this._offsetRightDistance = this._scrollLimitRole === 1 /* ScrollLimitRole.Distance */ ? Math.min(this._maxOffsetDistance.right, distance) : distance;
          this._lastBarRightSideDiffBarCount = this._offsetRightDistance / this._barSpace;
-@@ -2169,6 +2217,11 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2169,6 +2219,11 @@ var TimeScaleStore = /** @class */ (function () {
      TimeScaleStore.prototype.getVisibleRange = function () {
          return this._visibleRange;
      };
@@ -270,7 +274,7 @@ index e09fd4c..c2a7e20 100644
      TimeScaleStore.prototype.startScroll = function () {
          this._startLastBarRightSideDiffBarCount = this._lastBarRightSideDiffBarCount;
      };
-@@ -2179,7 +2232,7 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2179,7 +2234,7 @@ var TimeScaleStore = /** @class */ (function () {
          var distanceBarCount = distance / this._barSpace;
          var prevLastBarRightSideDistance = this._lastBarRightSideDiffBarCount * this._barSpace;
          this._lastBarRightSideDiffBarCount = this._startLastBarRightSideDiffBarCount - distanceBarCount;
@@ -279,7 +283,7 @@ index e09fd4c..c2a7e20 100644
          this._chartStore.getTooltipStore().recalculateCrosshair(true);
          this._chartStore.getChart().adjustPaneViewport(false, true, true, true);
          var realDistance = Math.round(prevLastBarRightSideDistance - this._lastBarRightSideDiffBarCount * this._barSpace);
-@@ -2212,8 +2265,8 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2212,8 +2267,8 @@ var TimeScaleStore = /** @class */ (function () {
      TimeScaleStore.prototype.dataIndexToCoordinate = function (dataIndex) {
          var dataCount = this._chartStore.getDataList().length;
          var deltaFromRight = dataCount + this._lastBarRightSideDiffBarCount - dataIndex;
@@ -290,7 +294,7 @@ index e09fd4c..c2a7e20 100644
      };
      TimeScaleStore.prototype.coordinateToDataIndex = function (x) {
          return Math.ceil(this.coordinateToFloatIndex(x)) - 1;
-@@ -2232,9 +2285,16 @@ var TimeScaleStore = /** @class */ (function () {
+@@ -2232,9 +2287,16 @@ var TimeScaleStore = /** @class */ (function () {
          var x = zoomCoordinate.x;
          var floatIndex = this.coordinateToFloatIndex(x);
          var prevBarSpace = this._barSpace;
@@ -307,7 +311,7 @@ index e09fd4c..c2a7e20 100644
          });
          var realScale = this._barSpace / prevBarSpace;
          if (realScale !== 1) {
-@@ -3497,6 +3557,31 @@ var rateOfChange = {
+@@ -3497,6 +3559,31 @@ var rateOfChange = {
  var relativeStrengthIndex = {
      name: 'RSI',
      shortName: 'RSI',
@@ -339,7 +343,7 @@ index e09fd4c..c2a7e20 100644
      calcParams: [6, 12, 24],
      figures: [
          { key: 'rsi1', title: 'RSI1: ', type: 'line' },
-@@ -4205,7 +4290,7 @@ var IndicatorStore = /** @class */ (function () {
+@@ -4205,7 +4292,7 @@ var IndicatorStore = /** @class */ (function () {
                          paneInstances.push(instance);
                          this._instances.set(paneId, paneInstances);
                          this._sort(paneId);
@@ -348,7 +352,7 @@ index e09fd4c..c2a7e20 100644
                      case 3: return [2 /*return*/, _a.sent()];
                  }
              });
-@@ -4254,7 +4339,7 @@ var IndicatorStore = /** @class */ (function () {
+@@ -4254,7 +4341,7 @@ var IndicatorStore = /** @class */ (function () {
                                  if (isValid(paneInstances)) {
                                      instance = paneInstances.find(function (ins) { return ins.name === name; });
                                      if (isValid(instance)) {
@@ -357,7 +361,7 @@ index e09fd4c..c2a7e20 100644
                                      }
                                  }
                              }
-@@ -4262,7 +4347,7 @@ var IndicatorStore = /** @class */ (function () {
+@@ -4262,7 +4349,7 @@ var IndicatorStore = /** @class */ (function () {
                                  this._instances.forEach(function (paneInstances) {
                                      var instance = paneInstances.find(function (ins) { return ins.name === name; });
                                      if (isValid(instance)) {
@@ -366,7 +370,7 @@ index e09fd4c..c2a7e20 100644
                                      }
                                  });
                              }
-@@ -4270,7 +4355,7 @@ var IndicatorStore = /** @class */ (function () {
+@@ -4270,7 +4357,7 @@ var IndicatorStore = /** @class */ (function () {
                          else {
                              this._instances.forEach(function (paneInstances) {
                                  paneInstances.forEach(function (instance) {
@@ -375,7 +379,7 @@ index e09fd4c..c2a7e20 100644
                                  });
                              });
                          }
-@@ -4358,7 +4443,7 @@ var IndicatorStore = /** @class */ (function () {
+@@ -4358,7 +4445,7 @@ var IndicatorStore = /** @class */ (function () {
                                      sortFlag = true;
                                  }
                                  if (overrideResult[1]) {
@@ -384,7 +388,7 @@ index e09fd4c..c2a7e20 100644
                                  }
                                  else {
                                      if (overrideResult[0]) {
-@@ -4408,6 +4493,7 @@ var TooltipStore = /** @class */ (function () {
+@@ -4408,6 +4495,7 @@ var TooltipStore = /** @class */ (function () {
      TooltipStore.prototype.setCrosshair = function (crosshair, options) {
          var _a = options !== null && options !== void 0 ? options : {}, notInvalidate = _a.notInvalidate, notExecuteAction = _a.notExecuteAction;
          var dataList = this._chartStore.getDataList();
@@ -392,7 +396,7 @@ index e09fd4c..c2a7e20 100644
          var cr = crosshair !== null && crosshair !== void 0 ? crosshair : {};
          var realDataIndex;
          var dataIndex;
-@@ -4425,16 +4511,20 @@ var TooltipStore = /** @class */ (function () {
+@@ -4425,16 +4513,20 @@ var TooltipStore = /** @class */ (function () {
          }
          else {
              realDataIndex = dataList.length - 1;
@@ -420,7 +424,7 @@ index e09fd4c..c2a7e20 100644
              if (!(notInvalidate !== null && notInvalidate !== void 0 ? notInvalidate : false)) {
                  this._chartStore.getChart().updatePane(1 /* UpdateLevel.Overlay */);
              }
-@@ -6412,7 +6502,7 @@ var ChartStore = /** @class */ (function () {
+@@ -6412,7 +6504,7 @@ var ChartStore = /** @class */ (function () {
          this._visibleDataList = [];
          var _a = this._timeScaleStore.getVisibleRange(), realFrom = _a.realFrom, realTo = _a.realTo;
          for (var i = realFrom; i < realTo; i++) {
@@ -429,7 +433,7 @@ index e09fd4c..c2a7e20 100644
              var x = this._timeScaleStore.dataIndexToCoordinate(i);
              this._visibleDataList.push({
                  dataIndex: i,
-@@ -6483,20 +6573,62 @@ var ChartStore = /** @class */ (function () {
+@@ -6483,20 +6575,62 @@ var ChartStore = /** @class */ (function () {
      ChartStore.prototype.getDataList = function () {
          return this._dataList;
      };
@@ -492,7 +496,7 @@ index e09fd4c..c2a7e20 100644
                          success = false;
                          adjustFlag = false;
                          dataLengthChange = 0;
-@@ -6512,7 +6644,10 @@ var ChartStore = /** @class */ (function () {
+@@ -6512,7 +6646,10 @@ var ChartStore = /** @class */ (function () {
                                      break;
                                  }
                                  case LoadDataType.Backward: {
@@ -504,7 +508,7 @@ index e09fd4c..c2a7e20 100644
                                      this._backwardMore = more !== null && more !== void 0 ? more : false;
                                      adjustFlag = dataLengthChange > 0;
                                      break;
-@@ -6545,6 +6680,20 @@ var ChartStore = /** @class */ (function () {
+@@ -6545,6 +6682,20 @@ var ChartStore = /** @class */ (function () {
                                  success = true;
                                  adjustFlag = true;
                              }
@@ -525,7 +529,7 @@ index e09fd4c..c2a7e20 100644
                          }
                          if (!success) return [3 /*break*/, 5];
                          _b.label = 1;
-@@ -6552,6 +6701,7 @@ var ChartStore = /** @class */ (function () {
+@@ -6552,6 +6703,7 @@ var ChartStore = /** @class */ (function () {
                          _b.trys.push([1, 4, , 5]);
                          this._overlayStore.updatePointPosition(dataLengthChange, type);
                          if (!adjustFlag) return [3 /*break*/, 3];
@@ -533,7 +537,7 @@ index e09fd4c..c2a7e20 100644
                          this._timeScaleStore.adjustVisibleRange();
                          this._tooltipStore.recalculateCrosshair(true);
                          return [4 /*yield*/, this._indicatorStore.calcInstance()];
-@@ -6588,8 +6738,11 @@ var ChartStore = /** @class */ (function () {
+@@ -6588,8 +6740,11 @@ var ChartStore = /** @class */ (function () {
              isValid(this._loadDataCallback) &&
              ((this._forwardMore && params.type === LoadDataType.Forward) ||
                  (this._backwardMore && params.type === LoadDataType.Backward))) {
@@ -546,7 +550,7 @@ index e09fd4c..c2a7e20 100644
              };
              this._loading = true;
              this._loadDataCallback(__assign(__assign({}, params), { callback: cb }));
-@@ -6600,7 +6753,10 @@ var ChartStore = /** @class */ (function () {
+@@ -6600,7 +6755,10 @@ var ChartStore = /** @class */ (function () {
          this._backwardMore = true;
          this._loading = true;
          this._dataList = [];
@@ -557,7 +561,7 @@ index e09fd4c..c2a7e20 100644
          this._timeScaleStore.clear();
          this._tooltipStore.clear();
      };
-@@ -6686,6 +6842,7 @@ var Canvas = /** @class */ (function () {
+@@ -6686,6 +6844,7 @@ var Canvas = /** @class */ (function () {
          this._nextPixelWidth = 0;
          this._nextPixelHeight = 0;
          this._requestAnimationId = DEFAULT_REQUEST_ID;
@@ -565,7 +569,7 @@ index e09fd4c..c2a7e20 100644
          this._mediaQueryListener = function () {
              var pixelRatio = getPixelRatio(_this._element);
              _this._nextPixelWidth = Math.round(_this._element.clientWidth * pixelRatio);
-@@ -6736,10 +6893,15 @@ var Canvas = /** @class */ (function () {
+@@ -6736,10 +6895,15 @@ var Canvas = /** @class */ (function () {
      };
      Canvas.prototype._executeListener = function (fn) {
          var _this = this;
@@ -582,7 +586,7 @@ index e09fd4c..c2a7e20 100644
                  _this._listener();
                  _this._requestAnimationId = DEFAULT_REQUEST_ID;
              });
-@@ -7628,7 +7790,13 @@ var CandleBarView = /** @class */ (function (_super) {
+@@ -7628,7 +7792,13 @@ var CandleBarView = /** @class */ (function (_super) {
              }
              var yAxis_1 = pane.getAxisComponent();
              this.eachChildren(function (data, barSpace) {
@@ -596,7 +600,7 @@ index e09fd4c..c2a7e20 100644
                  if (isValid(kLineData)) {
                      var open_1 = kLineData.open, high = kLineData.high, low = kLineData.low, close_1 = kLineData.close;
                      var type = candleBarOptions.type, styles = candleBarOptions.styles;
-@@ -7658,6 +7826,8 @@ var CandleBarView = /** @class */ (function (_super) {
+@@ -7658,6 +7828,8 @@ var CandleBarView = /** @class */ (function (_super) {
                      priceY.sort(function (a, b) { return a - b; });
                      var rects = [];
                      switch (type) {
@@ -605,7 +609,7 @@ index e09fd4c..c2a7e20 100644
                          case CandleType.CandleSolid: {
                              rects = _this._createSolidBar(x, priceY, barSpace, colors);
                              break;
-@@ -7732,7 +7902,8 @@ var CandleBarView = /** @class */ (function (_super) {
+@@ -7732,7 +7904,8 @@ var CandleBarView = /** @class */ (function (_super) {
          var candleStyles = chartStore.getStyles().candle;
          return {
              type: candleStyles.type,
@@ -615,7 +619,7 @@ index e09fd4c..c2a7e20 100644
          };
      };
      CandleBarView.prototype._createSolidBar = function (x, priceY, barSpace, colors) {
-@@ -7861,6 +8032,32 @@ var IndicatorView = /** @class */ (function (_super) {
+@@ -7861,6 +8034,32 @@ var IndicatorView = /** @class */ (function (_super) {
          }
          return null;
      };
@@ -648,7 +652,7 @@ index e09fd4c..c2a7e20 100644
      IndicatorView.prototype.drawImp = function (ctx) {
          var _this = this;
          _super.prototype.drawImp.call(this, ctx);
-@@ -7932,7 +8129,7 @@ var IndicatorView = /** @class */ (function (_super) {
+@@ -7932,7 +8131,7 @@ var IndicatorView = /** @class */ (function (_super) {
                                  nextCoordinate[key] = yAxis.convertToPixel(nextValue);
                              }
                          });
@@ -657,7 +661,7 @@ index e09fd4c..c2a7e20 100644
                              var _a, _b, _c;
                              if (isValid(currentData === null || currentData === void 0 ? void 0 : currentData[figure.key])) {
                                  var valueY = currentCoordinate[figure.key];
-@@ -8141,14 +8338,15 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
+@@ -8141,14 +8340,15 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
          var pane = widget.getPane();
          var chartStore = pane.getChart().getChartStore();
          var crosshair = chartStore.getTooltipStore().getCrosshair();
@@ -675,7 +679,7 @@ index e09fd4c..c2a7e20 100644
              var _a = defaultStyles.tooltip, offsetLeft = _a.offsetLeft, offsetTop = _a.offsetTop, offsetRight = _a.offsetRight;
              this.drawIndicatorTooltip(ctx, pane.getId(), chartStore.getDataList(), crosshair, activeIcon, indicators, customApi, thousandsSeparator, decimalFoldThreshold, offsetLeft, offsetTop, bounding.width - offsetRight, defaultStyles);
          }
-@@ -8228,6 +8426,7 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
+@@ -8228,6 +8428,7 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
                          backgroundColor: active ? activeBackgroundColor : backgroundColor
                      }
                  }, {
@@ -683,7 +687,7 @@ index e09fd4c..c2a7e20 100644
                      mouseClickEvent: _this._boundIconClickEvent({ paneId: paneId, indicatorName: indicatorName, iconId: icon.id }),
                      mouseMoveEvent: _this._boundIconMouseMoveEvent({ paneId: paneId, indicatorName: indicatorName, iconId: icon.id })
                  })) === null || _a === void 0 ? void 0 : _a.draw(ctx);
-@@ -8294,7 +8493,8 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
+@@ -8294,7 +8495,8 @@ var IndicatorTooltipView = /** @class */ (function (_super) {
          var legends = [];
          if (indicator.visible) {
              var indicatorData_1 = (_b = result[dataIndex]) !== null && _b !== void 0 ? _b : {};
@@ -693,7 +697,7 @@ index e09fd4c..c2a7e20 100644
                  var _a;
                  if (isString(figure.title)) {
                      var color = figureStyles.color;
-@@ -8512,16 +8712,14 @@ var OverlayView = /** @class */ (function (_super) {
+@@ -8512,16 +8714,14 @@ var OverlayView = /** @class */ (function (_super) {
          }).registerEvent('pressedMouseMoveEvent', function (event) {
              var _a, _b;
              var _c = overlayStore.getPressedInstanceInfo(), instance = _c.instance, figureType = _c.figureType, figureIndex = _c.figureIndex, figureKey = _c.figureKey;
@@ -718,7 +722,7 @@ index e09fd4c..c2a7e20 100644
                      }
                  }
                  return true;
-@@ -8589,6 +8787,8 @@ var OverlayView = /** @class */ (function (_super) {
+@@ -8589,6 +8789,8 @@ var OverlayView = /** @class */ (function (_super) {
          var _this = this;
          return function (event) {
              var _a;
@@ -727,7 +731,7 @@ index e09fd4c..c2a7e20 100644
              var pane = _this.getWidget().getPane();
              var paneId = pane.getId();
              var overlayStore = pane.getChart().getChartStore().getOverlayStore();
-@@ -8877,17 +9077,17 @@ var IndicatorWidget = /** @class */ (function (_super) {
+@@ -8877,17 +9079,17 @@ var IndicatorWidget = /** @class */ (function (_super) {
          _this._gridView = new GridView(_this);
          _this._indicatorView = new IndicatorView(_this);
          _this._crosshairLineView = new CrosshairLineView(_this);
@@ -750,7 +754,7 @@ index e09fd4c..c2a7e20 100644
      IndicatorWidget.prototype.getName = function () {
          return WidgetNameConstants.MAIN;
      };
-@@ -8903,7 +9103,14 @@ var IndicatorWidget = /** @class */ (function (_super) {
+@@ -8903,7 +9105,14 @@ var IndicatorWidget = /** @class */ (function (_super) {
      IndicatorWidget.prototype.updateOverlay = function (ctx) {
          this._overlayView.draw(ctx);
          this._crosshairLineView.draw(ctx);
@@ -765,7 +769,7 @@ index e09fd4c..c2a7e20 100644
      };
      return IndicatorWidget;
  }(DrawWidget));
-@@ -8953,14 +9160,17 @@ var CandleAreaView = /** @class */ (function (_super) {
+@@ -8953,14 +9162,17 @@ var CandleAreaView = /** @class */ (function (_super) {
          var lastDataIndex = dataList.length - 1;
          var bounding = widget.getBounding();
          var yAxis = pane.getAxisComponent();
@@ -785,7 +789,7 @@ index e09fd4c..c2a7e20 100644
              if (isNumber(value)) {
                  var y = yAxis.convertToPixel(value);
                  if (areaStartX === Number.MIN_SAFE_INTEGER) {
-@@ -8980,9 +9190,15 @@ var CandleAreaView = /** @class */ (function (_super) {
+@@ -8980,9 +9192,15 @@ var CandleAreaView = /** @class */ (function (_super) {
                  styles: {
                      color: styles.lineColor,
                      size: styles.lineSize,
@@ -802,7 +806,7 @@ index e09fd4c..c2a7e20 100644
              // render area
              var backgroundColor = styles.backgroundColor;
              var color = void 0;
-@@ -9081,6 +9297,9 @@ var CandleHighLowPriceView = /** @class */ (function (_super) {
+@@ -9081,6 +9299,9 @@ var CandleHighLowPriceView = /** @class */ (function (_super) {
              var lowX_1 = 0;
              this.eachChildren(function (data) {
                  var kLineData = data.data, x = data.x;
@@ -812,7 +816,7 @@ index e09fd4c..c2a7e20 100644
                  if (isValid(kLineData)) {
                      if (high_1 < kLineData.high) {
                          high_1 = kLineData.high;
-@@ -9192,8 +9411,7 @@ var CandleLastPriceView = /** @class */ (function (_super) {
+@@ -9192,8 +9413,7 @@ var CandleLastPriceView = /** @class */ (function (_super) {
          var lastPriceMarkLineStyles = lastPriceMarkStyles.line;
          if (priceMarkStyles.show && lastPriceMarkStyles.show && lastPriceMarkLineStyles.show) {
              var yAxis = pane.getAxisComponent();
@@ -822,7 +826,7 @@ index e09fd4c..c2a7e20 100644
              if (data != null) {
                  var close_1 = data.close, open_1 = data.open;
                  var priceY = yAxis.convertToNicePixel(close_1);
-@@ -9328,10 +9546,12 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9328,10 +9548,12 @@ var CandleTooltipView = /** @class */ (function (_super) {
          var paneId = pane.getId();
          var chartStore = pane.getChart().getChartStore();
          var crosshair = chartStore.getTooltipStore().getCrosshair();
@@ -837,7 +841,7 @@ index e09fd4c..c2a7e20 100644
              var precision = chartStore.getPrecision();
              var locale = chartStore.getLocale();
              var customApi = chartStore.getCustomApi();
-@@ -9340,12 +9560,15 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9340,12 +9562,15 @@ var CandleTooltipView = /** @class */ (function (_super) {
              var activeIcon = chartStore.getTooltipStore().getActiveIcon();
              var indicators = chartStore.getIndicatorStore().getInstances(pane.getId());
              var dateTimeFormat = chartStore.getTimeScaleStore().getDateTimeFormat();
@@ -855,7 +859,7 @@ index e09fd4c..c2a7e20 100644
                  var isDrawIndicatorTooltip = this.isDrawTooltip(crosshair, indicatorStyles.tooltip);
                  this._drawRectTooltip(ctx, dataList, indicators, bounding, yAxisBounding, crosshair, precision, dateTimeFormat, locale, customApi, thousandsSeparator, decimalFoldThreshold, isDrawCandleTooltip, isDrawIndicatorTooltip, candleStyles.tooltip.offsetTop, styles);
              }
-@@ -9353,7 +9576,7 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9353,7 +9578,7 @@ var CandleTooltipView = /** @class */ (function (_super) {
                  indicatorStyles.tooltip.showType === TooltipShowType.Standard) {
                  var _a = candleStyles.tooltip, offsetLeft = _a.offsetLeft, offsetTop = _a.offsetTop, offsetRight = _a.offsetRight;
                  var maxWidth = bounding.width - offsetRight;
@@ -864,7 +868,7 @@ index e09fd4c..c2a7e20 100644
                  this.drawIndicatorTooltip(ctx, paneId, dataList, crosshair, activeIcon, indicators, customApi, thousandsSeparator, decimalFoldThreshold, offsetLeft, top_1, maxWidth, indicatorStyles);
              }
              else if (candleStyles.tooltip.showType === TooltipShowType.Rect &&
-@@ -9361,13 +9584,13 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9361,13 +9586,13 @@ var CandleTooltipView = /** @class */ (function (_super) {
                  var _b = candleStyles.tooltip, offsetLeft = _b.offsetLeft, offsetTop = _b.offsetTop, offsetRight = _b.offsetRight;
                  var maxWidth = bounding.width - offsetRight;
                  var top_2 = this.drawIndicatorTooltip(ctx, paneId, dataList, crosshair, activeIcon, indicators, customApi, thousandsSeparator, decimalFoldThreshold, offsetLeft, offsetTop, maxWidth, indicatorStyles);
@@ -880,7 +884,7 @@ index e09fd4c..c2a7e20 100644
                  var isDrawIndicatorTooltip = this.isDrawTooltip(crosshair, indicatorStyles.tooltip);
                  this._drawRectTooltip(ctx, dataList, indicators, bounding, yAxisBounding, crosshair, precision, dateTimeFormat, locale, customApi, thousandsSeparator, decimalFoldThreshold, false, isDrawIndicatorTooltip, top_3, styles);
              }
-@@ -9400,8 +9623,7 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9400,8 +9625,7 @@ var CandleTooltipView = /** @class */ (function (_super) {
          var candleTooltipStyles = candleStyles.tooltip;
          var indicatorTooltipStyles = indicatorStyles.tooltip;
          if (isDrawCandleTooltip || isDrawIndicatorTooltip) {
@@ -890,7 +894,7 @@ index e09fd4c..c2a7e20 100644
              var offsetLeft = candleTooltipStyles.offsetLeft, offsetTop = candleTooltipStyles.offsetTop, offsetRight = candleTooltipStyles.offsetRight, offsetBottom = candleTooltipStyles.offsetBottom;
              var _f = candleTooltipStyles.text, baseTextMarginLeft_1 = _f.marginLeft, baseTextMarginRight_1 = _f.marginRight, baseTextMarginTop_1 = _f.marginTop, baseTextMarginBottom_1 = _f.marginBottom, baseTextSize_1 = _f.size, baseTextWeight_1 = _f.weight, baseTextFamily_1 = _f.family;
              var _g = candleTooltipStyles.rect, rectPosition = _g.position, rectPaddingLeft = _g.paddingLeft, rectPaddingRight_1 = _g.paddingRight, rectPaddingTop = _g.paddingTop, rectPaddingBottom = _g.paddingBottom, rectOffsetLeft = _g.offsetLeft, rectOffsetRight = _g.offsetRight, rectOffsetTop = _g.offsetTop, rectOffsetBottom = _g.offsetBottom, rectBorderSize_1 = _g.borderSize, rectBorderRadius = _g.borderRadius, rectBorderColor = _g.borderColor, rectBackgroundColor = _g.color;
-@@ -9409,6 +9631,8 @@ var CandleTooltipView = /** @class */ (function (_super) {
+@@ -9409,6 +9633,8 @@ var CandleTooltipView = /** @class */ (function (_super) {
              var rectWidth_1 = 0;
              var rectHeight_1 = 0;
              if (isDrawCandleTooltip) {
@@ -899,7 +903,7 @@ index e09fd4c..c2a7e20 100644
                  ctx.font = createFont(baseTextSize_1, baseTextWeight_1, baseTextFamily_1);
                  candleLegends.forEach(function (data) {
                      var title = data.title;
-@@ -9662,16 +9886,44 @@ var CandleWidget = /** @class */ (function (_super) {
+@@ -9662,16 +9888,44 @@ var CandleWidget = /** @class */ (function (_super) {
      }
      CandleWidget.prototype.updateMainContent = function (ctx) {
          var candleStyles = this.getPane().getChart().getStyles().candle;
@@ -949,7 +953,7 @@ index e09fd4c..c2a7e20 100644
      CandleWidget.prototype.createTooltipView = function () {
          return new CandleTooltipView(this);
      };
-@@ -9868,8 +10120,7 @@ var CandleLastPriceLabelView = /** @class */ (function (_super) {
+@@ -9868,8 +10122,7 @@ var CandleLastPriceLabelView = /** @class */ (function (_super) {
          if (priceMarkStyles.show && lastPriceMarkStyles.show && lastPriceMarkTextStyles.show) {
              var precision = chartStore.getPrecision();
              var yAxis = pane.getAxisComponent();
@@ -959,7 +963,7 @@ index e09fd4c..c2a7e20 100644
              if (isValid(data)) {
                  var close_1 = data.close, open_1 = data.open;
                  var priceY = yAxis.convertToNicePixel(close_1);
-@@ -9886,6 +10137,7 @@ var CandleLastPriceLabelView = /** @class */ (function (_super) {
+@@ -9886,6 +10139,7 @@ var CandleLastPriceLabelView = /** @class */ (function (_super) {
                  var text = void 0;
                  if (yAxis.getType() === YAxisType.Percentage) {
                      var fromData = chartStore.getVisibleFirstData();
@@ -967,7 +971,7 @@ index e09fd4c..c2a7e20 100644
                      var fromClose = fromData.close;
                      text = "".concat(((close_1 - fromClose) / fromClose * 100).toFixed(2), "%");
                  }
-@@ -9950,8 +10202,9 @@ var IndicatorLastValueView = /** @class */ (function (_super) {
+@@ -9950,8 +10204,9 @@ var IndicatorLastValueView = /** @class */ (function (_super) {
          var lastValueMarkTextStyles = lastValueMarkStyles.text;
          if (lastValueMarkStyles.show) {
              var yAxis_1 = pane.getAxisComponent();
@@ -979,7 +983,7 @@ index e09fd4c..c2a7e20 100644
              var indicators = chartStore.getIndicatorStore().getInstances(pane.getId());
              var thousandsSeparator_1 = chartStore.getThousandsSeparator();
              var decimalFoldThreshold_1 = chartStore.getDecimalFoldThreshold();
-@@ -10120,6 +10373,7 @@ var CrosshairHorizontalLabelView = /** @class */ (function (_super) {
+@@ -10120,6 +10375,7 @@ var CrosshairHorizontalLabelView = /** @class */ (function (_super) {
          var text;
          if (yAxis.getType() === YAxisType.Percentage) {
              var fromData = chartStore.getVisibleFirstData();
@@ -987,7 +991,7 @@ index e09fd4c..c2a7e20 100644
              text = "".concat(((value - fromData.close) / fromData.close * 100).toFixed(2), "%");
          }
          else {
-@@ -10142,7 +10396,17 @@ var CrosshairHorizontalLabelView = /** @class */ (function (_super) {
+@@ -10142,7 +10398,17 @@ var CrosshairHorizontalLabelView = /** @class */ (function (_super) {
                  text = chartStore.getCustomApi().formatBigNumber(text);
              }
          }
@@ -1006,7 +1010,7 @@ index e09fd4c..c2a7e20 100644
      };
      CrosshairHorizontalLabelView.prototype.getTextAttrs = function (text, _textWidth, crosshair, bounding, axis, _styles) {
          var yAxis = axis;
-@@ -10184,6 +10448,8 @@ var YAxisWidget = /** @class */ (function (_super) {
+@@ -10184,6 +10450,8 @@ var YAxisWidget = /** @class */ (function (_super) {
          _this._overlayYAxisView = new OverlayYAxisView(_this);
          _this._crosshairHorizontalLabelView = new CrosshairHorizontalLabelView(_this);
          _this.getContainer().style.cursor = 'ns-resize';
@@ -1015,7 +1019,7 @@ index e09fd4c..c2a7e20 100644
          _this.addChild(_this._overlayYAxisView);
          return _this;
      }
-@@ -10303,7 +10569,8 @@ var YAxisImp = /** @class */ (function (_super) {
+@@ -10303,7 +10571,8 @@ var YAxisImp = /** @class */ (function (_super) {
          var specifyMin = Number.MAX_SAFE_INTEGER;
          var specifyMax = Number.MIN_SAFE_INTEGER;
          var indicatorPrecision = Number.MAX_SAFE_INTEGER;
@@ -1025,7 +1029,7 @@ index e09fd4c..c2a7e20 100644
          indicators.forEach(function (indicator) {
              var _a, _b, _c;
              if (!shouldOhlc) {
-@@ -10346,6 +10613,7 @@ var YAxisImp = /** @class */ (function (_super) {
+@@ -10346,6 +10615,7 @@ var YAxisImp = /** @class */ (function (_super) {
              var dataIndex = _a.dataIndex, data = _a.data;
              if (isValid(data)) {
                  if (shouldCompareHighLow) {
@@ -1033,7 +1037,24 @@ index e09fd4c..c2a7e20 100644
                      min = Math.min(min, data.low);
                      max = Math.max(max, data.high);
                  }
-@@ -10617,6 +10885,15 @@ var YAxisImp = /** @class */ (function (_super) {
+@@ -10370,6 +10640,16 @@ var YAxisImp = /** @class */ (function (_super) {
+                 });
+             });
+         });
++        if (inCandle && candleStyles.type === CandleType.NewYorkCash) {
++            var visibleRange = chartStore.getTimeScaleStore().getVisibleRange();
++            chartStore.getIndicatorStore().getInstances(parent.getId()).forEach(function (indicator) {
++                var range = indicator.visible && indicator.getCashPriceRange?.(indicator, visibleRange);
++                if (range) {
++                    min = Math.min(min, range.min);
++                    max = Math.max(max, range.max);
++                }
++            });
++        }
+         if (min !== Number.MAX_SAFE_INTEGER && max !== Number.MIN_SAFE_INTEGER) {
+             min = Math.min(specifyMin, min);
+             max = Math.max(specifyMax, max);
+@@ -10617,6 +10897,15 @@ var YAxisImp = /** @class */ (function (_super) {
                  valueText = customApi.formatBigNumber(valueText);
              }
              valueText = formatFoldDecimal(valueText, chartStore.getDecimalFoldThreshold());
@@ -1049,7 +1070,7 @@ index e09fd4c..c2a7e20 100644
              crosshairVerticalTextWidth += (crosshairStyles.horizontal.text.paddingLeft +
                  crosshairStyles.horizontal.text.paddingRight +
                  crosshairStyles.horizontal.text.borderSize * 2 +
-@@ -10760,6 +11037,7 @@ var Pane = /** @class */ (function () {
+@@ -10760,6 +11049,7 @@ var Pane = /** @class */ (function () {
              overflow: 'hidden',
              boxSizing: 'border-box'
          });
@@ -1057,7 +1078,7 @@ index e09fd4c..c2a7e20 100644
          if (afterElement !== null) {
              rootContainer.insertBefore(this._container, afterElement);
          }
-@@ -11089,14 +11367,13 @@ var CrosshairVerticalLabelView = /** @class */ (function (_super) {
+@@ -11089,14 +11379,13 @@ var CrosshairVerticalLabelView = /** @class */ (function (_super) {
          return _super !== null && _super.apply(this, arguments) || this;
      }
      CrosshairVerticalLabelView.prototype.compare = function (crosshair) {
@@ -1074,7 +1095,7 @@ index e09fd4c..c2a7e20 100644
          return chartStore.getCustomApi().formatDate(chartStore.getTimeScaleStore().getDateTimeFormat(), timestamp, 'YYYY-MM-DD HH:mm', FormatDateType.Crosshair);
      };
      CrosshairVerticalLabelView.prototype.getTextAttrs = function (text, textWidth, crosshair, bounding, _axis, styles) {
-@@ -11176,10 +11453,12 @@ var XAxisImp = /** @class */ (function (_super) {
+@@ -11176,10 +11465,12 @@ var XAxisImp = /** @class */ (function (_super) {
      }
      XAxisImp.prototype.calcRange = function () {
          var chartStore = this.getParent().getChart().getChartStore();
@@ -1091,7 +1112,7 @@ index e09fd4c..c2a7e20 100644
          return {
              from: af, to: at,
              range: range,
-@@ -11187,83 +11466,34 @@ var XAxisImp = /** @class */ (function (_super) {
+@@ -11187,83 +11478,34 @@ var XAxisImp = /** @class */ (function (_super) {
          };
      };
      XAxisImp.prototype.optimalTicks = function (ticks) {
@@ -1196,7 +1217,7 @@ index e09fd4c..c2a7e20 100644
      XAxisImp.prototype.getAutoSize = function () {
          var styles = this.getParent().getChart().getStyles();
          var xAxisStyles = styles.xAxis;
-@@ -12085,16 +12315,26 @@ var SyntheticEvent = /** @class */ (function () {
+@@ -12085,16 +12327,26 @@ var SyntheticEvent = /** @class */ (function () {
          {
              var boundTouchMoveWithDownHandler_1 = this._touchMoveHandler.bind(this);
              var boundTouchEndHandler_1 = this._touchEndHandler.bind(this);
@@ -1223,7 +1244,7 @@ index e09fd4c..c2a7e20 100644
          if (this._tapTimeoutId === null) {
              this._tapCount = 0;
              this._tapTimeoutId = setTimeout(this._resetTapTimeout.bind(this), 500 /* Delay.ResetClick */);
-@@ -12135,6 +12375,11 @@ var SyntheticEvent = /** @class */ (function () {
+@@ -12135,6 +12387,11 @@ var SyntheticEvent = /** @class */ (function () {
              return;
          }
          this._processEvent(this._makeCompatEvent(downEvent), this._handler.mouseDownEvent);
@@ -1235,7 +1256,7 @@ index e09fd4c..c2a7e20 100644
          if (this._clickTimeoutId === null) {
              this._clickCount = 0;
              this._clickTimeoutId = setTimeout(this._resetClickTimeout.bind(this), 500 /* Delay.ResetClick */);
-@@ -12375,6 +12620,9 @@ var Event = /** @class */ (function () {
+@@ -12375,6 +12632,9 @@ var Event = /** @class */ (function () {
          // 用来记录捏合缩放的尺寸
          this._pinchScale = 1;
          this._mouseDownWidget = null;
@@ -1245,7 +1266,7 @@ index e09fd4c..c2a7e20 100644
          this._prevYAxisRange = null;
          this._xAxisStartScaleCoordinate = null;
          this._xAxisStartScaleDistance = 0;
-@@ -12416,12 +12664,32 @@ var Event = /** @class */ (function () {
+@@ -12416,12 +12676,32 @@ var Event = /** @class */ (function () {
          container.addEventListener('keydown', this._boundKeyBoardDownEvent);
      }
      Event.prototype.pinchStartEvent = function () {
@@ -1278,7 +1299,7 @@ index e09fd4c..c2a7e20 100644
          if ((pane === null || pane === void 0 ? void 0 : pane.getId()) !== PaneIdConstants.X_AXIS && (widget === null || widget === void 0 ? void 0 : widget.getName()) === WidgetNameConstants.MAIN) {
              var event_1 = this._makeWidgetEvent(e, widget);
              var zoomScale = (scale - this._pinchScale) * 5;
-@@ -12438,13 +12706,30 @@ var Event = /** @class */ (function () {
+@@ -12438,13 +12718,30 @@ var Event = /** @class */ (function () {
          return true;
      };
      Event.prototype.mouseWheelVertEvent = function (e, scale) {
@@ -1310,7 +1331,7 @@ index e09fd4c..c2a7e20 100644
          return false;
      };
      Event.prototype.mouseDownEvent = function (e) {
-@@ -12502,16 +12787,12 @@ var Event = /** @class */ (function () {
+@@ -12502,16 +12799,12 @@ var Event = /** @class */ (function () {
              var name_2 = widget.getName();
              switch (name_2) {
                  case WidgetNameConstants.MAIN: {
@@ -1332,7 +1353,7 @@ index e09fd4c..c2a7e20 100644
                      return consumed;
                  }
                  case WidgetNameConstants.SEPARATOR:
-@@ -12707,6 +12988,14 @@ var Event = /** @class */ (function () {
+@@ -12707,6 +13000,14 @@ var Event = /** @class */ (function () {
      };
      Event.prototype.touchStartEvent = function (e) {
          var _a = this._findWidgetByEvent(e), pane = _a.pane, widget = _a.widget;
@@ -1347,7 +1368,7 @@ index e09fd4c..c2a7e20 100644
          if (widget !== null) {
              var event_8 = this._makeWidgetEvent(e, widget);
              var name_7 = widget.getName();
-@@ -12727,6 +13016,14 @@ var Event = /** @class */ (function () {
+@@ -12727,6 +13028,14 @@ var Event = /** @class */ (function () {
                      }
                      this._flingStartTime = new Date().getTime();
                      this._startScrollCoordinate = { x: event_8.x, y: event_8.y };
@@ -1362,7 +1383,7 @@ index e09fd4c..c2a7e20 100644
                      chartStore.getTimeScaleStore().startScroll();
                      this._touchZoomed = false;
                      if (this._touchCoordinate !== null) {
-@@ -12758,8 +13055,28 @@ var Event = /** @class */ (function () {
+@@ -12758,8 +13067,28 @@ var Event = /** @class */ (function () {
          return false;
      };
      Event.prototype.touchMoveEvent = function (e) {
@@ -1392,7 +1413,7 @@ index e09fd4c..c2a7e20 100644
          if (widget !== null) {
              var event_9 = this._makeWidgetEvent(e, widget);
              var name_8 = widget.getName();
-@@ -12778,8 +13095,31 @@ var Event = /** @class */ (function () {
+@@ -12778,8 +13107,31 @@ var Event = /** @class */ (function () {
                          tooltipStore.setCrosshair({ x: event_9.x, y: event_9.y, paneId: pane === null || pane === void 0 ? void 0 : pane.getId() });
                      }
                      else {
@@ -1425,7 +1446,7 @@ index e09fd4c..c2a7e20 100644
                              var distance = event_9.x - this._startScrollCoordinate.x;
                              chartStore.getTimeScaleStore().scroll(distance);
                          }
-@@ -12800,8 +13140,15 @@ var Event = /** @class */ (function () {
+@@ -12800,8 +13152,15 @@ var Event = /** @class */ (function () {
          return false;
      };
      Event.prototype.touchEndEvent = function (e) {
@@ -1442,7 +1463,7 @@ index e09fd4c..c2a7e20 100644
          if (widget !== null) {
              var event_10 = this._makeWidgetEvent(e, widget);
              var name_9 = widget.getName();
-@@ -12935,14 +13282,6 @@ var Event = /** @class */ (function () {
+@@ -12935,14 +13294,6 @@ var Event = /** @class */ (function () {
          }
          var widget = null;
          if (pane !== null) {
@@ -1457,7 +1478,7 @@ index e09fd4c..c2a7e20 100644
              if (widget === null) {
                  var yAxisWidget = pane.getYAxisWidget();
                  if (yAxisWidget !== null) {
-@@ -12953,6 +13292,14 @@ var Event = /** @class */ (function () {
+@@ -12953,6 +13304,14 @@ var Event = /** @class */ (function () {
                      }
                  }
              }
@@ -1472,7 +1493,7 @@ index e09fd4c..c2a7e20 100644
          }
          return { pane: pane, widget: widget };
      };
-@@ -13088,6 +13435,7 @@ var ChartImp = /** @class */ (function () {
+@@ -13088,6 +13447,7 @@ var ChartImp = /** @class */ (function () {
              default: {
                  for (var i = this._drawPanes.length - 1; i > -1; i--) {
                      var p = this._drawPanes[i];
@@ -1480,7 +1501,7 @@ index e09fd4c..c2a7e20 100644
                      var prevP = this._drawPanes[i - 1];
                      if ((p === null || p === void 0 ? void 0 : p.getOptions().position) === "bottom" /* PanePosition.Bottom */ &&
                          (prevP === null || prevP === void 0 ? void 0 : prevP.getOptions().position) !== "bottom" /* PanePosition.Bottom */) {
-@@ -13143,6 +13491,19 @@ var ChartImp = /** @class */ (function () {
+@@ -13143,6 +13503,19 @@ var ChartImp = /** @class */ (function () {
      ChartImp.prototype._measurePaneHeight = function () {
          var _this = this;
          var _a;
@@ -1500,7 +1521,7 @@ index e09fd4c..c2a7e20 100644
          var totalHeight = Math.floor(this._container.clientHeight);
          var separatorSize = this._chartStore.getStyles().separator.size;
          var xAxisHeight = this._xAxisPane.getAxisComponent().getAutoSize();
-@@ -13320,6 +13681,10 @@ var ChartImp = /** @class */ (function () {
+@@ -13320,6 +13693,10 @@ var ChartImp = /** @class */ (function () {
          var _this = this;
          var actionStore = this._chartStore.getActionStore();
          if (actionStore.has(ActionType.OnCrosshairChange)) {
@@ -1511,7 +1532,7 @@ index e09fd4c..c2a7e20 100644
              var indicatorData_1 = {};
              this._drawPanes.forEach(function (pane) {
                  var id = pane.getId();
-@@ -13332,9 +13697,7 @@ var ChartImp = /** @class */ (function () {
+@@ -13332,9 +13709,7 @@ var ChartImp = /** @class */ (function () {
                  });
                  indicatorData_1[id] = paneIndicatorData;
              });
@@ -1522,7 +1543,7 @@ index e09fd4c..c2a7e20 100644
          }
      };
      ChartImp.prototype.getDom = function (paneId, position) {
-@@ -13394,7 +13757,9 @@ var ChartImp = /** @class */ (function () {
+@@ -13394,7 +13769,9 @@ var ChartImp = /** @class */ (function () {
      };
      ChartImp.prototype.setStyles = function (styles) {
          var _a, _b;
@@ -1532,7 +1553,7 @@ index e09fd4c..c2a7e20 100644
          var realStyles;
          if (isString(styles)) {
              realStyles = getStyles(styles);
-@@ -13410,6 +13775,28 @@ var ChartImp = /** @class */ (function () {
+@@ -13410,6 +13787,28 @@ var ChartImp = /** @class */ (function () {
      ChartImp.prototype.getStyles = function () {
          return this._chartStore.getStyles();
      };
@@ -1561,7 +1582,7 @@ index e09fd4c..c2a7e20 100644
      ChartImp.prototype.setLocale = function (locale) {
          this._chartStore.setOptions({ locale: locale });
          this.adjustPaneViewport(true, true, true, true, true);
-@@ -13427,6 +13814,19 @@ var ChartImp = /** @class */ (function () {
+@@ -13427,6 +13826,19 @@ var ChartImp = /** @class */ (function () {
      ChartImp.prototype.getPriceVolumePrecision = function () {
          return this._chartStore.getPrecision();
      };
@@ -1581,7 +1602,7 @@ index e09fd4c..c2a7e20 100644
      ChartImp.prototype.setTimezone = function (timezone) {
          this._chartStore.setOptions({ timezone: timezone });
          this._xAxisPane.getAxisComponent().buildTicks(true);
-@@ -13435,6 +13835,14 @@ var ChartImp = /** @class */ (function () {
+@@ -13435,6 +13847,14 @@ var ChartImp = /** @class */ (function () {
      ChartImp.prototype.getTimezone = function () {
          return this._chartStore.getTimeScaleStore().getTimezone();
      };
@@ -1596,7 +1617,7 @@ index e09fd4c..c2a7e20 100644
      ChartImp.prototype.setOffsetRightDistance = function (distance) {
          this._chartStore.getTimeScaleStore().setOffsetRightDistance(distance, true);
      };
-@@ -13839,6 +14247,7 @@ var ChartImp = /** @class */ (function () {
+@@ -13839,6 +14259,7 @@ var ChartImp = /** @class */ (function () {
          this.adjustPaneViewport(true, true, true, true, true);
      };
      ChartImp.prototype.destroy = function () {

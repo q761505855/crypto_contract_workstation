@@ -1,11 +1,13 @@
 import type { RangeChartCandle } from '../market-data/chart-candle'
+import { NQ_TICK_SIZE } from '../market-data/candle-effort'
+import { nextOpenTime } from '../market-data/intervals'
+import { isRangePeriod, RANGE_PERIODS } from '../market-data/range-bars'
 import type { orderFlowSettings } from './order-flow-preferences'
 
 type EffortSettings = ReturnType<typeof orderFlowSettings<'effort'>>
-type EffortCandle = RangeChartCandle & Required<Pick<RangeChartCandle, 'range' | 'rangeEffort' | 'volume'>>
+type EffortCandle = RangeChartCandle & Required<Pick<RangeChartCandle, 'candleEffort' | 'effortTimeframe' | 'volume'>>
 const lookback = 200
 const warmup = 40
-const tickSize = 0.25
 const swingBars = 4
 const overlapBars = 12
 const sequenceDurationUs = 20_000_000
@@ -30,6 +32,8 @@ interface EffortSample {
   abnormalDelta: boolean
 }
 
+type PressureMetric = 'absoluteDelta' | 'highBuying' | 'lowSelling'
+
 interface ReactionCandidate {
   index: number
   sample: EffortSample
@@ -46,21 +50,33 @@ interface ZoneOrigin {
 }
 
 function hasEffort(candle: RangeChartCandle): candle is EffortCandle {
-  return !!candle.rangeEffort && candle.range?.endId !== undefined && !!candle.volume
+  return !!candle.candleEffort && !!candle.effortTimeframe && !!candle.volume && (!candle.range || candle.range.endId !== undefined)
 }
 
 function adjacent(previous: EffortCandle, next: EffortCandle): boolean {
-  return previous.range.endUs === next.range.startUs && previous.range.endId === next.range.startId
+  if (previous.effortTimeframe !== next.effortTimeframe) return false
+  if (previous.range && next.range) {
+    return previous.range.endUs === next.range.startUs && previous.range.endId === next.range.startId
+  }
+  return !previous.range && !next.range && nextOpenTime(previous.timestamp, previous.effortTimeframe) === next.timestamp
 }
 
 function isUnusual(history: EffortSample[], sample: EffortSample,
-  key: 'volume' | 'absoluteDelta' | 'highBuying' | 'lowSelling', percentile: number): boolean {
-  const value = sample[key]
+  key: 'volume' | PressureMetric, percentile: number, byVolume = false): boolean {
+  const value = byVolume ? sample[key] / sample.volume : sample[key]
   if (history.length < warmup || value <= 0) return false
   const required = Math.ceil(history.length * percentile / 100)
   let lower = 0
-  for (const prior of history) if (prior[key] < value && ++lower === required) return true
+  for (const prior of history) {
+    const priorValue = byVolume ? prior[key] / prior.volume : prior[key]
+    if (priorValue < value && ++lower === required) return true
+  }
   return false
+}
+
+function meetsPressureShare(history: EffortSample[], sample: EffortSample, key: PressureMetric, percentile: number): boolean {
+  return sample[key] >= sample.volume * 0.12 ||
+    (!sample.candle.range && isUnusual(history, sample, key, percentile, true))
 }
 
 function continuesSequence(sample: EffortSample, swing: EffortSample[], sign: 1 | -1): boolean {
@@ -69,7 +85,7 @@ function continuesSequence(sample: EffortSample, swing: EffortSample[], sign: 1 
   const { candle, delta, span } = sample
   const before = previous.candle
   const previousCloseDistance = sign === 1 ? before.high - before.close : before.close - before.low
-  return candle.range.endUs - before.range.startUs <= sequenceDurationUs &&
+  return (!candle.range || !before.range || candle.range.endUs - before.range.startUs <= sequenceDurationUs) &&
     sign * delta > 0 && sign * previous.delta > 0 &&
     previousCloseDistance <= previous.span / 4 && sign * (before.close - before.open) >= previous.span / 2 &&
     sign * (candle.close - candle.open) >= span / 2 &&
@@ -79,17 +95,17 @@ function continuesSequence(sample: EffortSample, swing: EffortSample[], sign: 1 
 
 function priceReaction(index: number, sample: EffortSample, history: EffortSample[],
   strongPressure: boolean, percentile: number): ReactionCandidate | undefined {
-  const { candle: { high, low, open, close, rangeEffort }, span, delta, volume } = sample
+  const { candle: { high, low, open, close, candleEffort }, span, delta } = sample
   const direction = close >= high - span / 4 ? 'up' : close <= low + span / 4 ? 'down' : undefined
   if (!direction) return
   const up = direction === 'up'
   const sign = up ? 1 : -1
   const swing = history.slice(-swingBars)
   const strongEdge = (key: 'highBuying' | 'lowSelling') =>
-    sample[key] >= volume * 0.12 && isUnusual(history, sample, key, percentile)
+    isUnusual(history, sample, key, percentile) && meetsPressureShare(history, sample, key, percentile)
   const atSwingExtreme = swing.every(({ candle }) => up ? low <= candle.low : high >= candle.high)
   const absorptionPoc = atSwingExtreme && strongEdge(up ? 'lowSelling' : 'highBuying')
-    ? up ? rangeEffort.lowSellPoc : rangeEffort.highBuyPoc : undefined
+    ? up ? candleEffort.lowSellPoc : candleEffort.highBuyPoc : undefined
   let momentum: ReactionCandidate['momentum']
   if (sign * (close - open) >= span / 4 &&
     (strongPressure && sign * delta > 0 || strongEdge(up ? 'highBuying' : 'lowSelling')) &&
@@ -117,7 +133,7 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
     const comparable = kind === 'pressure' ? recentZones.filter(previous => previous.direction === direction).at(-1) : undefined
     if (kind === 'pressure' ? comparable && repeats(comparable) : recentZones.some(repeats)) return
     recentZones.push({ index, direction, low, high })
-    const radius = Math.max(tickSize, Math.round(span / (4 * tickSize)) * tickSize)
+    const radius = Math.max(NQ_TICK_SIZE, Math.round(span / (4 * NQ_TICK_SIZE)) * NQ_TICK_SIZE)
     results[index] = { zone: { direction, kind, delta, poc,
       low: settings.bounds === 'poc' ? Math.max(low, poc - radius) : low,
       high: settings.bounds === 'poc' ? Math.min(high, poc + radius) : high } }
@@ -130,21 +146,22 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
       if (pending.absorptionPoc !== undefined && advance >= sample.span * 0.8) {
         mark(pending.index, sample, direction, 'absorption', pending.absorptionPoc)
       } else if (pending.momentum && advance >= sample.span * 0.4) {
-        const effort = sample.candle.rangeEffort
+        const effort = sample.candle.candleEffort
         mark(pending.index, sample, direction, pending.momentum, direction === 'up' ? effort.buy.poc : effort.sell.poc)
       }
     }
     pending = undefined
     if (!hasEffort(candle)) continue
-    const { high, low, rangeEffort: effort, volume } = candle
+    const { high, low, candleEffort: effort, effortTimeframe, volume } = candle
     const span = high - low
-    if (span < 30 * tickSize || effort.buy.volume + effort.sell.volume === 0) continue
+    const minTicks = isRangePeriod(effortTimeframe) ? RANGE_PERIODS[effortTimeframe] * 0.75 : 1
+    if (span < minTicks * NQ_TICK_SIZE || effort.buy.volume + effort.sell.volume === 0) continue
     const delta = effort.buy.volume - effort.sell.volume
     const sample: EffortSample = { candle, span, volume, delta, absoluteDelta: Math.abs(delta),
       highBuying: Math.max(0, effort.highDelta), lowSelling: Math.max(0, -effort.lowDelta), abnormalDelta: false }
     sample.abnormalDelta = isUnusual(history, sample, 'absoluteDelta', settings.percentile)
-    const strongPressure = sample.absoluteDelta >= volume * 0.12 &&
-      (sample.abnormalDelta || isUnusual(history, sample, 'volume', settings.percentile))
+    const strongPressure = (sample.abnormalDelta || isUnusual(history, sample, 'volume', settings.percentile)) &&
+      meetsPressureShare(history, sample, 'absoluteDelta', settings.percentile)
     if (settings.mode === 'pressure') {
       if (strongPressure) mark(index, sample, delta > 0 ? 'up' : 'down', 'pressure', delta > 0 ? effort.buy.poc : effort.sell.poc)
     } else if (history.length >= warmup) {

@@ -67,12 +67,14 @@ export class CashCandleHistory {
   }
 
   private projectCandle(candle: KLineData, period: Period, until: number): KLineData | undefined {
+    const { range, cashPrices } = candle as RangeChartCandle
     if (isRangePeriod(period.text)) {
-      const { range, rangeEffort, rangeFlow } = candle as RangeChartCandle
       const cash = range?.cash
       // A bar cut by the session boundary includes off-session trades in its effort totals.
-      return cash && { ...candle, ...cash, rangeEffort: cash.volume === candle.volume ? rangeEffort : undefined,
-        rangeFlow: cash.volume === candle.volume ? rangeFlow : undefined }
+      return cash && { ...candle, ...cash, candleEffort: undefined }
+    }
+    if (cashPrices !== undefined && klineCloseBoundary(candle.timestamp, period.text) <= until) {
+      return cashPrices ? { ...candle, ...cashPrices, candleEffort: undefined } : undefined
     }
     const { whole, ranges, detail } = this.range(candle, period, until)
     if (whole) return candle
@@ -85,7 +87,9 @@ export class CashCandleHistory {
       const end = ranges.at(-1)![1]
       for (const row of cached.rows) if (row.timestamp >= start && row.timestamp < end) rows.push(row)
     }
-    return mergeCashCandles(candle.timestamp, rows, ranges)
+    const merged = mergeCashCandles(candle.timestamp, rows, ranges)
+    // The first source row's effort does not describe the merged candle.
+    return merged?.candleEffort ? { ...merged, candleEffort: undefined } : merged
   }
 
   loadVisible(): void {
@@ -97,6 +101,7 @@ export class CashCandleHistory {
     const { from, to } = this.chart.getVisibleRange()
     const start = Math.max(0, from - (period.timespan === 'week' || period.timespan === 'month' ? 1 : 100))
     for (let index = Math.min(to, raw.length) - 1; index >= start; index--) {
+      if ((raw[index] as RangeChartCandle).cashPrices !== undefined && klineCloseBoundary(raw[index].timestamp, period.text) <= until) continue
       const { whole, ranges, detail } = this.range(raw[index], period, until)
       if (whole) continue
       for (const page of this.detailPages(ranges, detail, until)) {

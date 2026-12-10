@@ -1017,7 +1017,9 @@ describe('WorkstationBackupService', () => {
 
   it('round-trips indicator configuration-only archives and preserves legacy missing versus explicit empty', async () => {
     const sourceStorage = new MemoryPreferences()
-    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicatorPreferences()))
+    const withRetiredIndicator = indicatorPreferences()
+    withRetiredIndicator.main.push({ name: 'MARKET_REGIME', calcParams: [], visible: true, styles: null })
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(withRetiredIndicator))
     const source = new WorkstationBackupService(`indicator-source-${crypto.randomUUID()}`, sourceStorage)
     const targetStorage = new MemoryPreferences()
     const target = new WorkstationBackupService(`indicator-target-${crypto.randomUUID()}`, targetStorage)
@@ -1028,6 +1030,9 @@ describe('WorkstationBackupService', () => {
     const archive = await source.exportPreferences()
     await target.import(archive)
     expect((await target.exportPreferences()).data.preferences).toEqual(archive.data.preferences)
+    archive.data.preferences!.chartIndicators = withRetiredIndicator
+    await target.import(archive)
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicatorPreferences())
     delete archive.data.preferences!.chartIndicators
     await target.import(archive)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicatorPreferences())
@@ -1124,7 +1129,7 @@ describe('WorkstationBackupService', () => {
     }
   })
 
-  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE', 'RANGE_EFFORT'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
+  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE', 'RANGE_EFFORT', 'MARKET_REGIME'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
     const storage = new MemoryPreferences()
     storage.setItem('marketData.binanceBaseUrl', 'https://original.test')
     const databaseName = `bad-indicator-${crypto.randomUUID()}`

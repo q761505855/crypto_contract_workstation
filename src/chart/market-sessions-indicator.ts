@@ -1,4 +1,6 @@
 import { registerIndicator, type IndicatorDrawParams, type IndicatorTemplate } from 'klinecharts'
+import type { RangeChartCandle } from '../market-data/chart-candle'
+import { isRangePeriod } from '../market-data/range-bars'
 import { drawingIndexAt, drawingTimeAt } from './drawing-coordinates'
 import { isMarketSessionTimeframe, MARKET_SESSIONS, SESSION_MARKETS, marketSessionForecast, marketSessionReference, marketSessionWindows } from './market-session-times'
 import { MARKET_SESSION_STYLES, marketSessionStyles, sessionAccentColor } from './market-session-styles'
@@ -14,17 +16,28 @@ export function drawMarketSessions(
   const { sessionVisibility, showMidday, sessionFills, sessionLines } = marketSessionStyles(indicator.styles)
   if (!sessionVisibility.some(Boolean)) return true
 
+  const rangePeriod = isRangePeriod(timeframe)
+  const lastIndex = kLineDataList.length - 1
+  const last = kLineDataList[lastIndex] as RangeChartCandle
+  const rangeEnd = Math.max(last.timestamp, last.rangeLastTime ?? last.timestamp)
+  const reference = rangePeriod ? Math.min(rangeEnd, confirmedUntil) : marketSessionReference(last.timestamp, confirmedUntil, timeframe)
   const left = drawingTimeAt(kLineDataList, Math.max(0, visibleRange.realFrom), timeframe)
-  const right = drawingTimeAt(kLineDataList, visibleRange.realTo, timeframe)
+  const right = rangePeriod && visibleRange.realTo >= lastIndex ? reference
+    : drawingTimeAt(kLineDataList, visibleRange.realTo, timeframe)
+  if (rangePeriod && (right < left || reference < left)) return true
   const { width, height } = bounding
-  const reference = marketSessionReference(kLineDataList.at(-1)!.timestamp, confirmedUntil, timeframe)
   const sessions = marketSessionWindows(Math.min(left, reference), Math.min(reference, right))
     .filter(session => session.close > left && sessionVisibility[SESSION_MARKETS[session.market].index])
-  if (right > reference) {
+  if (!rangePeriod && right > reference) {
     sessions.push(...marketSessionForecast(reference, sessionVisibility).sessions.filter(session => session.open <= right && session.close > left))
   }
   if (sessions.length === 0) return true
-  const xAt = (time: number) => xAxis.convertToPixel(drawingIndexAt(kLineDataList, time, timeframe))
+  const xAt = (time: number) => {
+    const index = rangePeriod && time > last.timestamp && rangeEnd > last.timestamp
+      ? lastIndex + 0.5 * (time - last.timestamp) / (rangeEnd - last.timestamp)
+      : drawingIndexAt(kLineDataList, time, timeframe)
+    return xAxis.convertToPixel(index)
+  }
 
   ctx.save()
   ctx.beginPath()
@@ -34,7 +47,7 @@ export function drawMarketSessions(
   ctx.globalCompositeOperation = 'destination-over'
   for (const session of sessions) {
     const start = Math.max(0, xAt(session.open))
-    const end = Math.min(width, xAt(session.close))
+    const end = Math.min(width, xAt(rangePeriod ? Math.min(session.close, reference) : session.close))
     if (end <= start) continue
     ctx.fillStyle = sessionFills[SESSION_MARKETS[session.market].index].color
     ctx.fillRect(start, 0, end - start, height)
@@ -55,7 +68,7 @@ export function drawMarketSessions(
   const [line] = sessionLines
   const labelEnds = [0, 0, 0]
   for (const marker of markers) {
-    if ((!marker.closed && marker.time < left) || marker.time > right) continue
+    if ((!marker.closed && marker.time < left) || marker.time > (rangePeriod ? Math.min(right, reference) : right)) continue
     if (!marker.closed && line.size === 0) continue
     const lineX = xAt(marker.time)
     if ((!marker.closed && lineX < 0) || lineX >= width) continue

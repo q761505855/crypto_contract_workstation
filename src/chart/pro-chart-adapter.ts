@@ -450,7 +450,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     const { sessionVisibility } = marketSessionStyles(indicator?.styles)
     const timeframe = this.getPeriod().text
     const last = chart.getDataList().at(-1)
-    if (!indicator?.visible || !sessionVisibility.some(Boolean) || !isMarketSessionTimeframe(timeframe) || !last) {
+    if (!indicator?.visible || !sessionVisibility.some(Boolean) || !isMarketSessionTimeframe(timeframe) || isRangePeriod(timeframe) || !last) {
       chart.setFutureTimeAxis(0, 0)
       return
     }
@@ -713,7 +713,9 @@ export class ProChartAdapter implements ChartAdapterPort {
       const earlier = await readChartHistory(feed, symbol, period, alignOpenTime(session.open, period.text, 'floor'),
         Math.min(before, session.close) - 1, true, signal, false)
       signal?.throwIfAborted()
-      return earlier.length ? earlier : candles
+      if (!earlier.length) return candles
+      const effort = this.coreChart?.getIndicatorByPaneId('candle_pane', RANGE_EFFORT) as Indicator | null | undefined
+      return effort?.visible && candles.some((candle: RangeChartCandle) => candle.candleEffort) ? [...earlier, ...candles] : earlier
     } catch {
       signal?.throwIfAborted()
       return candles
@@ -724,7 +726,10 @@ export class ProChartAdapter implements ChartAdapterPort {
     if (!this.isShowingCashCandles()) return false
     const core = this.requireCoreChart()
     const rows = core.getDataList()
-    const { from, to } = core.getVisibleRange()
+    const range = core.getVisibleRange()
+    const effort = core.getIndicatorByPaneId('candle_pane', RANGE_EFFORT) as Indicator | null
+    if (effort?.visible && effort.getCashPriceRange?.(effort, range)) return false
+    const { from, to } = range
     const start = Math.max(0, Math.min(rows.length, from))
     const end = Math.max(start, Math.min(rows.length, to))
     const until = (this.replayHistoryEnd() ?? Date.now() - 1) + 1

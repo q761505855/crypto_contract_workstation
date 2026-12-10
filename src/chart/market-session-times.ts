@@ -1,4 +1,5 @@
 import { nextOpenTime } from '../market-data/intervals'
+import { isRangePeriod } from '../market-data/range-bars'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -6,7 +7,7 @@ const DAY = 24 * 60 * MINUTE
 export const MARKET_SESSIONS = 'MARKET_SESSIONS'
 
 export function isMarketSessionTimeframe(timeframe: string): boolean {
-  return timeframe === '15s' || /[mh]$/.test(timeframe)
+  return isRangePeriod(timeframe) || timeframe === '15s' || /[mh]$/.test(timeframe)
 }
 
 export function marketSessionReference(lastOpen: number, knownUntil: number, timeframe: string): number {

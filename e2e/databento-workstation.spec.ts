@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { zstdCompressSync } from 'node:zlib'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -38,6 +38,14 @@ async function connectDirectory(page: Page, files: Record<string, Buffer>) {
   const dialog = page.getByRole('dialog', { name: 'Databento-CME 本地数据' })
   await dialog.getByRole('button', { name: '选择文件夹' }).click()
   return { chart, dialog }
+}
+
+async function selectCandleType(page: Page, host: Locator, label: string) {
+  await host.getByText('设置', { exact: true }).locator('..').click()
+  const settings = page.locator('.klinecharts-pro-setting-modal-content')
+  await settings.locator('.klinecharts-pro-select').first().click()
+  await settings.getByText(label, { exact: true }).last().click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click()
 }
 
 test('Databento builds and pins 40 and 80 Range from individual trades', async ({ page }) => {
@@ -112,17 +120,21 @@ test('Databento builds and pins 40 and 80 Range from individual trades', async (
   await expect(eighty).toBeVisible()
 })
 
-test('NQ effort draws 40 Range zones, updates touch probabilities and restores the saved settings', async ({ page }, testInfo) => {
+test('NQ Range effort draws premarket green and red zones even with cash candles and restores its settings', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    const drawText = CanvasRenderingContext2D.prototype.fillText
-    CanvasRenderingContext2D.prototype.fillText = function (value, x, y, maxWidth) {
-      if (/^(向上爆发|继续震荡|向下爆发) \d+%$/.test(value)) document.documentElement.dataset.nqProbabilityPanel = 'drawn'
-      if (maxWidth === undefined) drawText.call(this, value, x, y)
-      else drawText.call(this, value, x, y, maxWidth)
+    const fill = CanvasRenderingContext2D.prototype.fillRect
+    CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
+      const color = String(this.fillStyle)
+      const marker = color.startsWith('rgba(227, 74, 92,') ? 'nqRedZone' : color.startsWith('rgba(33, 175, 119,') ? 'nqGreenZone' : undefined
+      if (marker && y >= 0 && y + height <= this.canvas.height) {
+        const adapter = (window as unknown as { __viewportTestAdapter?: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+        document.documentElement.dataset[marker] = adapter?.coreChart.getStyles().candle.type
+      }
+      fill.call(this, x, y, width, height)
     }
   })
   const day = '2026-11-24'
-  const start = Date.parse(`${day}T15:00:00Z`)
+  const start = Date.parse(`${day}T14:20:00Z`)
   const orders: Parameters<typeof tradeDbn>[0] = []
   const baselineBars = 58
   for (let index = 0; index < baselineBars; index++) {
@@ -145,12 +157,12 @@ test('NQ effort draws 40 Range zones, updates touch probabilities and restores t
   const host = page.getByTestId('chart-host')
   await host.getByText('ES.FUT', { exact: true }).first().click()
   await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
-  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
-  await dialog.getByRole('checkbox', { name: day }).check()
-  await dialog.getByRole('button', { name: '加载所选日期' }).click()
   const period = page.getByRole('button', { name: '图表周期', exact: true })
   await period.click()
   await page.getByRole('button', { name: '选择周期 40 Range', exact: true }).click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
   await expect.poll(async () => (await chart()).timestamps.length).toBe(baselineBars + 5)
 
   const menu = page.locator('.klinecharts-pro-indicator-modal-list')
@@ -158,6 +170,7 @@ test('NQ effort draws 40 Range zones, updates touch probabilities and restores t
   const gear = menu.getByRole('button', { name: 'NQ 成交力度区设置', exact: true })
   const settings = page.getByRole('dialog', { name: 'NQ 成交力度区设置' })
   await host.getByText('指标', { exact: true }).click()
+  await expect(menu.getByText('多级别行情背景', { exact: true })).toHaveCount(0)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   const zones = () => page.evaluate(() => {
@@ -166,30 +179,33 @@ test('NQ effort draws 40 Range zones, updates touch probabilities and restores t
     return indicator?.result.slice(-5).map(row => row?.zone ? [row.zone.direction, row.zone.kind] : null)
   })
   await expect.poll(zones).toEqual([['up', 'continuation'], null, ['down', 'absorption'], null, null])
-  const probabilities = () => page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
-    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator
-    const point = indicator?.result.at(-1) as import('../src/chart/range-touch-probability').RangeEffortPoint | undefined
-    const values = point?.touch?.probabilities
-    return { background: point?.background?.kind, status: point?.touchStatus, enabled: !!indicator?.drawForeground,
-      length: values?.length, total: values?.reduce((sum, p) => sum + p, 0).toFixed(4),
-      largestSell: point?.touch?.evidence.largestSell }
-  })
-  await expect.poll(probabilities).toMatchObject({ background: 'up', enabled: true, length: 3, total: '1.0000', largestSell: 300 })
+    const effort = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator | undefined
+    return { effortKeys: Object.keys(effort?.result.at(-3) ?? {}), effortForeground: !!effort?.drawForeground }
+  })).toEqual({ effortKeys: ['zone'], effortForeground: false })
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     coreChart.scrollToRealTime()
   })
-  await expect(page.locator('html')).toHaveAttribute('data-nq-probability-panel', 'drawn')
-  await testInfo.attach('NQ 回踩概率面板', { body: await host.screenshot(), contentType: 'image/png' })
+  await expect(page.locator('html')).toHaveAttribute('data-nq-green-zone', 'candle_solid')
+  await expect(page.locator('html')).toHaveAttribute('data-nq-red-zone', 'candle_solid')
+  await selectCandleType(page, host, '纽约现金时段 K 线')
+  await expect.poll(() => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    return coreChart.getDisplayDataList().filter(Boolean).length
+  })).toBe(0)
+  await expect.poll(zones).toEqual([['up', 'continuation'], null, ['down', 'absorption'], null, null])
+  await expect(page.locator('html')).toHaveAttribute('data-nq-green-zone', 'new_york_cash')
+  await expect(page.locator('html')).toHaveAttribute('data-nq-red-zone', 'new_york_cash')
+  await testInfo.attach('NQ 成交力度色块', { body: await host.screenshot(), contentType: 'image/png' })
   await host.getByText('指标', { exact: true }).click()
   await gear.click()
   await settings.getByLabel('定色方式').selectOption('pressure')
   await settings.getByLabel('向右延伸（根）').fill('0')
   await settings.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(zones).toEqual([['up', 'pressure'], null, ['up', 'pressure'], null, null])
-  await expect.poll(probabilities).toMatchObject({ background: 'up', status: 'settings', length: undefined })
 
   await page.reload()
   await host.getByText('指标', { exact: true }).click()
@@ -197,6 +213,85 @@ test('NQ effort draws 40 Range zones, updates touch probabilities and restores t
   await gear.click()
   await expect(settings.getByLabel('定色方式')).toHaveValue('pressure')
   await expect(settings.getByLabel('向右延伸（根）')).toHaveValue('0')
+})
+
+test('NQ time candles show effort zones and both Range periods show elapsed market sessions', async ({ page }) => {
+  await page.addInitScript(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      const marker = text === '纽约开盘' ? 'nyOpen' : text === '纽约收盘' ? 'nyClose' : undefined
+      if (marker) {
+        const adapter = (window as unknown as { __viewportTestAdapter?: { getPeriod(): { text: string } } }).__viewportTestAdapter
+        document.documentElement.dataset[marker] = adapter?.getPeriod().text ?? ''
+      }
+      if (maxWidth === undefined) fillText.call(this, text, x, y)
+      else fillText.call(this, text, x, y, maxWidth)
+    }
+  })
+  const day = '2026-11-24'
+  const start = Date.parse(`${day}T13:45:00Z`)
+  const surge = 41 * 4
+  const cashSurge = 47 * 4
+  const minutes = 52
+  const orders: Parameters<typeof tradeDbn>[0] = []
+  for (let index = 0; index < minutes * 4; index++) {
+    const time = start + index * 15_000
+    const price = 26_000 + index * 0.5
+    const buy = index === surge || index === cashSurge ? 200 : 5
+    orders.push(['NQZ6', time, price, buy, 'B'], ['NQZ6', time + 1000, price + 1, 5, 'A'])
+  }
+  const { dialog, chart } = await connectDirectory(page, { [filename(day)]: zstdCompressSync(tradeDbn(orders)) })
+  await expect(dialog.getByRole('heading', { name: 'ES.FUT 日档' })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+  const period = page.getByRole('button', { name: '图表周期', exact: true })
+  const selectPeriod = async (name: string) => {
+    await period.click()
+    await page.getByRole('button', { name: `选择周期 ${name}`, exact: true }).click()
+  }
+  await selectPeriod('15s')
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(minutes * 4)
+  const menu = page.locator('.klinecharts-pro-indicator-modal-list')
+  await host.getByText('指标', { exact: true }).click()
+  await menu.getByRole('button', { name: 'NQ 成交力度区', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const effortZone = (index: number) => page.evaluate(time => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const at = coreChart.getDataList().findIndex(candle => candle.timestamp === time)
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator | null
+    return { direction: indicator?.result[at]?.zone?.direction, candleVisible: !!coreChart.getDisplayDataList()[at] }
+  }, start + index * 15_000)
+  await expect.poll(() => effortZone(surge)).toEqual({ direction: 'up', candleVisible: true })
+  await selectCandleType(page, host, '纽约现金时段 K 线')
+  await expect.poll(() => effortZone(surge)).toEqual({ direction: 'up', candleVisible: false })
+  await expect.poll(() => effortZone(cashSurge)).toEqual({ direction: 'up', candleVisible: true })
+  await selectPeriod('1m')
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(minutes)
+  await expect.poll(() => effortZone(surge)).toEqual({ direction: 'up', candleVisible: false })
+  await expect.poll(() => effortZone(cashSurge)).toEqual({ direction: 'up', candleVisible: true })
+  await selectCandleType(page, host, '全实心')
+
+  for (const [label, value] of [['40 Range', '40r'], ['80 Range', '80r']]) {
+    await selectPeriod(label)
+    await expect.poll(async () => (await chart()).period).toBe(value)
+    await expect.poll(async () => Number((await chart()).last?.rangeLastTime)).toBeGreaterThan(Date.parse(`${day}T14:30:00Z`))
+    await page.evaluate(() => {
+      const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+      coreChart.scrollToRealTime()
+    })
+    if (value === '40r') {
+      await host.getByText('指标', { exact: true }).click()
+      await menu.getByText('市场开收盘', { exact: true }).click()
+      await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-ny-open', value)
+    await expect(page.locator('html')).not.toHaveAttribute('data-ny-close', value)
+  }
 })
 
 test('New York cash mode filters per-candle and visible volume profiles at the exact open', async ({ page }) => {
@@ -252,11 +347,7 @@ test('New York cash mode filters per-candle and visible volume profiles at the e
     }
   }, open)
   await expect.poll(totals).toEqual({ bars: [80, 100, 5], profiles: [80, 100, 5], visible: 185 })
-  await host.getByText('设置', { exact: true }).locator('..').click()
-  const settings = page.locator('.klinecharts-pro-setting-modal-content')
-  await settings.locator('.klinecharts-pro-select').first().click()
-  await settings.getByText('纽约现金时段 K 线', { exact: true }).last().click()
-  await page.locator('.klinecharts-pro-modal .close-icon').click()
+  await selectCandleType(page, host, '纽约现金时段 K 线')
   await expect.poll(totals).toEqual({ bars: [null, 10, 5], profiles: [null, 10, 5], visible: 15 })
 })
 
@@ -818,6 +909,15 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
   const supplied = process.env.DATABENTO_E2E_DIRECTORY
   test.skip(!supplied, 'Set DATABENTO_E2E_DIRECTORY to an NQ.FUT folder to verify the real archive')
   test.setTimeout(90_000)
+  await page.addInitScript(() => {
+    const fill = CanvasRenderingContext2D.prototype.fillRect
+    CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
+      if (String(this.fillStyle).startsWith('rgba(227, 74, 92,') && x + width > 0 && x < this.canvas.width && y >= 0 && y + height <= this.canvas.height) {
+        document.documentElement.dataset.cmeEffortZone = 'drawn'
+      }
+      fill.call(this, x, y, width, height)
+    }
+  })
   const day = '2026-11-23'
   const files = Object.fromEntries(await Promise.all(['2026-11-19', '2026-11-20', '2026-11-22', day].map(async date => {
     const name = filename(date)
@@ -837,6 +937,18 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
   await expect(page.locator('#workspace-status-content')).toContainText('实际合约 NQZ6')
 
   const before = await chart()
+  expect(before.period).toBe('15m')
+  await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ 成交力度区', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(() => page.evaluate(time => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const index = coreChart.getDataList().findIndex(candle => candle.timestamp === time)
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator | null
+    return indicator?.result[index]?.zone?.direction
+  }, Date.parse(`${day}T13:15:00Z`))).toBe('down')
+  await expect(page.locator('html')).toHaveAttribute('data-cme-effort-zone', 'drawn')
+
   const sunday = Date.parse('2026-11-22T00:00:00Z')
   expect(before.timestamps[0]).toBeGreaterThan(sunday)
   await page.getByRole('button', { name: '按锚点加载', exact: true }).click()

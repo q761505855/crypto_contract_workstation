@@ -1240,11 +1240,13 @@ describe('GitHubSyncService', () => {
     }
     changed.sub[1].indicators[0].calcParams = [3, 5, 8]
     changed.sub[1].indicators[0].styles = { bars: [{ positiveColor: '#123456', negativeColor: '#654321' }] }
-    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(changed))
+    const retired = { name: 'MARKET_REGIME', calcParams: [], visible: true, styles: null }
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify({ ...changed, main: [...changed.main, retired] }))
     await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
     await source.upload(client(remote), 'stop', selection)
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(changed)
+    expect(JSON.parse(decoder.decode(remote.files.get('config/preferences.json')!.bytes)).chartIndicators).toEqual(changed)
 
     const empty = { schemaVersion: 1, main: [], sub: [] }
     sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(empty))
@@ -1263,6 +1265,9 @@ describe('GitHubSyncService', () => {
       entry.checksum = await sha256(file.bytes)
       manifestFile.bytes = encoder.encode(JSON.stringify(manifest))
     }
+    await rewrite({ ...remotePreferences, chartIndicators: { ...changed, main: [...changed.main, retired] } })
+    await target.pull(client(remote))
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(changed)
     delete remotePreferences.chartIndicators
     await rewrite(remotePreferences)
     targetStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicators))
@@ -1320,8 +1325,9 @@ describe('GitHubSyncService', () => {
       await expect(target.pull(client(remote))).rejects.toThrow(`orderFlow.${group}`)
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
-    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT']) {
+    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT', retired.name]) {
       const invalidTradeIndicator = structuredClone(indicators)
+      if (name === retired.name) invalidTradeIndicator.main.push({ ...retired })
       invalidTradeIndicator.main.find(i => i.name === name)!.calcParams = [null]
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: invalidTradeIndicator })
       await expect(target.pull(client(remote))).rejects.toThrow(/calcParams/)

@@ -1,4 +1,5 @@
 import type { Period, SymbolInfo } from '@klinecharts/pro'
+import type { CandleEffort } from './candle-effort'
 
 export const DATABENTO_PRICE_PRECISION = 9
 export const DATABENTO_CHART_PRICE_PRECISION = 2
@@ -19,6 +20,8 @@ export interface MarketSymbol {
   description?: string
 }
 
+export interface CashCandlePrices { open: number; high: number; low: number; close: number; volume: number; turnover: number }
+
 export interface MarketCandle {
   symbol: string
   timeframe: string
@@ -35,6 +38,8 @@ export interface MarketCandle {
   source: 'binance' | 'ctrader' | 'okx' | 'okx-local' | 'databento-cme'
   /** Quote tick count reported by cTrader. It is not exchange trade volume. */
   tickVolume?: number
+  effort?: CandleEffort
+  cashPrices?: CashCandlePrices | null
 }
 
 export interface MarketSelection {

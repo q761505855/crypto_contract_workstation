@@ -93,6 +93,31 @@ describe('market session windows', () => {
     }
   })
 
+  it.each(['40r', '80r'])('places elapsed session events at actual Range times for %s', timeframe => {
+    const fillRect = vi.fn(), fillText = vi.fn(), moveTo = vi.fn()
+    const time = (clock: string) => Date.parse(`2026-11-24T${clock}Z`)
+    const drawParams = {
+      ctx: { save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect, moveTo,
+        lineTo: vi.fn(), stroke: vi.fn(), setLineDash: vi.fn(), measureText: () => ({ width: 32 }), fillText, strokeText: vi.fn() },
+      indicator: { styles: { sessionVisibility: [false, false, true], showMidday: false } },
+      kLineDataList: [{ timestamp: time('14:20') }, { timestamp: time('14:50') },
+        { timestamp: time('20:55'), rangeLastTime: time('21:05') }],
+      visibleRange: { from: 0, to: 3, realFrom: 0, realTo: 9 },
+      bounding: { width: 1000, height: 200 }, xAxis: { convertToPixel: (index: number) => 100 + index * 100 },
+    } as unknown as IndicatorDrawParams
+
+    drawMarketSessions(drawParams, { timeframe, confirmedUntil: time('20:59') })
+    expect(fillText.mock.calls.map(([label]) => label)).toEqual(['纽约开盘'])
+    expect(moveTo).toHaveBeenCalledWith(133.5, 0)
+    const [left, , width] = fillRect.mock.calls[0]
+    expect(left + width).toBeCloseTo(320)
+
+    fillText.mockClear()
+    drawMarketSessions(drawParams, { timeframe, confirmedUntil: time('22:00') })
+    expect(fillText.mock.calls.map(([label]) => label)).toEqual(['纽约开盘', '纽约收盘'])
+    expect(moveTo).toHaveBeenCalledWith(325.5, 0)
+  })
+
   it.each([false, true])('draws the full session beyond the last candle with showMidday=%s', showMidday => {
     const base = Date.parse('2026-11-18T22:30Z')
     const fillRect = vi.fn()

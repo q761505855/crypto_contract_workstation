@@ -47,6 +47,21 @@ const preferences = {
 }
 
 describe('chart indicator preferences', () => {
+  it('drops the retired market regime from reads and writes after validating its legacy entry', () => {
+    const regime = { name: 'MARKET_REGIME', calcParams: [], visible: false, styles: null }
+    const configured = { ...preferences, main: [...preferences.main, regime] }
+    const storage = new MemoryStorage()
+    storage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(configured))
+    expect(loadChartIndicatorPreferences(storage)).toEqual(preferences)
+    saveChartIndicatorPreferences(configured, storage)
+    expect(JSON.parse(storage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(preferences)
+    expect(validateChartIndicatorPreferences({ ...preferences, main: [regime] }).main).toEqual([])
+    expect(() => validateChartIndicatorPreferences({ ...preferences, main: [regime, regime] })).toThrow(/只能在主图添加一次/)
+    expect(() => validateChartIndicatorPreferences({ ...preferences, sub: [{ indicators: [regime] }] })).toThrow(/只能在主图添加一次/)
+    expect(() => validateChartIndicatorPreferences({ ...preferences, main: [{ ...regime, visible: null }] })).toThrow(/visible/)
+    expect(() => validateChartIndicatorPreferences({ ...preferences, main: [{ ...regime, styles: { lines: [] } }] })).toThrow(/styles/)
+  })
+
   it('round-trips each Profile Delta switch and retains local values when old archives omit them', () => {
     const legacy = { ...preferences, orderFlow: { profile: { rows: 24 }, visibleProfile: { offset: 0 } } }
     const value = { ...legacy, orderFlow: {

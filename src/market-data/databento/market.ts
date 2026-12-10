@@ -4,22 +4,34 @@ import { DATABENTO_PRICE_PRECISION, type MarketCandle, type MarketSymbol } from 
 import { BYBIT_DAY_MS as DAY, bybitDay, bybitDayStart, type BybitTrade } from '../bybit/trades'
 import { alignOpenTime, isWorkstationTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
 import { aggregateLocalBars, type LocalBar } from '../local-bars'
+import { EffortLevels, isNqEffortSymbol } from '../candle-effort'
 import { appendIndexedReplayTicks, localTradeIndexBytes, visitIndexedPriceSizes, visitIndexedRangeTrades, visitIndexedTrades, type LocalTradeIndex } from '../okx/local-trade-index'
 import { cmeRangeTickSize, isRangePeriod, RangeBarBuilder, type RangeCandle, type RangeHistoryQuery, type RangePeriod } from '../range-bars'
 import { reserveWorker, workerCapacity } from '../worker-capacity'
 import { cmeTradingBounds, cmeTradingDay, nearestContract, previousCmeTradingDay } from './trading-day'
-import { readArchive, type ArchiveRead, type ArchiveResult, type ArchiveTask } from './archive-data'
+import { readArchive, type ArchiveBarPeriod, type ArchiveRead, type ArchiveResult, type ArchiveTask } from './archive-data'
 import type { ArchiveWorkerMessage, ArchiveWorkerReply } from './archive.worker'
 import { DatabentoFiles, type DatabentoArchive } from './files'
 import { newYorkCashWindows } from '../../chart/market-session-times'
 
-type BarResult = Extract<ArchiveResult, { kind: 'bars' }>['bars']
+type BarResult = Extract<ArchiveResult, { kind: 'bars' }>
 type Summary = Extract<ArchiveResult, { kind: 'summary' }>['summary']
 const INDEX_BUDGET = 96 * 1024 * 1024
 const dateStart = (time: number) => Math.floor(time / DAY) * DAY
 const fileKey = (file: DatabentoArchive) => `${file.symbol}:${file.day}`
 const basePeriod = (timeframe: string) => timeframe === '15s' ? '15s'
   : timeframe.endsWith('m') ? '1m' : timeframe.endsWith('h') ? '1h' : '1d'
+
+function mergeEffort(target: Map<number, EffortLevels>, source: ReadonlyMap<number, Float64Array>, timeframe: string,
+  from: number, until: number): void {
+  for (const [time, rows] of source) {
+    if (time < from || time >= until) continue
+    const open = alignOpenTime(time, timeframe, 'floor')
+    let levels = target.get(open)
+    if (!levels) target.set(open, levels = new EffortLevels())
+    levels.merge(rows)
+  }
+}
 
 async function decode(task: ArchiveTask, request: ArchiveRead, signal: AbortSignal): Promise<ArchiveResult> {
   if (!workerCapacity) return readArchive(task, request, signal)
@@ -234,14 +246,15 @@ export class DatabentoMarket implements LocalArchiveMarket {
     return pair
   }
 
-  private bars(file: DatabentoArchive, all: DatabentoArchive[]) {
+  private bars(file: DatabentoArchive, all: DatabentoArchive[], effortPeriod?: ArchiveBarPeriod) {
     const signal = this.cancelled.signal
-    return cached(this.candles, fileKey(file), async () => {
+    const key = effortPeriod ? `${fileKey(file)}:${effortPeriod}` : fileKey(file)
+    return cached(this.candles, key, async () => {
       const contracts = await this.contracts(file, all, signal)
-      const result = await this.read(file, { kind: 'bars', contracts }, signal)
+      const result = await this.read(file, { kind: 'bars', contracts, effortPeriod }, signal)
       if (result.kind !== 'bars') throw new Error('未生成 Databento K 线')
       if (this.candles.size > 40) this.candles.delete(this.candles.keys().next().value!)
-      return result.bars
+      return result
     })
   }
 
@@ -336,15 +349,23 @@ export class DatabentoMarket implements LocalArchiveMarket {
   private async candlesFromFiles(files: DatabentoArchive[], all: DatabentoArchive[], symbol: string, timeframe: string,
     start: number, end: number, signal?: AbortSignal): Promise<MarketCandle[]> {
     const rows: LocalBar[] = []
+    const cashRows: LocalBar[] = []
+    const levels = new Map<number, EffortLevels>()
     const base = basePeriod(timeframe)
+    const effortPeriod = isNqEffortSymbol(symbol) ? base : undefined
     const covered = new Set(files.map(file => file.start))
     const available = new Set(all.map(file => file.start))
     for (const file of files) {
       signal?.throwIfAborted()
-      const bars = (await this.bars(file, all))[base]
-      rows.push(...bars.filter(bar => bar.openTime >= start && bar.openTime < end))
+      const { bars, effort } = await this.bars(file, all, effortPeriod)
+      rows.push(...bars[base].filter(bar => bar.openTime >= start && bar.openTime < end))
+      if (effort) {
+        cashRows.push(...effort.cashBars.filter(bar => bar.openTime >= start && bar.openTime < end))
+        mergeEffort(levels, effort.levels, timeframe, start, end)
+      }
     }
     signal?.throwIfAborted()
+    const cashBars = new Map(aggregateLocalBars(cashRows, timeframe).map(bar => [bar.openTime, bar]))
     return aggregateLocalBars(rows, timeframe).map(bar => {
       const closeTime = nextOpenTime(bar.openTime, timeframe) - 1
       let isClosed = closeTime < Date.now()
@@ -352,7 +373,12 @@ export class DatabentoMarket implements LocalArchiveMarket {
         const weekday = new Date(day).getUTCDay()
         if (!covered.has(day) && (available.has(day) || (weekday !== 0 && weekday !== 6))) isClosed = false
       }
+      const effort = isClosed ? levels.get(bar.openTime)?.summarize(bar.low, bar.high) : undefined
+      const cash = isClosed ? cashBars.get(bar.openTime) : undefined
       return { ...bar, symbol, source: this.source, timeframe, closeTime, isClosed,
+        ...(effort && { effort }),
+        ...(effortPeriod && isClosed && { cashPrices: cash ? { open: cash.open, high: cash.high, low: cash.low, close: cash.close,
+          volume: cash.volume, turnover: cash.quoteVolume } : null }),
         open: String(bar.open), high: String(bar.high), low: String(bar.low), close: String(bar.close),
         volume: String(bar.volume), quoteVolume: String(Number(bar.quoteVolume.toPrecision(14))) }
     })
@@ -365,18 +391,21 @@ export class DatabentoMarket implements LocalArchiveMarket {
     if (!latest) return []
     const from = alignOpenTime(latest.start, timeframe, 'floor')
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
-    return this.candlesFromFiles([latest], all, symbol, timeframe, from, end, signal)
+    const selected = active.filter(file => file.start < end && file.start + DAY > from)
+    return this.candlesFromFiles(selected, all, symbol, timeframe, from, end, signal)
   }
 
   async loadRecentCandlesPage(symbol: string, timeframe: string, to: number, { signal }: { signal?: AbortSignal }) {
     if (!isWorkstationTimeframe(timeframe)) return { candles: [], nextTo: -1 }
     const { all, active } = await this.archives(symbol, signal)
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
+    const base = basePeriod(timeframe)
+    const effortPeriod = isNqEffortSymbol(symbol) ? base : undefined
     for (let index = active.length - 1; index >= 0; index--) {
       signal?.throwIfAborted()
       const file = active[index]
       if (file.start >= end) continue
-      const last = (await this.bars(file, all))[basePeriod(timeframe)].filter(bar => bar.openTime < end).at(-1)
+      const last = (await this.bars(file, all, effortPeriod)).bars[base].filter(bar => bar.openTime < end).at(-1)
       if (!last) continue
       const latest = alignOpenTime(last.openTime, timeframe, 'floor')
       const earliest = shiftOpenTime(latest, timeframe, 1 - this.historyPageSize(timeframe))
