@@ -600,10 +600,21 @@ index e09fd4c..0e753ff 100644
                  if (isValid(kLineData)) {
                      var open_1 = kLineData.open, high = kLineData.high, low = kLineData.low, close_1 = kLineData.close;
                      var type = candleBarOptions.type, styles = candleBarOptions.styles;
-@@ -7658,6 +7828,8 @@ var CandleBarView = /** @class */ (function (_super) {
+@@ -7658,6 +7828,18 @@ var CandleBarView = /** @class */ (function (_super) {
                      priceY.sort(function (a, b) { return a - b; });
                      var rects = [];
-                     switch (type) {
+-                    switch (type) {
++                    // A flat Range bar can be an isolated fill between real price gaps.
++                    // Mark the traded price without drawing an artificial candle body.
++                    switch (isMain && kLineData.range && high === low ? 'rangePoint' : type) {
++                        case 'rangePoint': {
++                            rects = [{
++                                name: 'circle',
++                                attrs: { x: x, y: closeY, r: Math.min(2.5, barSpace.gapBar / 2) },
++                                styles: { color: colors[1] }
++                            }];
++                            break;
++                        }
 +                        case CandleType.NewYorkCash:
 +                        case CandleType.HeikinAshi:
                          case CandleType.CandleSolid: {

@@ -120,6 +120,53 @@ test('Databento builds and pins 40 and 80 Range from individual trades', async (
   await expect(eighty).toBeVisible()
 })
 
+test('NQ 40 Range shows isolated single-price fills as dots at the traded price', async ({ page }) => {
+  await page.addInitScript(() => {
+    const points: number[][] = []
+    Object.assign(window, { rangeTestPoints: points })
+    const arc = CanvasRenderingContext2D.prototype.arc
+    CanvasRenderingContext2D.prototype.arc = function (...args) {
+      points.push(args.slice(0, 3))
+      arc.apply(this, args)
+    }
+  })
+  const day = '2026-11-24'
+  const open = Date.parse(`${day}T15:48:35Z`)
+  const { dialog } = await connectDirectory(page, {
+    [filename(day)]: zstdCompressSync(tradeDbn([
+      ['NQZ6', open, 25700.25, 1, 'A'],
+      ['NQZ6', open + 1, 25690.25, 1, 'A'],
+      ['NQZ6', open + 1, 25690, 2, 'A'],
+      ['NQZ6', open + 3, 25703, 1, 'B'],
+      ['NQZ6', open + 26, 25690, 4, 'A'],
+      ['NQZ6', open + 27, 25689.75, 2, 'A'],
+    ])),
+  })
+  await expect(dialog.getByRole('heading', { name: 'ES.FUT 日档' })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 40 Range', exact: true }).click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+
+  await expect.poll(() => page.evaluate(() => {
+    const { __viewportTestAdapter, rangeTestPoints } = window as unknown as {
+      __viewportTestAdapter: { coreChart: import('klinecharts').Chart }
+      rangeTestPoints: number[][]
+    }
+    const { coreChart } = __viewportTestAdapter
+    return coreChart.getDataList().map((bar, dataIndex) => {
+      const { x, y } = coreChart.convertToPixel({ dataIndex, value: bar.close }, { paneId: 'candle_pane' }) as { x: number; y: number }
+      return [bar.high - bar.low, bar.close, bar.volume,
+        rangeTestPoints.some(([cx, cy, radius]) => cx === x && cy === y && radius >= 1.5)]
+    })
+  })).toEqual([[10, 25690.25, 2, false], [0, 25690, 2, true], [0, 25703, 1, true], [0.25, 25689.75, 6, false]])
+})
+
 test('NQ Range effort draws premarket green and red zones even with cash candles and restores its settings', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const fill = CanvasRenderingContext2D.prototype.fillRect
