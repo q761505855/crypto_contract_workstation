@@ -6,6 +6,8 @@ export const CVD = 'CVD'
 export const VWAP = 'VWAP'
 export const VISIBLE_VOLUME_PROFILE = 'VISIBLE_VOLUME_PROFILE'
 export const CANDLE_VOLUME_PROFILE = 'CANDLE_VOLUME_PROFILE'
+export const RANGE_EFFORT = 'RANGE_EFFORT'
+export const rangeEffortTitle = 'NQ 成交力度区'
 export const PROFILE = 'VOLUME_PROFILE_SETTINGS'
 export const MAX_VISIBLE_BUBBLES = 1000
 
@@ -129,6 +131,12 @@ export const orderFlowFields = {
     positiveColor: color('正值色', '#35c6a1'),
     negativeColor: color('负值色', '#ef7881'),
     zeroColor: color('零线色', '#8493a8'),
+  },
+  effort: {
+    mode: select('定色方式', 'confirmed', { confirmed: '成交力度与价格反应', pressure: '仅主动成交方向' }),
+    percentile: number('异常力度分位（%）', 82, 70, 99),
+    bounds: select('区域边界', 'candle', { candle: '触发柱高低价', poc: '主动力度 POC 周围' }),
+    extendBars: number('向右延伸（根）', 20, 0, 80),
   },
 }
 

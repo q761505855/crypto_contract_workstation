@@ -135,8 +135,11 @@ export async function visitIndexedRangeTrades(index: LocalTradeIndex, fromUs: nu
       nextYield = performance.now() + 12
     }
     const offset = tradeOffset(index, row)
+    const size = columns[offset + SIGNED_SIZE]
+    const eventTimeNs = index.eventTimes?.[offset / STRIDE]
     accept({ timeUs: columns[offset + TIME], id: columns[offset + ID], price: columns[offset + PRICE],
-      size: Math.abs(columns[offset + SIGNED_SIZE]) })
+      size: Math.abs(size), side: index.neutralRows?.has(offset / STRIDE) ? undefined : size > 0 ? 'buy' : 'sell',
+      ...(eventTimeNs && { eventTimeNs }) })
   }
 }
 

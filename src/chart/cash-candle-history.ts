@@ -68,8 +68,11 @@ export class CashCandleHistory {
 
   private projectCandle(candle: KLineData, period: Period, until: number): KLineData | undefined {
     if (isRangePeriod(period.text)) {
-      const cash = (candle as RangeChartCandle).range?.cash
-      return cash && { ...candle, ...cash }
+      const { range, rangeEffort, rangeFlow } = candle as RangeChartCandle
+      const cash = range?.cash
+      // A bar cut by the session boundary includes off-session trades in its effort totals.
+      return cash && { ...candle, ...cash, rangeEffort: cash.volume === candle.volume ? rangeEffort : undefined,
+        rangeFlow: cash.volume === candle.volume ? rangeFlow : undefined }
     }
     const { whole, ranges, detail } = this.range(candle, period, until)
     if (whole) return candle

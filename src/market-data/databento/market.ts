@@ -306,7 +306,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
           if ((trade.timeUs > tail.range.startUs || trade.id >= tail.range.startId) && visible(trade.timeUs, trade.id)) builder.push(trade)
         }, scanSignal)
         const partial = builder.candle(cutUs, Number.isFinite(cutId) ? cutId : undefined)
-        if (partial) page[page.length - 1] = { ...partial, openTime: tail.openTime, isClosed: false }
+        if (partial) page[page.length - 1] = { ...partial, openTime: tail.openTime, isClosed: false, effort: undefined }
       }
       if (page.length > remaining) {
         pages.push(forward ? page.slice(0, remaining) : remaining ? page.slice(-remaining) : [])

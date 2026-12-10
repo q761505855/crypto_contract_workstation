@@ -112,6 +112,93 @@ test('Databento builds and pins 40 and 80 Range from individual trades', async (
   await expect(eighty).toBeVisible()
 })
 
+test('NQ effort draws 40 Range zones, updates touch probabilities and restores the saved settings', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const drawText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (value, x, y, maxWidth) {
+      if (/^(向上爆发|继续震荡|向下爆发) \d+%$/.test(value)) document.documentElement.dataset.nqProbabilityPanel = 'drawn'
+      if (maxWidth === undefined) drawText.call(this, value, x, y)
+      else drawText.call(this, value, x, y, maxWidth)
+    }
+  })
+  const day = '2026-11-24'
+  const start = Date.parse(`${day}T15:00:00Z`)
+  const orders: Parameters<typeof tradeDbn>[0] = []
+  const baselineBars = 58
+  for (let index = 0; index < baselineBars; index++) {
+    const price = 26000 + index * 10.25
+    const time = start + index * 3_000
+    orders.push(['NQZ6', time, price, 5, 'B'], ['NQZ6', time + 1_000, price + 10, 5, 'A'])
+  }
+  const price = 26000 + baselineBars * 10.25
+  const time = start + baselineBars * 3_000
+  orders.push(
+    ['NQZ6', time, price, 200, 'B'], ['NQZ6', time + 1_000, price + 10, 5, 'B'],
+    ['NQZ6', time + 3_000, price + 10.25, 5, 'B'], ['NQZ6', time + 4_000, price + 20.25, 5, 'A'],
+    ['NQZ6', time + 6_000, price + 20.5, 220, 'B'], ['NQZ6', time + 7_000, price + 10.5, 10, 'A'],
+    ['NQZ6', time + 9_000, price + 10.25, 5, 'B'], ['NQZ6', time + 10_000, price + 0.25, 5, 'A'],
+    ['NQZ6', time + 12_000, price, 300, 'A'], ['NQZ6', time + 13_000, price - 10, 30, 'A'],
+  )
+  const { dialog, chart } = await connectDirectory(page, { [filename(day)]: zstdCompressSync(tradeDbn(orders)) })
+  await expect(dialog.getByRole('heading', { name: 'ES.FUT 日档' })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+  const period = page.getByRole('button', { name: '图表周期', exact: true })
+  await period.click()
+  await page.getByRole('button', { name: '选择周期 40 Range', exact: true }).click()
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(baselineBars + 5)
+
+  const menu = page.locator('.klinecharts-pro-indicator-modal-list')
+  const toggle = menu.getByRole('button', { name: 'NQ 成交力度区', exact: true })
+  const gear = menu.getByRole('button', { name: 'NQ 成交力度区设置', exact: true })
+  const settings = page.getByRole('dialog', { name: 'NQ 成交力度区设置' })
+  await host.getByText('指标', { exact: true }).click()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  const zones = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator
+    return indicator?.result.slice(-5).map(row => row?.zone ? [row.zone.direction, row.zone.kind] : null)
+  })
+  await expect.poll(zones).toEqual([['up', 'continuation'], null, ['down', 'absorption'], null, null])
+  const probabilities = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator
+    const point = indicator?.result.at(-1) as import('../src/chart/range-touch-probability').RangeEffortPoint | undefined
+    const values = point?.touch?.probabilities
+    return { background: point?.background?.kind, status: point?.touchStatus, enabled: !!indicator?.drawForeground,
+      length: values?.length, total: values?.reduce((sum, p) => sum + p, 0).toFixed(4),
+      largestSell: point?.touch?.evidence.largestSell }
+  })
+  await expect.poll(probabilities).toMatchObject({ background: 'up', enabled: true, length: 3, total: '1.0000', largestSell: 300 })
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    coreChart.scrollToRealTime()
+  })
+  await expect(page.locator('html')).toHaveAttribute('data-nq-probability-panel', 'drawn')
+  await testInfo.attach('NQ 回踩概率面板', { body: await host.screenshot(), contentType: 'image/png' })
+  await host.getByText('指标', { exact: true }).click()
+  await gear.click()
+  await settings.getByLabel('定色方式').selectOption('pressure')
+  await settings.getByLabel('向右延伸（根）').fill('0')
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(zones).toEqual([['up', 'pressure'], null, ['up', 'pressure'], null, null])
+  await expect.poll(probabilities).toMatchObject({ background: 'up', status: 'settings', length: undefined })
+
+  await page.reload()
+  await host.getByText('指标', { exact: true }).click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await gear.click()
+  await expect(settings.getByLabel('定色方式')).toHaveValue('pressure')
+  await expect(settings.getByLabel('向右延伸（根）')).toHaveValue('0')
+})
+
 test('New York cash mode filters per-candle and visible volume profiles at the exact open', async ({ page }) => {
   const day = '2026-11-24'
   const open = Date.parse(`${day}T14:30:00Z`)

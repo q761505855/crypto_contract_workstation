@@ -1,13 +1,40 @@
 import { registerIndicator, type IndicatorDrawParams, type IndicatorTooltipData } from 'klinecharts'
 import { paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, type FootprintType } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, rangeEffortTitle, type FootprintType } from './order-flow-preferences'
+import type { RangeChartCandle } from '../market-data/chart-candle'
+import { calculateRangeEffort } from './range-effort'
+import { addRangeTouchPredictions, type RangeEffortPoint } from './range-touch-probability'
+import { drawRangeTouchLabels, latestRangeEffortPoint, rangeEffortBox, rangeTouchTooltip } from './range-touch-renderer'
 
 export const footprintTitle = '足迹图（Footprint）'
 export const cvdTitle = '累计成交量差（CVD）'
 export const visibleProfileTitle = '可见范围成交分布（Volume Profile）'
 export const candleProfileTitle = 'K线成交量分布图'
 const defaultVisibleProfile = orderFlowSettings('visibleProfile')
+const defaultEffort = orderFlowSettings('effort')
+function drawRangeEffort(params: IndicatorDrawParams<RangeEffortPoint>): boolean {
+  const { ctx, indicator, visibleRange, bounding } = params
+  const { extendBars } = (indicator.extendData as typeof defaultEffort | undefined) ?? defaultEffort
+  const active = latestRangeEffortPoint(indicator.result)?.touch?.evidence.zone
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, bounding.width, bounding.height)
+  ctx.clip()
+  for (let index = Math.max(0, visibleRange.from - extendBars); index < Math.min(visibleRange.to, indicator.result.length); index++) {
+    const zone = indicator.result[index]?.zone
+    if (!zone) continue
+    const { x, y, width, height } = rangeEffortBox(params, index, zone, extendBars)
+    ctx.fillStyle = zone.direction === 'up' ? '#21af7760' : '#9462e260'
+    ctx.strokeStyle = zone === active ? (zone.direction === 'up' ? '#66fac1' : '#dbc4ff') :
+      zone.direction === 'up' ? '#3ed49b90' : '#b190ff90'
+    ctx.lineWidth = zone === active ? 2 : 1
+    ctx.fillRect(x, y, width, height)
+    ctx.strokeRect(x, y, width, height)
+  }
+  ctx.restore()
+  return true
+}
 
 export interface FootprintDisplay {
   rows?: ReadonlyMap<number, readonly FootprintRow[]>
@@ -416,6 +443,29 @@ function flowTooltip(name: string, defaultStyles: IndicatorDrawParams['defaultSt
 }
 
 export function registerOrderFlowIndicators(): void {
+  registerIndicator<RangeEffortPoint>({
+    name: RANGE_EFFORT, shortName: rangeEffortTitle, calcParams: [], figures: [], zLevel: -2,
+    calc: (candles, { extendData }) => {
+      const settings = (extendData as typeof defaultEffort | undefined) ?? defaultEffort
+      return addRangeTouchPredictions(candles, calculateRangeEffort(candles, settings), settings)
+    },
+    draw: drawRangeEffort,
+    drawForeground: drawRangeTouchLabels,
+    createTooltipDataSource: ({ indicator, crosshair, defaultStyles, kLineDataList }) => {
+      const point = indicator.result[crosshair.dataIndex ?? indicator.result.length - 1] as RangeEffortPoint | undefined
+      const zone = point?.zone
+      const values = rangeTouchTooltip(point, crosshair.x !== undefined && crosshair.dataIndex !== undefined &&
+        point !== latestRangeEffortPoint(indicator.result))
+      if (zone) {
+        const kind = { absorption: '吸收', continuation: '顺势推动', sequence: '连续推动', pressure: '主动成交' }[zone.kind]
+        values.push({ title: '', value: `${zone.direction === 'up' ? '偏多' : '偏空'} · ${kind}` },
+          { title: 'POC ', value: zone.poc.toFixed(2) }, { title: '柱 Delta ', value: formatFlowAmount(zone.delta) })
+      } else if (kLineDataList.length && !kLineDataList.some(candle => (candle as RangeChartCandle).rangeEffort)) {
+        values.push({ title: '', value: '需要 Databento-CME 的 NQ 40 Range 已完成柱' })
+      }
+      return flowTooltip(rangeEffortTitle, defaultStyles, indicator.visible, values, true)
+    },
+  })
   registerIndicator<Partial<VwapPoint>>({
     name: VWAP, shortName: VWAP, calcParams: [], figures: [{ key: 'price' }],
     calc: (candles, { extendData }) => {

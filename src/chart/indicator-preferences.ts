@@ -7,9 +7,9 @@ import { validateRsiLevels } from './rsi'
 import { writePreference } from '../storage/preference-events'
 import { ctraderStorage } from '../storage/ctrader-storage'
 import { BIG_TRADES, bigTradeMinimum, validateBigTradeStyles } from './order-flow'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, VISIBLE_VOLUME_PROFILE, VWAP, validateOrderFlowPreferences, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, validateOrderFlowPreferences, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
 
-const fixedMainTradeIndicators = [VWAP, VISIBLE_VOLUME_PROFILE, CANDLE_VOLUME_PROFILE]
+const fixedMainTradeIndicators = [VWAP, VISIBLE_VOLUME_PROFILE, CANDLE_VOLUME_PROFILE, RANGE_EFFORT]
 
 export const CHART_INDICATORS_PREFERENCE = 'chart.indicators.v1'
 

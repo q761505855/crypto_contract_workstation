@@ -120,6 +120,7 @@ function backup(): BackupEnvelope {
           showPoc: false, showValueArea: true, valueArea: 83, showLabels: false, pocColor: '#ffe192', levelColor: '#aabbcc00',
           volumeColor: '#12345600', valueAreaColor: '#13568080', positiveColor: '#23456780', negativeColor: '#345678' },
         cvd: { reset: 'continuous', showZero: false, plot: 'candlestick' },
+        effort: { mode: 'pressure', percentile: 94, bounds: 'poc', extendBars: 0 },
       },
       main: [
         { name: 'MA', calcParams: [7, 25, 99], visible: true, styles: null },
@@ -127,6 +128,7 @@ function backup(): BackupEnvelope {
         { name: 'VWAP', calcParams: [], visible: true, styles: null },
         { name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
         { name: 'CANDLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
+        { name: 'RANGE_EFFORT', calcParams: [], visible: false, styles: null },
         { name: 'BIG_TRADES', calcParams: [0], visible: false, styles: {
           bubbleMode: 'aggregate',
           bubbleColors: [{ color: '#12345600' }, { color: '#23456780' }, { color: '#345678' }, { color: '#456789' }],
@@ -1267,8 +1269,9 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicators)
     const legacyDefaults = structuredClone(indicators)
-    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE'].includes(name))
+    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
+    delete legacyDefaults.orderFlow!.effort
     delete legacyDefaults.orderFlow!.bubbles!.maxRadius
     Object.assign(legacyDefaults.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyDefaults.orderFlow!.profile!.showDelta
@@ -1311,12 +1314,13 @@ describe('GitHubSyncService', () => {
       await expect(target.pull(client(remote))).rejects.toThrow(/orderFlow.bubbles/)
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
-    for (const [group, value] of Object.entries({ profile: { showDelta: 0 }, visibleProfile: { showDelta: null }, candleProfile: { width: 101 } })) {
+    for (const [group, value] of [['profile', { showDelta: 0 }], ['visibleProfile', { showDelta: null }], ['candleProfile', { width: 101 }],
+      ['effort', null], ['effort', { mode: '' }], ['effort', { percentile: 100 }], ['effort', { bounds: null }], ['effort', { extendBars: -1 }]] as const) {
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { [group]: value } } })
       await expect(target.pull(client(remote))).rejects.toThrow(`orderFlow.${group}`)
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
-    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE']) {
+    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT']) {
       const invalidTradeIndicator = structuredClone(indicators)
       invalidTradeIndicator.main.find(i => i.name === name)!.calcParams = [null]
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: invalidTradeIndicator })

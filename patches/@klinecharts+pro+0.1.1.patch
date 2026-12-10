@@ -156,7 +156,7 @@ index 6f78d0e..ecb3857 100644
      key: "singleLine",
      icon: t(),
      list: sl(e.locale),
-@@ -2813,10 +2876,55 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
+@@ -2813,10 +2876,56 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
      return d(n0, {
        class: "klinecharts-pro-indicator-modal-list",
        get children() {
@@ -172,6 +172,7 @@ index 6f78d0e..ecb3857 100644
 +            ["profile", "框选成交分布（Profile）", "", false],
 +            ["cvd", "累计成交量差（CVD）", "CVD", true],
 +            ["", "VWAP", "VWAP", false],
++            ["effort", "NQ 成交力度区", "RANGE_EFFORT", false],
 +            ["visibleProfile", "可见范围成交分布（Volume Profile）", "VISIBLE_VOLUME_PROFILE", false]
 +          ].map(([group, label, name, sub]) => {
 +            const row = $9.cloneNode(!0);
@@ -214,7 +215,7 @@ index 6f78d0e..ecb3857 100644
            const n = e.mainIndicators.includes(t);
            return (() => {
              const r = $9.cloneNode(!0);
-@@ -2836,7 +2944,7 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
+@@ -2836,7 +2945,7 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
          })), (() => {
            const t = L9.cloneNode(!0);
            return m(t, () => l("sub_indicator", e.locale)), t;
@@ -223,7 +224,7 @@ index 6f78d0e..ecb3857 100644
            const n = t in e.subIndicators;
            return (() => {
              const r = $9.cloneNode(!0);
-@@ -2967,6 +3075,9 @@ function x9(e) {
+@@ -2967,6 +3076,9 @@ function x9(e) {
        component: "select",
        dataSource: [
          { key: "candle_solid", text: l("candle_solid", e) },
@@ -233,7 +234,7 @@ index 6f78d0e..ecb3857 100644
          { key: "candle_stroke", text: l("candle_stroke", e) },
          { key: "candle_up_stroke", text: l("candle_up_stroke", e) },
          { key: "candle_down_stroke", text: l("candle_down_stroke", e) },
-@@ -3058,7 +3169,8 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3058,7 +3170,8 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
              case "select": {
                c = d(o5, {
                  style: {
@@ -243,7 +244,7 @@ index 6f78d0e..ecb3857 100644
                  },
                  get value() {
                    return l(C, e.locale);
-@@ -3115,6 +3227,360 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3115,6 +3228,360 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
      return Z(() => G(t, "src", e.url)), t;
    }
  }), bl = {
@@ -604,7 +605,7 @@ index 6f78d0e..ecb3857 100644
    AO: [
      { paramNameKey: "params_1", precision: 0, min: 1, default: 5 },
      { paramNameKey: "params_2", precision: 0, min: 1, default: 34 }
-@@ -3242,9 +3708,113 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3242,9 +3709,113 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
    ]
  }, xl = /* @__PURE__ */ g('<div class="klinecharts-pro-indicator-setting-modal-content"></div>'), kl = /* @__PURE__ */ g("<span></span>"), Al = (e) => {
    const [t, n] = $(B.clone(e.params.calcParams)), r = (a) => bl[a];
@@ -719,7 +720,7 @@ index 6f78d0e..ecb3857 100644
      },
      width: 360,
      get buttons() {
-@@ -3255,7 +3825,20 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3255,7 +3826,20 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
            const a = r(e.params.indicatorName), i = [];
            B.clone(t()).forEach((o, s) => {
              !B.isValid(o) || o === "" ? "default" in a[s] && i.push(a[s].default) : i.push(o);
@@ -741,7 +742,7 @@ index 6f78d0e..ecb3857 100644
          }
        }];
      },
-@@ -3264,15 +3847,18 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3264,15 +3848,18 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
      },
      get children() {
        const a = xl.cloneNode(!0);
@@ -763,7 +764,7 @@ index 6f78d0e..ecb3857 100644
          },
          get precision() {
            return i.precision;
-@@ -3280,11 +3866,14 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3280,11 +3867,14 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
          get min() {
            return i.min;
          },
@@ -779,7 +780,7 @@ index 6f78d0e..ecb3857 100644
      }
    });
  }, Ml = /* @__PURE__ */ g('<svg viewBox="0 0 1024 1024"><path d="M945.066667 898.133333l-189.866667-189.866666c55.466667-64 87.466667-149.333333 87.466667-241.066667 0-204.8-168.533333-373.333333-373.333334-373.333333S96 264.533333 96 469.333333 264.533333 842.666667 469.333333 842.666667c91.733333 0 174.933333-34.133333 241.066667-87.466667l189.866667 189.866667c6.4 6.4 14.933333 8.533333 23.466666 8.533333s17.066667-2.133333 23.466667-8.533333c8.533333-12.8 8.533333-34.133333-2.133333-46.933334zM469.333333 778.666667C298.666667 778.666667 160 640 160 469.333333S298.666667 160 469.333333 160 778.666667 298.666667 778.666667 469.333333 640 778.666667 469.333333 778.666667z"></path></svg>'), wl = /* @__PURE__ */ g('<img alt="symbol">'), Sl = /* @__PURE__ */ g("<li><div><span></span></div></li>"), Tl = (e) => {
-@@ -3341,6 +3930,65 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
+@@ -3341,6 +3931,65 @@ const pl = /* @__PURE__ */ g('<div class="klinecharts-pro-setting-modal-content"
  };
  q(["click"]);
  const Il = /* @__PURE__ */ g('<i class="icon-close klinecharts-pro-load-icon"></i>'), Nl = /* @__PURE__ */ g('<div class="klinecharts-pro-content"><div class="klinecharts-pro-widget"></div></div>');
@@ -845,15 +846,15 @@ index 6f78d0e..ecb3857 100644
  function V1(e, t, n, r) {
    return t === "VOL" && (r = {
      gap: {
-@@ -3349,6 +3997,7 @@ function V1(e, t, n, r) {
+@@ -3349,6 +3998,7 @@ function V1(e, t, n, r) {
      ...r
    }), (e == null ? void 0 : e.createIndicator({
      name: t,
-+    ...(["PIVOTS", "SUPERTREND", "TTM_SQUEEZE", "MARKET_SESSIONS", "BIG_TRADES", "FOOTPRINT", "CVD", "VWAP", "VISIBLE_VOLUME_PROFILE", "CANDLE_VOLUME_PROFILE"].includes(t) ? {} : {
++    ...(["PIVOTS", "SUPERTREND", "TTM_SQUEEZE", "MARKET_SESSIONS", "BIG_TRADES", "FOOTPRINT", "CVD", "VWAP", "VISIBLE_VOLUME_PROFILE", "CANDLE_VOLUME_PROFILE", "RANGE_EFFORT"].includes(t) ? {} : {
      // @ts-expect-error
      createTooltipDataSource: ({
        indicator: a,
-@@ -3359,10 +4008,11 @@ function V1(e, t, n, r) {
+@@ -3359,10 +4009,11 @@ function V1(e, t, n, r) {
          icons: o
        };
      }
@@ -866,7 +867,7 @@ index 6f78d0e..ecb3857 100644
    const [i, o] = $(e.theme), [s, c] = $(e.styles), [C, u] = $(e.locale), [y, p] = $(e.symbol), [L, M] = $(e.period), [P, K] = $(!1), [w, Q] = $([...e.mainIndicators]), [S, A] = $({}), [b, O] = $(!1), [H, t1] = $({
      key: e.timezone,
      text: b9(e.timezone, e.locale)
-@@ -3389,7 +4039,9 @@ const Dl = (e) => {
+@@ -3389,7 +4040,9 @@ const Dl = (e) => {
      setSymbol: p,
      getSymbol: () => y(),
      setPeriod: M,
@@ -877,7 +878,7 @@ index 6f78d0e..ecb3857 100644
    });
    const c1 = () => {
      n == null || n.resize();
-@@ -3397,6 +4049,10 @@ const Dl = (e) => {
+@@ -3397,6 +4050,10 @@ const Dl = (e) => {
    }, D1 = (h, f, v) => {
      let _ = f, E = _;
      switch (h.timespan) {
@@ -888,7 +889,7 @@ index 6f78d0e..ecb3857 100644
        case "minute": {
          _ = _ - _ % (60 * 1e3), E = _ - v * h.multiplier * 60 * 1e3;
          break;
-@@ -3405,28 +4057,23 @@ const Dl = (e) => {
+@@ -3405,28 +4058,23 @@ const Dl = (e) => {
          break;
        }
        case "day": {
@@ -925,7 +926,7 @@ index 6f78d0e..ecb3857 100644
          break;
        }
      }
-@@ -3475,10 +4122,37 @@ const Dl = (e) => {
+@@ -3475,10 +4123,37 @@ const Dl = (e) => {
      e.subIndicators.forEach((f) => {
        const v = V1(n, f, !0);
        v && (h[f] = v);
@@ -967,11 +968,11 @@ index 6f78d0e..ecb3857 100644
        })();
      }), n == null || n.subscribeAction(g5.OnTooltipIconClick, (f) => {
        if (f.indicatorName)
-@@ -3498,12 +4172,18 @@ const Dl = (e) => {
+@@ -3498,12 +4173,18 @@ const Dl = (e) => {
              break;
            }
            case "setting": {
-+            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile" }[f.indicatorName];
++            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile", RANGE_EFFORT: "effort" }[f.indicatorName];
 +            if (e.onOrderFlowSettings && flowGroup) {
 +              e.onOrderFlowSettings(flowGroup);
 +              break;
@@ -987,7 +988,7 @@ index 6f78d0e..ecb3857 100644
              });
              break;
            }
-@@ -3520,25 +4200,33 @@ const Dl = (e) => {
+@@ -3520,25 +4201,33 @@ const Dl = (e) => {
          }
      });
    }), k0(() => {
@@ -1034,7 +1035,7 @@ index 6f78d0e..ecb3857 100644
    }), a1(() => {
      const h = i();
      n == null || n.setStyles(h);
-@@ -3654,6 +4342,8 @@ const Dl = (e) => {
+@@ -3654,6 +4343,8 @@ const Dl = (e) => {
      },
      get children() {
        return d(hl, {
@@ -1043,7 +1044,7 @@ index 6f78d0e..ecb3857 100644
          get locale() {
            return e.locale;
          },
-@@ -3725,7 +4415,7 @@ const Dl = (e) => {
+@@ -3725,7 +4416,7 @@ const Dl = (e) => {
            const f = {};
            h.forEach((v) => {
              const _ = v.key;
@@ -1052,7 +1053,7 @@ index 6f78d0e..ecb3857 100644
            }), n == null || n.setStyles(f);
          }
        });
-@@ -3767,11 +4457,12 @@ const Dl = (e) => {
+@@ -3767,11 +4458,12 @@ const Dl = (e) => {
              calcParams: []
            });
          },
@@ -1067,7 +1068,7 @@ index 6f78d0e..ecb3857 100644
            }, f.paneId);
          }
        });
-@@ -3875,7 +4566,7 @@ class jl {
+@@ -3875,7 +4567,7 @@ class jl {
        this._container = t.container;
      this._container.classList.add("klinecharts-pro"), this._container.setAttribute("data-theme", t.theme ?? "light");
      const n = this;
@@ -1076,7 +1077,7 @@ index 6f78d0e..ecb3857 100644
        ref: (r) => {
          n._chartApi = r;
        },
-@@ -3894,6 +4585,12 @@ class jl {
+@@ -3894,6 +4586,12 @@ class jl {
        get drawingBarVisible() {
          return t.drawingBarVisible ?? !0;
        },
@@ -1089,7 +1090,7 @@ index 6f78d0e..ecb3857 100644
        get symbol() {
          return t.symbol;
        },
-@@ -3994,12 +4691,23 @@ class jl {
+@@ -3994,12 +4692,23 @@ class jl {
    getPeriod() {
      return this._chartApi.getPeriod();
    }

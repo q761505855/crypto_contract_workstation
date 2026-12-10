@@ -591,6 +591,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         showPoc: true, showValueArea: false, valueArea: 86, showLabels: false, pocColor: '#ff8321', levelColor: '#abcdef',
         volumeColor: '#12345600', valueAreaColor: '#23457800', positiveColor: '#23456780', negativeColor: '#345678' },
       cvd: { reset: 'continuous', showZero: false, plot: 'candlestick' },
+      effort: { mode: 'pressure', percentile: 92, bounds: 'poc', extendBars: 0 },
     },
     main: [
       {
@@ -603,6 +604,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
       { name: 'VWAP', calcParams: [], visible: true, styles: null },
       { name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
       { name: 'CANDLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
+      { name: 'RANGE_EFFORT', calcParams: [], visible: false, styles: null },
       { name: 'BIG_TRADES', calcParams: [0], visible: false, styles: {
         bubbleMode: 'aggregate',
         bubbleColors: [{ color: '#12345600' }, { color: '#23456780' }, { color: '#345678' }, { color: '#456789' }],
@@ -1030,8 +1032,9 @@ describe('WorkstationBackupService', () => {
     await target.import(archive)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicatorPreferences())
     const legacyIndicators = indicatorPreferences()
-    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE'].includes(name))
+    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
+    delete legacyIndicators.orderFlow!.effort
     delete legacyIndicators.orderFlow!.bubbles!.maxRadius
     Object.assign(legacyIndicators.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyIndicators.orderFlow!.profile!.showDelta
@@ -1085,6 +1088,11 @@ describe('WorkstationBackupService', () => {
       await expect(target.import(archive)).rejects.toThrow(`orderFlow.${group}`)
       expect((await target.exportAll()).data).toEqual(before)
     }
+    for (const effort of [null, { mode: '' }, { percentile: 69 }, { bounds: null }, { extendBars: 1.5 }]) {
+      archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { effort } } as ChartIndicatorPreferences
+      await expect(target.import(archive)).rejects.toThrow(/orderFlow.effort/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
     for (const bubbles of [{ thresholdUnit: null }, { maxQuantity: '10' }, { minLots: 2, maxLots: 1 },
       { sizeByVolume: null }, { opacityByVolume: 0 }, { fixedRadius: 0 },
       { maxRadius: null }, { maxRadius: 0 }, { maxRadius: 79.5 }, { maxRadius: 81 }]) {
@@ -1116,7 +1124,7 @@ describe('WorkstationBackupService', () => {
     }
   })
 
-  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
+  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE', 'RANGE_EFFORT'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
     const storage = new MemoryPreferences()
     storage.setItem('marketData.binanceBaseUrl', 'https://original.test')
     const databaseName = `bad-indicator-${crypto.randomUUID()}`

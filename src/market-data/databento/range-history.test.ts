@@ -29,10 +29,16 @@ describe('Databento Range history', () => {
     const beforeBreak = (await read(0)).candles
     expect(beforeBreak).toHaveLength(1)
     expect(beforeBreak[0]).toMatchObject({ open: '26000', high: '26010', close: '26010', volume: '5', isClosed: false })
+    expect(beforeBreak[0].effort).toBeUndefined()
+    expect(beforeBreak[0].flow).toMatchObject({ effort: { buy: { volume: 3 }, sell: { volume: 0 } }, largestBuy: 3, largestSell: 0 })
     const afterBreak = (await read(1)).candles
     expect(afterBreak.map(bar => [bar.close, bar.volume, bar.isClosed])).toEqual([
       ['26010', '5', true], ['26010.25', '5', false],
     ])
+    expect(afterBreak[0].effort).toEqual({ buy: { volume: 3, poc: 26010 }, sell: { volume: 0, poc: 26010 },
+      highDelta: 3, lowDelta: 0, highBuyPoc: 26010, lowSellPoc: 26000 })
+    expect(afterBreak[1].effort).toBeUndefined()
+    expect(afterBreak[1].flow).toMatchObject({ effort: { buy: { volume: 0 }, sell: { volume: 5 } }, largestBuy: 0, largestSell: 5 })
     const afterGap = (await read(2)).candles
     expect(afterGap.map(bar => [bar.open, bar.close, bar.volume])).toEqual([
       ['26000', '26010', '5'], ['26010.25', '26010.25', '5'], ['26035', '26035', '7'],
@@ -49,5 +55,6 @@ describe('Databento Range history', () => {
     expect(larger.candles.map(bar => [bar.open, bar.close, bar.volume])).toEqual([
       ['26000', '26010.25', '10'], ['26035', '26038', '18'],
     ])
+    expect(larger.candles.every(bar => !bar.effort && !bar.flow)).toBe(true)
   })
 })

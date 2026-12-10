@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 和 CVD） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -92,6 +92,10 @@ K线成交量分布图以 `CANDLE_VOLUME_PROFILE` 保存在 `chartIndicators.mai
 Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或个别设置字段时保留本机值，本机没有该字段时运行时使用默认值。显式空指标列表、布尔 `false`、数字 `0` 和透明色原样恢复。提供的非法类型、空值、数值范围或枚举值在写入数据前拒绝。自动同步恢复会重建界面，手动恢复后按提示刷新。当前图表缩放、逐笔数据和计算缓存属于运行状态。
 
 足迹图的数值内容沿用 `chartIndicators.orderFlow.footprint.type`，图形内容使用可选的同组字段 `plotType`。图形可选 `bidAsk`、`volume`、`delta`、`volumeDelta` 或 `matchText`。旧档缺少 `plotType` 时保留本机值，本机无值时图形跟随数值，延续旧版显示组合。显式 `matchText` 恢复跟随模式，空字符串、`null` 和未知值在写入前拒绝。两项沿用足迹图设置组进行本地、应用配置／完整 JSON 和 GitHub 应用配置往返。
+
+NQ 成交力度区的选择和显隐保存在 `chartIndicators.main` 的 `RANGE_EFFORT` 条目。主图只允许一个条目，`calcParams` 为空数组，`visible: false` 原样恢复。设置保存在 `chartIndicators.orderFlow.effort`。`mode` 接受 `confirmed`（默认）或 `pressure`，`bounds` 接受 `candle`（默认）或 `poc`，`percentile` 接受 70–99 的整数（默认 82），`extendBars` 接受 0–80 的整数（默认 20），0 表示仅覆盖触发柱。旧档缺少设置组或某个字段时保留本机对应值，本机无值时使用默认值。恢复已有指标列表时按列表应用，显式空列表清空，旧列表缺少该指标时不主动添加。缺少整个 `chartIndicators` 时保留本机配置。空值或非法值在写入前拒绝。
+
+力度区的设置与选择共同进入应用配置、完整 JSON 及 GitHub「应用配置」，沿用 Schema 1 和现有的差异比较、校验和、冲突与恢复流程。设置保存后即时应用，自动恢复会重建界面，手动导入和拉取按提示刷新。逐笔文件、聚合后的力度数据和计算出的色块留在设备上，由行情重新计算。
 
 主图市场开收盘指标 `MARKET_SESSIONS` 的 `calcParams` 为显式空数组。旧存档中合法的两个提前分钟数按原范围校验后迁移为空数组；非法值在任何写入前拒绝。`visible: false` 原样恢复。选择、显隐和样式通过现有 `chartIndicators` 覆盖本地、应用配置／完整 JSON 及 GitHub“应用配置”，沿用现有差异、校验和、冲突与恢复流程。旧存档有指标列表时按列表恢复，缺少整个 `chartIndicators` 时保留本地配置。自动恢复随图表重建生效，手动恢复后按提示刷新。配置格式仍为 Schema 1，未来时段按交易日历动态计算。
 

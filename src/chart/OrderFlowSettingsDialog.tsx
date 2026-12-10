@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
-import { bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, validateOrderFlowPreferences, volumeProfileColorFields, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
+import { bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, rangeEffortTitle, validateOrderFlowPreferences, volumeProfileColorFields, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { VOLUME_PROFILE_ROW_SIZE_PERCENT, volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
 import { candleProfileTitle, cvdTitle, footprintTitle, visibleProfileTitle } from './order-flow-indicators'
 import { bigTradesTitle } from './order-flow-renderers'
@@ -9,7 +9,7 @@ import './order-flow-settings.css'
 
 const titles: Record<OrderFlowGroup, string> = {
   footprint: footprintTitle, bubbles: bigTradesTitle, cvd: cvdTitle, profile: '框选成交分布（Profile）',
-  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle,
+  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle, effort: rangeEffortTitle,
 }
 
 type Draft = Record<string, string | number | boolean>
@@ -52,6 +52,9 @@ const sections = {
   cvd: [
     { title: '累计与显示', open: true, fields: ['reset', 'plot', 'lineWidth', 'showZero'] },
     { title: '配色', fields: ['positiveColor', 'negativeColor', 'zeroColor'] },
+  ],
+  effort: [
+    { title: '力度区规则', open: true, fields: ['mode', 'percentile', 'bounds', 'extendBars'] },
   ],
 } satisfies { [G in OrderFlowGroup]: readonly SettingsSection<G>[] }
 
@@ -102,6 +105,7 @@ const visibility: Record<OrderFlowGroup, Readonly<Record<string, (values: Draft)
     lineWidth: values => values.plot === 'line',
     zeroColor: values => !!values.showZero,
   },
+  effort: {},
 }
 
 export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClose, onSave }: {
@@ -190,6 +194,7 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
       {isProfile && <p className="order-flow-hint">档宽固定为{group === 'candleProfile' ? '本根 K 线高低价差'
         : group === 'visibleProfile' ? '当前可见 K 线高低价差' : '框选区间成交高低价差'}的 {VOLUME_PROFILE_ROW_SIZE_PERCENT}%。三种成交分布共用价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
+      {group === 'effort' && <p className="order-flow-hint">适用于 Databento-CME 的 NQ 40 Range，至少需要 40 根有效历史柱。默认模式等下一根收柱确认，色块标在触发柱。</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]
         const bodyId = `${formId}-${index}`
