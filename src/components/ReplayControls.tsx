@@ -2,7 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import Decimal from 'decimal.js'
 import { isLocalPriceSource, isOkxPriceSource, isPriceSource, type PriceSource } from '../market-data/price-source-preferences'
 import type { MarketSelection } from '../market-data/models'
-import { CTRADER_TIMEFRAMES, nextOpenTime } from '../market-data/intervals'
+import { alignOpenTime, CTRADER_TIMEFRAMES, nextOpenTime } from '../market-data/intervals'
+import { isRangePeriod } from '../market-data/range-bars'
+import { chartPeriodLabel, CTRADER_PERIODS } from '../chart/chart-config'
 import type {
   ReplayMode,
   ReplaySpeed,
@@ -21,6 +23,8 @@ import type { SimulationController } from '../simulation/useSimulationController
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { TimeJumpControl } from './TimeJumpControl'
 import { formatDisplayTime } from '../format-display-time'
+
+const RANGE_REPLAY_ANCHOR = CTRADER_PERIODS.find(period => period.text === '15s')!
 
 interface ReplayControlsProps {
   priceSource?: PriceSource
@@ -321,8 +325,11 @@ export function ReplayControls({
   function createSession(): void {
     if (!validCreation || chartStartTime === null || !saveSetup()) return
     pauseViewport()
+    const range = isRangePeriod(selection.period.text)
     void replay.createSession({
-      symbol: selection.symbol, period: selection.period, startTime: chartStartTime,
+      symbol: selection.symbol,
+      period: range ? RANGE_REPLAY_ANCHOR : selection.period,
+      startTime: range ? alignOpenTime(chartStartTime, RANGE_REPLAY_ANCHOR.text, 'floor') : chartStartTime,
       initialBalance, slippageRate, playbackMode,
       ...(typeof setupDraft.leverage === 'string' ? { leverage } :
         setupDraft.leverage === undefined && savedLeverage !== undefined ? { preferredLeverage: savedLeverage } : {}),
@@ -402,13 +409,15 @@ export function ReplayControls({
   const manageSessions = <button type="button" onClick={() => { pauseViewport(); onManageSessions() }}>会话管理</button>
 
   if (session === null) {
-    const startLabel = chartStartTime === null ? '等待图表 K 线' : formatDisplayTime(
-      tickMode ? nextOpenTime(chartStartTime, selection.period.text) : chartStartTime,
-      undefined, selection.period.text === '15s' ? 'second' : 'minute',
-    )
+    const range = isRangePeriod(selection.period.text)
+    const anchorPeriod = range ? RANGE_REPLAY_ANCHOR.text : selection.period.text
+    const anchorTime = chartStartTime !== null && range ? alignOpenTime(chartStartTime, anchorPeriod, 'floor') : chartStartTime
+    const startLabel = anchorTime === null ? '等待图表 K 线' : formatDisplayTime(
+      tickMode ? nextOpenTime(anchorTime, anchorPeriod) : anchorTime,
+      undefined, anchorPeriod === '15s' ? 'second' : 'minute')
     return <section className="replay-controls replay-setup" data-testid="replay-controls">
       <TimeJumpControl compact disabled={interactionLocked}
-        showSeconds={selection.period.text === '15s'}
+        showSeconds={range || selection.period.text === '15s'}
         defaultTimestamp={isLocalPriceSource(priceSource) ? chartStartTime ?? undefined : undefined}
         onJump={timestamp => { pauseViewport(); onJumpToTime(timestamp) }}
         onLocateLatest={() => { pauseViewport(); onLocateLatest() }} />
@@ -429,7 +438,7 @@ export function ReplayControls({
       {replay.busy && replay.preparationStatus && <span className="replay-preparation" role="status">{replay.preparationStatus}</span>}
       {!settingsOpen && replay.error && <span className="replay-error" role="alert">{replay.error}</span>}
       <WorkspaceDialog open={settingsOpen} title="回放会话设置" onClose={closeSetup}>
-        <p className="muted-text">{selection.symbol.ticker} · {selection.period.text} · 起点：{startLabel}</p>
+        <p className="muted-text">{selection.symbol.ticker} · {chartPeriodLabel(selection.period.text)} · 起点：{startLabel}</p>
         <label className="panel-field">
           初始资金{cme ? '（USD）' : terms ? '（' + terms.accountCurrency + '）' : ''}
           <input
@@ -475,7 +484,7 @@ export function ReplayControls({
   return (
     <section className="replay-controls" data-testid="replay-controls">
       <TimeJumpControl compact
-        showSeconds={selection.period.text === '15s'}
+        showSeconds={selection.period.text === '15s' || isRangePeriod(selection.period.text)}
         defaultTimestamp={isLocalPriceSource(priceSource) ? session.currentTime : undefined}
         disabled={interactionLocked}
         onJump={onJumpToTime}

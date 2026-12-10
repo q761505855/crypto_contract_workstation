@@ -1,10 +1,11 @@
 import { SUPPORTED_TIMEFRAMES } from '../market-data/intervals'
+import { RANGE_PERIODS } from '../market-data/range-bars'
 import { writePreference } from '../storage/preference-events'
 import { ctraderStorage } from '../storage/ctrader-storage'
 
 export const PINNED_PERIODS_KEY = 'chart.pinnedPeriods.v1'
 export const DEFAULT_PINNED_PERIODS: readonly string[] = ['5m', '15m', '1h', '4h']
-const PINNABLE_PERIODS = ['15s', ...SUPPORTED_TIMEFRAMES]
+const PINNABLE_PERIODS = ['15s', ...SUPPORTED_TIMEFRAMES, ...Object.keys(RANGE_PERIODS)]
 
 export function validatePinnedPeriods(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((text) =>

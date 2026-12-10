@@ -8,6 +8,7 @@ import type { ChartIndicatorPreferences } from './indicator-preferences'
 import type { CandleType, TooltipShowRule } from 'klinecharts'
 import { readCandleColor, readCandleTransparency, readCandleType, type CandleDirection } from './candle-preferences'
 import { WORKSTATION_TIMEFRAMES } from '../market-data/intervals'
+import { cmeRangeTickSize, isRangePeriod, RANGE_PERIODS } from '../market-data/range-bars'
 
 export const DEFAULT_SYMBOL: SymbolInfo = Object.freeze({
   exchange: 'BINANCE',
@@ -64,6 +65,23 @@ export const CTRADER_PERIODS: readonly Period[] = Object.freeze(WORKSTATION_TIME
   timespan: periodUnits[text.slice(-1) as keyof typeof periodUnits],
 })))
 export const DEFAULT_CTRADER_PERIOD = CTRADER_PERIODS.find(period => period.text === '15m')!
+const CME_RANGE_PERIODS: readonly Period[] = Object.entries(RANGE_PERIODS).map(([text, multiplier]) => ({
+  text, multiplier, timespan: 'range',
+}))
+const CME_CHART_PERIODS = [...CTRADER_PERIODS, ...CME_RANGE_PERIODS]
+
+export function chartPeriods(symbol: SymbolInfo): readonly Period[] {
+  return symbol.exchange === 'CME' && cmeRangeTickSize(symbol.ticker) !== undefined ? CME_CHART_PERIODS : CTRADER_PERIODS
+}
+
+export function chartPeriodForSymbol(symbol: SymbolInfo, period: Period): Period {
+  return isRangePeriod(period.text) && !chartPeriods(symbol).some(candidate => candidate.text === period.text)
+    ? DEFAULT_CTRADER_PERIOD : period
+}
+
+export function chartPeriodLabel(period: string): string {
+  return isRangePeriod(period) ? `${RANGE_PERIODS[period]} Range` : period
+}
 export const DEFAULT_CHART_TIMEZONE = 'Asia/Shanghai'
 
 export const DEFAULT_MAIN_INDICATORS = Object.freeze(['MA'])
@@ -103,7 +121,7 @@ export function createChartOptions(
       indicatorPreferences?.main.map((indicator) => indicator.name) ??
       [...DEFAULT_MAIN_INDICATORS],
     period,
-    periods: [...CTRADER_PERIODS],
+    periods: [...chartPeriods(symbol)],
     subIndicators:
       indicatorPreferences?.sub.flatMap((pane) =>
         pane.indicators.map((indicator) => indicator.name),

@@ -5,7 +5,8 @@ import {
   createChartOptions,
   DEFAULT_CTRADER_SYMBOL,
   DEFAULT_CTRADER_PERIOD,
-  CTRADER_PERIODS,
+  chartPeriods,
+  chartPeriodForSymbol,
 } from './chart-config'
 import { DemoDatafeed } from './demo-datafeed'
 import {
@@ -673,7 +674,7 @@ export function ChartWorkspace({
   }, [])
 
   function selectCompactPeriod(periodText: string): void {
-    const nextPeriod = CTRADER_PERIODS.find(
+    const nextPeriod = chartPeriods(symbolRef.current).find(
       (candidate) => candidate.text === periodText,
     )
     if (nextPeriod === undefined) return
@@ -687,6 +688,11 @@ export function ChartWorkspace({
 
   function selectSymbol(nextSymbol: SymbolInfo): void {
     symbolRef.current = nextSymbol
+    const nextPeriod = chartPeriodForSymbol(nextSymbol, periodRef.current)
+    if (nextPeriod !== periodRef.current) {
+      periodRef.current = nextPeriod
+      adapterRef.current?.setPeriod(nextPeriod)
+    }
     adapterRef.current?.setSymbol(nextSymbol)
     setSymbolPickerOpen(false)
     onSelectionChange?.({
@@ -866,7 +872,7 @@ export function ChartWorkspace({
     </div>
   )
 
-  const periodSelector = <PeriodSelector value={period.text} onChange={selectCompactPeriod} allowPinning={!auxiliary} />
+  const periodSelector = <PeriodSelector value={period.text} onChange={selectCompactPeriod} allowPinning={!auxiliary} periods={chartPeriods(symbol)} />
   const expanded = chartHeight !== null && canExpand
   const settingsSnapshot = orderFlowDialog ? adapterRef.current?.getIndicatorPreferences?.() : undefined
   const bubble = settingsSnapshot?.main.find(setting => setting.name === BIG_TRADES)

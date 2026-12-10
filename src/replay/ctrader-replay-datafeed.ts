@@ -3,6 +3,7 @@ import type { KLineData } from 'klinecharts'
 import { toChartCandle } from '../market-data/chart-candle'
 import { readChartHistory } from '../market-data/indicator-history'
 import { alignOpenTime, nextOpenTime, shiftOpenTime } from '../market-data/intervals'
+import { isRangePeriod } from '../market-data/range-bars'
 import type { MarketCandle, MarketSelection } from '../market-data/models'
 import { loadClosedReplayBars, type CTraderReplayMarket } from './ctrader-replay-bars'
 import { CTraderReplayTicks } from './ctrader-replay-ticks'
@@ -18,6 +19,7 @@ const HISTORY_ERROR_RETRY_MS = 3_000
 interface ReplayTail {
   position: ReplayContext
   nextClose?: number
+  rangeStart?: number
 }
 
 interface Subscription extends Partial<ReplayTail> {
@@ -48,6 +50,7 @@ function timelineChanged(before: ReplayContext | null, after: ReplayContext | nu
 }
 
 export function ctraderReplayChartNeedsReload(before: ReplayContext, after: ReplayContext, timeframe: string): boolean {
+  if (isRangePeriod(timeframe)) return replayVisibleUntil(after) - replayVisibleUntil(before) > DAY
   return replayVisibleUntil(before) < shiftOpenTime(replayVisibleUntil(after), timeframe, -PAGE_SIZE)
 }
 
@@ -127,6 +130,7 @@ export class CTraderReplayDatafeed implements Datafeed {
     if (restart || reloadChart) {
       subscription.position = context
       subscription.nextClose = undefined
+      subscription.rangeStart = undefined
     } else {
       void this.emitBars(subscription)
     }
@@ -160,6 +164,21 @@ export class CTraderReplayDatafeed implements Datafeed {
       return generation === this.generation ? rows : this.getHistoryKLineData(symbol, period, from, to, false, signal)
     }
     const until = replayVisibleUntil(context)
+    if (isRangePeriod(period.text)) {
+      const upper = from >= to || from >= until ? until : Math.min(to + 1, until)
+      const page = await this.service.loadRangeCandles?.(context.symbol, period.text, {
+        from: from >= to || from >= until ? 0 : from, until: upper, limit: PAGE_SIZE,
+        cursor: { until, tickIndex: context.cursorTickIndex }, signal,
+      })
+      signal?.throwIfAborted()
+      const latest = this.context
+      if (generation !== this.generation || latest && upper === until && compareReplayPositions(latest, context) > 0) {
+        return this.getHistoryKLineData(symbol, period, from, to, false, signal)
+      }
+      const candles = page?.candles.map(toChartCandle) ?? []
+      if (upper === until) this.tails.set(this.key(symbol, period), { position: context, rangeStart: candles.at(-1)?.timestamp })
+      return candles
+    }
     const nativeUntil = replayConfirmedUntil(context)
     const upper = Math.min(to, until - 1)
     const pageSize = this.service.historyPageSize?.(period.text) ?? PAGE_SIZE
@@ -199,6 +218,15 @@ export class CTraderReplayDatafeed implements Datafeed {
       return generation === this.generation ? page ?? null : { candles: [], hasMore: true }
     }
     if (symbol.ticker.toUpperCase() !== context.symbol) return { candles: [], hasMore: true }
+    if (isRangePeriod(period.text)) {
+      const until = replayVisibleUntil(context)
+      const page = await this.service.loadRangeCandles?.(context.symbol, period.text, {
+        from: 0, until: Math.min(before, until), limit: PAGE_SIZE,
+        cursor: { until, tickIndex: context.cursorTickIndex }, signal,
+      })
+      return generation === this.generation ? { candles: page?.candles.map(toChartCandle) ?? [], hasMore: page?.hasMore ?? false }
+        : { candles: [], hasMore: true }
+    }
     const key = `${this.key(symbol, period)}:${before}`
     const { bars, hasMore, cursor } = await this.olderPage(context, period, this.olderCursors.get(key) ?? before, signal)
     if (generation !== this.generation) return { candles: [], hasMore: true }
@@ -209,6 +237,17 @@ export class CTraderReplayDatafeed implements Datafeed {
   }
 
   async getNewerHistory(symbol: SymbolInfo, period: Period, after: number, signal?: AbortSignal) {
+    const context = this.context
+    if (context !== null && isRangePeriod(period.text) && symbol.ticker.toUpperCase() === context.symbol) {
+      const generation = this.generation
+      const until = replayVisibleUntil(context)
+      const page = await this.service.loadRangeCandles?.(context.symbol, period.text, {
+        from: after + 1 / 4096, until, limit: PAGE_SIZE, forward: true,
+        cursor: { until, tickIndex: context.cursorTickIndex }, signal,
+      })
+      return generation === this.generation ? { candles: page?.candles.map(toChartCandle) ?? [], hasMore: page?.hasMore ?? false }
+        : { candles: [], hasMore: true }
+    }
     if (this.context !== null || !this.base.getNewerHistory) return null
     const generation = this.generation
     const page = await this.base.getNewerHistory(symbol, period, after, signal)
@@ -324,6 +363,20 @@ export class CTraderReplayDatafeed implements Datafeed {
     const request = new AbortController()
     subscription.request = request
     try {
+      if (isRangePeriod(timeframe)) {
+        const visibleUntil = replayVisibleUntil(context)
+        const page = await this.service.loadRangeCandles?.(context.symbol, timeframe, {
+          from: subscription.rangeStart ?? 0, until: visibleUntil, limit: subscription.rangeStart === undefined ? PAGE_SIZE : undefined,
+          cursor: { until: visibleUntil, tickIndex: context.cursorTickIndex }, signal: request.signal,
+        })
+        if (request.signal.aborted || this.subscription !== subscription) return
+        for (const candle of page?.candles ?? []) {
+          subscription.callback(toChartCandle(candle))
+          subscription.rangeStart = candle.openTime
+        }
+        subscription.position = context
+        return
+      }
       let closed: MarketCandle[] = []
       let nextClose = subscription.nextClose
       if (since < until && (nextClose === undefined || nextClose <= until)) {

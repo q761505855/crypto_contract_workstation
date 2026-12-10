@@ -7,7 +7,7 @@ import { BIG_TRADES, DEFAULT_BIG_TRADE_NOTIONAL, VOLUME_PROFILE_TOOL, bigTradeCo
 import type { TradeRange } from '../market-data/bybit/combined-source'
 import { drawingIndexAt } from './drawing-coordinates'
 import { tradeBubblePrice, type TradeBar, type TradeBubble } from './order-flow-bars'
-import { nextOpenTime } from '../market-data/intervals'
+import { chartCandleBounds } from '../market-data/chart-candle'
 import { bigTradeThreshold, orderFlowSettings } from './order-flow-preferences'
 import { formatProfileAmount, registerOrderFlowIndicators } from './order-flow-indicators'
 import type { DisplayedTradeBubble } from './order-flow-bubbles'
@@ -229,7 +229,7 @@ function drawBigTrades({ ctx, indicator, xAxis, yAxis, visibleRange, bounding, k
     if (!points) continue
     const bar = display.bars?.get(candle.timestamp)
     if (!bar) continue
-    const end = nextOpenTime(candle.timestamp, display.timeframe)
+    const { fromUs, untilUs } = chartCandleBounds(candle, display.timeframe)
     for (const point of points) {
       const { trade, amount } = point
       const radius = tradeBubbleRadius(amount, threshold, settings)
@@ -237,7 +237,7 @@ function drawBigTrades({ ctx, indicator, xAxis, yAxis, visibleRange, bounding, k
       if (open === undefined) continue
       const y = yAxis.convertToPixel(tradeBubblePrice(trade, bar, open, display.projectToCandle))
       if (y + radius < 0 || y - radius > bounding.height) continue
-      const x = xAxis.convertToPixel(index + tradeBubbleOffset(point, candle.timestamp, end))
+      const x = xAxis.convertToPixel(index + tradeBubbleOffset(point, fromUs / 1000, untilUs / 1000))
       const { fill, outline } = colors[trade.side]
       ctx.globalAlpha = tradeBubbleOpacity(amount, threshold, settings)
       ctx.beginPath()

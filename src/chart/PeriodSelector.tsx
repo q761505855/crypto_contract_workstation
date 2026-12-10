@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { CTRADER_PERIODS } from './chart-config'
+import type { Period } from '@klinecharts/pro'
+import { chartPeriodLabel, CTRADER_PERIODS } from './chart-config'
 import { readPinnedPeriods, savePinnedPeriods } from './period-preferences'
 
 interface PeriodSelectorProps {
   value: string
   onChange: (period: string) => void
   allowPinning?: boolean
+  periods?: readonly Period[]
 }
 
-export function PeriodSelector({ value, onChange, allowPinning = true }: PeriodSelectorProps) {
+export function PeriodSelector({ value, onChange, allowPinning = true, periods = CTRADER_PERIODS }: PeriodSelectorProps) {
   const [pinned, setPinned] = useState(readPinnedPeriods)
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -81,14 +83,14 @@ export function PeriodSelector({ value, onChange, allowPinning = true }: PeriodS
           draggedRef.current = false
         }}
       >
-        {CTRADER_PERIODS.filter(period => pinned.includes(period.text)).map(({ text }) => (
+        {periods.filter(period => pinned.includes(period.text)).map(({ text }) => (
           <button
-            aria-label={`快捷周期 ${text}`}
+            aria-label={`快捷周期 ${chartPeriodLabel(text)}`}
             aria-pressed={value === text}
             key={text}
             onClick={() => onChange(text)}
             type="button"
-          >{text}</button>
+          >{chartPeriodLabel(text)}</button>
         ))}
       </div>
       <button
@@ -99,15 +101,15 @@ export function PeriodSelector({ value, onChange, allowPinning = true }: PeriodS
         onClick={() => setOpen((current) => !current)}
         ref={triggerRef}
         type="button"
-      >{value}<span aria-hidden="true">▾</span></button>
+      >{chartPeriodLabel(value)}<span aria-hidden="true">▾</span></button>
       {open && (
         <div aria-label="选择图表周期" className="period-dropdown" ref={menuRef} role="dialog">
           {allowPinning && <p>选择周期 · ★ 固定到快捷栏</p>}
           <div className="period-options">
-            {CTRADER_PERIODS.map(({ text }) => (
+            {periods.map(({ text }) => (
               <div className="period-option" key={text}>
                 <button
-                  aria-label={`选择周期 ${text}`}
+                  aria-label={`选择周期 ${chartPeriodLabel(text)}`}
                   aria-pressed={value === text}
                   onClick={() => {
                     onChange(text)
@@ -115,9 +117,9 @@ export function PeriodSelector({ value, onChange, allowPinning = true }: PeriodS
                     triggerRef.current?.focus()
                   }}
                   type="button"
-                >{text}</button>
+                >{chartPeriodLabel(text)}</button>
                 {allowPinning && <button
-                  aria-label={`${pinned.includes(text) ? '取消固定' : '固定'}周期 ${text}`}
+                  aria-label={`${pinned.includes(text) ? '取消固定' : '固定'}周期 ${chartPeriodLabel(text)}`}
                   aria-pressed={pinned.includes(text)}
                   className="period-pin"
                   onClick={() => togglePin(text)}

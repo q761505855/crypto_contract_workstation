@@ -1236,30 +1236,30 @@ describe('WorkstationBackupService', () => {
     expect(targetPreferences.getItem(PINNED_PERIODS_KEY)).toBe('[]')
   })
 
-  it('round-trips a pinned 15s chart period through both JSON archives', async () => {
+  it('round-trips pinned second and Range chart periods through both JSON archives', async () => {
     const preferences = new MemoryPreferences()
-    preferences.setItem(PINNED_PERIODS_KEY, '["1h","15s"]')
+    preferences.setItem(PINNED_PERIODS_KEY, '["80r","1h","40r","15s"]')
     const service = new WorkstationBackupService(`seconds-${crypto.randomUUID()}`, preferences)
     for (const archive of [await service.exportPreferences(), await service.exportAll()]) {
-      expect(archive.data.preferences?.pinnedPeriods).toEqual(['15s', '1h'])
+      expect(archive.data.preferences?.pinnedPeriods).toEqual(['15s', '1h', '40r', '80r'])
       const restored = new MemoryPreferences()
       const target = new WorkstationBackupService(`seconds-target-${crypto.randomUUID()}`, restored)
       await target.import(archive)
-      expect((await target.exportPreferences()).data.preferences?.pinnedPeriods).toEqual(['15s', '1h'])
+      expect((await target.exportPreferences()).data.preferences?.pinnedPeriods).toEqual(['15s', '1h', '40r', '80r'])
     }
   })
 
   it('keeps local shortcuts when importing older archives without pinnedPeriods', async () => {
     const preferences = new MemoryPreferences()
-    preferences.setItem(PINNED_PERIODS_KEY, '["15s","1h"]')
+    preferences.setItem(PINNED_PERIODS_KEY, '["15s","1h","40r"]')
     const service = new WorkstationBackupService(`legacy-periods-${crypto.randomUUID()}`, preferences)
     const archive = await service.exportPreferences()
     delete archive.data.preferences!.pinnedPeriods
     await service.import(archive)
-    expect(preferences.getItem(PINNED_PERIODS_KEY)).toBe('["15s","1h"]')
+    expect(preferences.getItem(PINNED_PERIODS_KEY)).toBe('["15s","1h","40r"]')
   })
 
-  it.each([null, '1h', [15], ['15S'], ['1s'], ['unsupported'], ['15s', '15s']].map((value) => ({ value })))('rejects invalid pinned periods $value before importing any data', async ({ value: invalid }) => {
+  it.each([null, '1h', [15], ['15S'], ['1s'], ['unsupported'], ['15s', '15s'], ['60r'], ['40r', '40r']].map((value) => ({ value })))('rejects invalid pinned periods $value before importing any data', async ({ value: invalid }) => {
     const preferences = new MemoryPreferences()
     preferences.setItem(PINNED_PERIODS_KEY, '["1h"]')
     preferences.setItem('marketData.binanceBaseUrl', 'https://example.test')

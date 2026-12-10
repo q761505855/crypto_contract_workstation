@@ -1,5 +1,6 @@
 import { ActionType, type Chart, type Crosshair, type KLineData } from 'klinecharts'
 import { formatDisplayTime } from '../format-display-time'
+import { isRangePeriod } from '../market-data/range-bars'
 import { displayCandles, latestDisplayCandle } from './new-york-cash'
 
 const percent = new Intl.NumberFormat('zh-CN', {
@@ -116,7 +117,8 @@ export class CandleReadout {
   }
 
   private formatTime(timestamp: number): string {
-    return formatDisplayTime(timestamp, this.chart.getTimezone(), this.timeframe() === '15s' ? 'second' : 'minute')
+    const period = this.timeframe()
+    return formatDisplayTime(timestamp, this.chart.getTimezone(), period === '15s' || isRangePeriod(period) ? 'second' : 'minute')
   }
 
   private number(value: number, digits: number, signed = false): string {

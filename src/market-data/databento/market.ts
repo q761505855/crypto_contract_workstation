@@ -4,12 +4,14 @@ import { DATABENTO_PRICE_PRECISION, type MarketCandle, type MarketSymbol } from 
 import { BYBIT_DAY_MS as DAY, bybitDay, bybitDayStart, type BybitTrade } from '../bybit/trades'
 import { alignOpenTime, isWorkstationTimeframe, nextOpenTime, shiftOpenTime } from '../intervals'
 import { aggregateLocalBars, type LocalBar } from '../local-bars'
-import { appendIndexedReplayTicks, localTradeIndexBytes, visitIndexedPriceSizes, visitIndexedTrades, type LocalTradeIndex } from '../okx/local-trade-index'
+import { appendIndexedReplayTicks, localTradeIndexBytes, visitIndexedPriceSizes, visitIndexedRangeTrades, visitIndexedTrades, type LocalTradeIndex } from '../okx/local-trade-index'
+import { cmeRangeTickSize, isRangePeriod, RangeBarBuilder, type RangeCandle, type RangeHistoryQuery, type RangePeriod } from '../range-bars'
 import { reserveWorker, workerCapacity } from '../worker-capacity'
 import { cmeTradingBounds, cmeTradingDay, nearestContract, previousCmeTradingDay } from './trading-day'
 import { readArchive, type ArchiveRead, type ArchiveResult, type ArchiveTask } from './archive-data'
 import type { ArchiveWorkerMessage, ArchiveWorkerReply } from './archive.worker'
 import { DatabentoFiles, type DatabentoArchive } from './files'
+import { newYorkCashWindows } from '../../chart/market-session-times'
 
 type BarResult = Extract<ArchiveResult, { kind: 'bars' }>['bars']
 type Summary = Extract<ArchiveResult, { kind: 'summary' }>['summary']
@@ -69,6 +71,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
   private readonly summaries = new Map<string, Promise<Summary>>()
   private readonly leaders = new Map<string, Promise<string | undefined>>()
   private readonly candles = new Map<string, Promise<BarResult>>()
+  private readonly rangeSessions = new Map<string, Promise<RangeCandle[]>>()
   private readonly indexes = new Map<string, { data: LocalTradeIndex; bytes: number }>()
   private readonly pendingIndexes = new Map<string, Promise<LocalTradeIndex>>()
   private indexBytes = 0
@@ -82,6 +85,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
       this.summaries.clear()
       this.leaders.clear()
       this.candles.clear()
+      this.rangeSessions.clear()
       this.clearIndexes()
       this.notify()
     })
@@ -118,6 +122,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
     if (next.size) this.selected.set(symbol, next)
     else this.selected.delete(symbol)
     this.selectionRevision++
+    this.rangeSessions.clear()
     this.notify()
     return true
   }
@@ -126,6 +131,7 @@ export class DatabentoMarket implements LocalArchiveMarket {
     if (!this.selected.size) return
     this.selected.clear()
     this.selectionRevision++
+    this.rangeSessions.clear()
     this.notify()
   }
 
@@ -241,12 +247,82 @@ export class DatabentoMarket implements LocalArchiveMarket {
 
   async loadCandles(_kind: 'trade', symbol: string, timeframe: string, from: number, to: number,
     { signal }: { signal?: AbortSignal } = {}): Promise<MarketCandle[]> {
+    if (isRangePeriod(timeframe)) return (await this.loadRangeCandles(symbol, timeframe, { from, until: to + 1, signal })).candles
     if (from > to || !isWorkstationTimeframe(timeframe)) return []
     const start = alignOpenTime(from, timeframe, 'ceil')
     const end = nextOpenTime(alignOpenTime(to, timeframe, 'floor'), timeframe)
     const { active, all } = await this.archives(symbol, signal)
     const selected = active.filter(file => file.start < end && file.start + DAY > start)
     return this.candlesFromFiles(selected, all, symbol, timeframe, start, end, signal)
+  }
+
+  async loadRangeCandles(symbol: string, period: RangePeriod, { from, until, limit = Infinity, forward = false,
+    cursor, signal }: RangeHistoryQuery): Promise<{ candles: RangeCandle[]; hasMore: boolean }> {
+    const tickSize = cmeRangeTickSize(symbol)
+    if (tickSize === undefined || from >= until) return { candles: [], hasMore: false }
+    const revision = this.historyRevision
+    const scanSignal = signal ? AbortSignal.any([signal, this.cancelled.signal]) : this.cancelled.signal
+    const { active } = await this.archives(symbol, scanSignal)
+    const sessions = [...new Set(active.flatMap(file => [file.day, bybitDay(file.start + DAY)]))].sort()
+    if (!forward) sessions.reverse()
+    const visibleUntil = cursor?.until ?? Infinity
+    let cutUs = visibleUntil * 1000
+    let cutId = -Infinity
+    if (cursor?.tickIndex !== undefined) {
+      const millisecond = (visibleUntil - 1) * 1000
+      let index = 0
+      await this.visitRangeTrades(symbol, millisecond, cutUs, trade => {
+        if (index++ === cursor.tickIndex! + 1) { cutUs = trade.timeUs; cutId = trade.id }
+      }, scanSignal)
+    }
+    const visible = (timeUs: number, id: number) => timeUs < cutUs || timeUs === cutUs && id < cutId
+    const pages: RangeCandle[][] = []
+    let remaining = limit
+    for (const day of sessions) {
+      scanSignal.throwIfAborted()
+      const bounds = cmeTradingBounds(day)
+      if (bounds.to <= from || bounds.from >= Math.min(until, visibleUntil)) continue
+      const cash = [...newYorkCashWindows(bounds.from, bounds.to)][0]
+      const key = `${revision}:${symbol}:${period}:${day}`
+      const bars = await cached(this.rangeSessions, key, async () => {
+        const builder = new RangeBarBuilder(symbol, period, tickSize, cash)
+        const closed: RangeCandle[] = []
+        await this.visitRangeTrades(symbol, bounds.from * 1000, bounds.to * 1000, trade => {
+          const candle = builder.push(trade)
+          if (candle) closed.push(candle)
+        }, this.cancelled.signal)
+        const last = builder.candle()
+        if (last) closed.push(last)
+        return closed
+      })
+      scanSignal.throwIfAborted()
+      if (revision !== this.historyRevision) return { candles: [], hasMore: true }
+      if (this.rangeSessions.size > 48) this.rangeSessions.delete(this.rangeSessions.keys().next().value!)
+      const page = bars.filter(bar => bar.openTime >= from && bar.openTime < until && visible(bar.range.startUs, bar.range.startId))
+      const tail = page.at(-1)
+      if (tail && cursor && !visible(tail.range.endUs, tail.range.endId ?? -Infinity)) {
+        const builder = new RangeBarBuilder(symbol, period, tickSize, cash)
+        await this.visitRangeTrades(symbol, tail.range.startUs, Math.min(cutUs + 1, tail.range.endUs + 1), trade => {
+          if ((trade.timeUs > tail.range.startUs || trade.id >= tail.range.startId) && visible(trade.timeUs, trade.id)) builder.push(trade)
+        }, scanSignal)
+        const partial = builder.candle(cutUs, Number.isFinite(cutId) ? cutId : undefined)
+        if (partial) page[page.length - 1] = { ...partial, openTime: tail.openTime, isClosed: false }
+      }
+      if (page.length > remaining) {
+        pages.push(forward ? page.slice(0, remaining) : remaining ? page.slice(-remaining) : [])
+        return { candles: (forward ? pages : pages.reverse()).flat(), hasMore: true }
+      }
+      remaining -= page.length
+      pages.push(page)
+    }
+    scanSignal.throwIfAborted()
+    if (revision !== this.historyRevision) return { candles: [], hasMore: true }
+    return { candles: (forward ? pages : pages.reverse()).flat(), hasMore: false }
+  }
+
+  private visitRangeTrades(symbol: string, fromUs: number, untilUs: number, accept: Parameters<typeof visitIndexedRangeTrades>[3], signal: AbortSignal) {
+    return this.visitDays(symbol, fromUs, untilUs,
+      (index, begin, end) => visitIndexedRangeTrades(index, begin, end, accept, signal), signal)
   }
 
   async loadArchiveMinutes(symbol: string, days: readonly string[]): Promise<MarketCandle[]> {

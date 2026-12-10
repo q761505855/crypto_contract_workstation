@@ -4,7 +4,7 @@ import { hasDrawingPoints, isDrawingTool, sameDrawingData, type ChartDrawing, ty
 import { VOLUME_PROFILE_TOOL } from './order-flow'
 import type { OrderFlowChart } from './order-flow-chart'
 import { profileDisplayCenter, type ProfileDisplay } from './order-flow-renderers'
-import { nextOpenTime } from '../market-data/intervals'
+import { chartCandleBounds } from '../market-data/chart-candle'
 import { RISK_REWARD_TOOLS, riskRewardMetrics, riskRewardSide, type RiskRewardSide } from './risk-reward'
 import type { RiskRewardSizing } from './risk-reward-sizing'
 
@@ -393,13 +393,13 @@ export class DrawingOverlays {
         (typeof point.dataIndex === 'number' ? drawingTimeAt(candles, point.dataIndex, period) : undefined)
       // The existing drawing format includes a price. Keep that metadata stable for time-only edits.
       const value = overlay.name === VOLUME_PROFILE_TOOL && prior ? prior.value : point.value
-      return { timestamp, value }
+      return { timestamp: typeof timestamp === 'number' ? Math.round(timestamp) : timestamp, value }
     })
     if (points.some(point => !Number.isSafeInteger(point.timestamp) || !Number.isFinite(point.value))) return
     const valid = points as ChartDrawing['points']
     if (overlay.name !== VOLUME_PROFILE_TOOL) return valid
-    const first = candles[0].timestamp
-    const last = nextOpenTime(candles.at(-1)!.timestamp, period)
+    const first = Math.floor(candles[0].timestamp)
+    const last = Math.ceil(chartCandleBounds(candles.at(-1)!, period).untilUs / 1000)
     const low = Math.min(...valid.map(point => point.timestamp))
     const high = Math.max(...valid.map(point => point.timestamp))
     const shift = !wholeProfile ? 0 : low < first ? first - low : high > last ? last - high : 0

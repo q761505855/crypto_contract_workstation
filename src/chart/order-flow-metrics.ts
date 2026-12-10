@@ -1,6 +1,6 @@
 import type { KLineData } from 'klinecharts'
 import { BYBIT_DAY_MS, type BybitTrade } from '../market-data/bybit/trades'
-import { nextOpenTime } from '../market-data/intervals'
+import { chartCandleBounds, type RangeChartCandle } from '../market-data/chart-candle'
 import { cashTradeEnd } from './new-york-cash'
 import { tradeBubblePrice, tradeBubbles, type TradeBar, type TradeBubble } from './order-flow-bars'
 import { VolumeProfileLevels, type VolumeProfileBounds, type VolumeProfileCalculation } from './order-flow'
@@ -156,7 +156,7 @@ export interface VwapPoint { price: number; day: number }
 
 export const tradeDay = (untilUs: number): number => Math.floor((untilUs - 1) / (BYBIT_DAY_MS * 1000)) * BYBIT_DAY_MS
 
-type FlowCandle = Pick<KLineData, 'timestamp' | 'open'>
+type FlowCandle = Pick<RangeChartCandle, 'timestamp' | 'open' | 'range'>
 type PricedBar = { bar: TradeBar; open: number }
 type TradeRead = (start: number, untilUs: number) => TradeBar | undefined
 
@@ -175,17 +175,20 @@ function weightedTrades(bar: TradeBar, scale: number): { volume: number; weighte
 }
 
 export function dailyTradeVwap(candles: readonly FlowCandle[], timeframe: string,
-  cursor: number, read: TradeRead, projected: boolean, cashOnly = false): { values: Map<number, VwapPoint>; partial: boolean } {
+  cursor: number, read: TradeRead, projected: boolean, cashOnly = false,
+  readRange?: (candle: FlowCandle) => TradeBar | undefined): { values: Map<number, VwapPoint>; partial: boolean } {
   const values = new Map<number, VwapPoint>()
   let day = -Infinity
   let end = 0
   let weighted = 0
   let volume = 0
   let partial = false
-  for (const { timestamp, open } of candles) {
-    const barEnd = Math.min(cursor, nextOpenTime(timestamp, timeframe) * 1000)
-    const until = cashOnly ? cashTradeEnd(timestamp, barEnd) : barEnd
-    if (until === undefined || until <= timestamp * 1000) continue
+  for (const candle of candles) {
+    const { timestamp, open } = candle
+    const { fromUs, untilUs } = chartCandleBounds(candle, timeframe)
+    const barEnd = Math.min(cursor, untilUs)
+    const until = cashOnly ? cashTradeEnd(fromUs / 1000, barEnd) : barEnd
+    if (until === undefined || until <= fromUs) continue
     const currentDay = tradeDay(until)
     if (currentDay !== day) {
       day = currentDay
@@ -196,7 +199,7 @@ export function dailyTradeVwap(candles: readonly FlowCandle[], timeframe: string
     // Native prices can include trades in gaps between candles. Projected prices need the containing candle's open.
     const start = projected ? Math.max(end, timestamp, day) : end
     partial ||= !cashOnly && start > end
-    const bar = read(start, until)
+    const bar = readRange ? readRange(candle) : read(start, until)
     end = until / 1000
     partial ||= !bar?.complete
     if (bar) {

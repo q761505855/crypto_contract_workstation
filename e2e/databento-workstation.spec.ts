@@ -40,6 +40,78 @@ async function connectDirectory(page: Page, files: Record<string, Buffer>) {
   return { chart, dialog }
 }
 
+test('Databento builds and pins 40 and 80 Range from individual trades', async ({ page }) => {
+  const day = '2026-11-24'
+  const open = Date.parse(`${day}T15:00:00Z`)
+  const { dialog, chart } = await connectDirectory(page, {
+    [filename(day)]: zstdCompressSync(tradeDbn([
+      ['NQZ6', open, 26000, 2, 'B'],
+      ['NQZ6', open + 1_000, 26010, 3, 'A'],
+      ['NQZ6', open + 16_000, 26010.25, 5, 'B'],
+      ['NQZ6', open + 16_000, 26020.25, 7, 'A'],
+      ['NQZ6', open + 16_000, 26020.5, 11, 'B'],
+      ['NQZ6', open + 61_000, 26030.5, 13, 'A'],
+      ['NQZ6', open + 121_000, 26030.75, 17, 'B'],
+    ])),
+  })
+  await expect(dialog.getByRole('heading', { name: 'ES.FUT 日档' })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+  await expect.poll(async () => (await chart()).last?.close).toBe(26030.75)
+
+  const period = page.getByRole('button', { name: '图表周期', exact: true })
+  await period.click()
+  await page.getByRole('button', { name: '固定周期 40 Range', exact: true }).click()
+  await page.getByRole('button', { name: '固定周期 80 Range', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 40 Range', exact: true }).click()
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(4)
+  const forty = await chart()
+  expect(forty.first).toMatchObject({ open: 26000, high: 26010, low: 26000, close: 26010, volume: 5 })
+  expect(forty.previous).toMatchObject({ open: 26020.5, close: 26030.5, volume: 24 })
+  expect(forty.timestamps[2]).toBeGreaterThan(forty.timestamps[1])
+  expect(Math.floor(forty.timestamps[2])).toBe(Math.floor(forty.timestamps[1]))
+
+  const controls = page.getByTestId('replay-controls')
+  await controls.getByRole('button', { name: '定位最新', exact: true }).click()
+  await expect.poll(async () => (await chart()).rightmost).toBe(open + 121_000)
+  await host.getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'K线成交量分布图', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(() => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'CANDLE_VOLUME_PROFILE') as import('klinecharts').Indicator | null
+    const profiles = (indicator?.extendData as import('../src/chart/order-flow-indicators').CandleProfileDisplay | undefined)?.profiles
+    return coreChart.getDataList().map(row => profiles?.get(row.timestamp)?.rows.reduce((sum, level) => sum + level.buy + level.sell, 0) ?? null)
+  })).toEqual([5, 12, 24, 17])
+
+  const eighty = page.getByRole('button', { name: '快捷周期 80 Range', exact: true })
+  await eighty.click()
+  await expect.poll(async () => (await chart()).last?.volume).toBe(48)
+  expect((await chart()).timestamps).toHaveLength(2)
+
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const jump = page.getByRole('dialog', { name: '图表时间定位' })
+  const displayTime = await page.evaluate(time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), open)
+  await jump.getByLabel('图表跳转时间').fill(displayTime)
+  await jump.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect.poll(async () => (await chart()).rightmost).toBe(open)
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await expect(controls).toContainText('第 1 步')
+  await expect.poll(async () => (await chart()).last).toMatchObject({ close: 26010, volume: 5 })
+  await expect(period).toContainText('80 Range')
+  await controls.getByLabel('步进周期').selectOption('15s')
+  await controls.getByRole('button', { name: '下一根', exact: true }).click()
+  await expect.poll(async () => (await chart()).last).toMatchObject({ close: 26020.5, volume: 18 })
+  await page.reload()
+  await expect(page.getByRole('button', { name: '快捷周期 40 Range', exact: true })).toBeVisible()
+  await expect(eighty).toBeVisible()
+})
+
 test('New York cash mode filters per-candle and visible volume profiles at the exact open', async ({ page }) => {
   const day = '2026-11-24'
   const open = Date.parse(`${day}T14:30:00Z`)
@@ -715,6 +787,18 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
     .toBeGreaterThan(500)
   await controls.getByRole('button', { name: '暂停', exact: true }).click()
   await expect.poll(async () => (await chart()).last!.timestamp).toBeGreaterThan(Date.parse('2026-11-23T15:00:00Z'))
+
+  const periodButton = page.getByRole('button', { name: '图表周期', exact: true })
+  for (const ticks of [40, 80]) {
+    await periodButton.click()
+    await page.getByRole('button', { name: `选择周期 ${ticks} Range`, exact: true }).click()
+    await expect.poll(async () => (await chart()).last).toHaveProperty('range')
+    await expect.poll(() => page.evaluate(() => {
+      const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+      const rows = coreChart.getDataList()
+      return rows.length > 1 ? Math.max(...rows.map(({ high, low }) => high - low)) : 0
+    })).toBe(ticks * 0.25)
+  }
 })
 
 test('Databento plays each trade with snapped and typed speeds and restores the paused session', async ({ page }) => {

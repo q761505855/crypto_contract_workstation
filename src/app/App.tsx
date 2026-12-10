@@ -14,6 +14,7 @@ import {
   DEFAULT_CTRADER_PERIOD,
   DEFAULT_OKX_SYMBOL,
   DEFAULT_CHART_TIMEZONE,
+  chartPeriodForSymbol,
 } from '../chart/chart-config'
 import { ChartWorkspace, type ChartJumpRequest, type ChartViewportActions } from '../chart/ChartWorkspace'
 import { ChartWindowHost, openChartWindow } from '../chart/chart-window'
@@ -37,6 +38,7 @@ import { WorkspaceTools } from '../components/WorkspaceTools'
 import { PanelToggle } from '../components/PanelToggle'
 import { loadWorkspacePreferences, saveWorkspacePreferences, DEFAULT_WORKSPACE_PREFERENCES, type WorkspacePreferences } from '../workspace/preferences'
 import type { MarketSelection } from '../market-data/models'
+import { isRangePeriod } from '../market-data/range-bars'
 import { OkxLocalDownloads } from '../market-data/okx/local-downloads'
 import { readSelectedDatabentoSymbol, readSelectedOkxSymbol, readSelectedSymbol, saveSelectedSymbol } from '../market-data/symbol-preferences'
 import { isOkxPriceSource, priceSourceLabel, readPriceSource, savePriceSource, validatePriceSource, type PriceSource } from '../market-data/price-source-preferences'
@@ -224,7 +226,9 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const sessionPeriod = replay.session?.period
   const marketSelection = useMemo<MarketSelection>(() => {
     if (sessionSymbol === undefined || sessionPeriod === undefined) return liveSelection
-    return { symbol: sessionSymbol, period: replayPeriod && replayPeriod.sessionId === sessionId ? replayPeriod.period : sessionPeriod }
+    const fallback = sessionSymbol.ticker === liveSelection.symbol.ticker && isRangePeriod(liveSelection.period.text)
+      ? liveSelection.period : sessionPeriod
+    return { symbol: sessionSymbol, period: replayPeriod && replayPeriod.sessionId === sessionId ? replayPeriod.period : fallback }
   }, [liveSelection, replayPeriod, sessionId, sessionPeriod, sessionSymbol])
   const ticker = marketSelection.symbol.ticker
   const replayTradingConfig = replay.session?.tradingConfig
@@ -331,7 +335,10 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       layoutRef.current = nextLayout
       setLayout(nextLayout)
       setFocusMode(false)
-      setLiveSelection(current => ({ ...current, symbol: activeSymbol(source) }))
+      setLiveSelection(current => {
+        const symbol = activeSymbol(source)
+        return { symbol, period: chartPeriodForSymbol(symbol, current.period) }
+      })
       setConfigEpoch(current => current + 1)
     }
     window.addEventListener(PREFERENCES_RESTORED, restored)
@@ -345,8 +352,9 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       setLiveSelection(current => {
         const instrument = symbols.find(item => item.symbol === current.symbol.ticker)
           ?? (source === 'okx' ? symbols.find(item => item.symbol === DEFAULT_OKX_SYMBOL.ticker) : undefined) ?? symbols[0]
-        return instrument ? { ...current, symbol: toSymbolInfo(instrument) }
-          : source === 'databento-cme' ? { ...current, symbol: { ...current.symbol, ticker: '' } } : current
+        const symbol = instrument ? toSymbolInfo(instrument)
+          : source === 'databento-cme' ? { ...current.symbol, ticker: '' } : current.symbol
+        return { symbol, period: chartPeriodForSymbol(symbol, current.period) }
       })
     }).catch(reason => {
       if (!request.signal.aborted) setMarketWarning(reason instanceof Error ? reason.message : '无法读取本地品种')

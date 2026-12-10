@@ -1,5 +1,8 @@
 import { registerOverlay, utils, type Chart, type OverlayFigure, type OverlayTemplate } from 'klinecharts'
 import { alignOpenTime } from '../market-data/intervals'
+import { isRangePeriod } from '../market-data/range-bars'
+import { drawingIndexAt } from './drawing-coordinates'
+import { chartCandleBounds } from '../market-data/chart-candle'
 import { cashRanges, displayCandles, isCashChart } from './new-york-cash'
 import type { TradeMarkerStyle } from './trade-overlay-preferences'
 
@@ -111,7 +114,13 @@ const simulationTradeLabel: OverlayTemplate = {
     // Keep newer fills nearest their execution prices when several share a candle.
     for (let index = trades.length - 1; index >= 0; index--) {
       const trade = trades[index]
-      const candleIndex = visible.get(alignOpenTime(trade.timestamp, timeframe, 'floor'))
+      let candleTime: number | undefined
+      if (isRangePeriod(timeframe)) {
+        if (!candles.length) continue
+        const candle = candles[Math.min(candles.length - 1, Math.floor(drawingIndexAt(candles, trade.timestamp + 0.999, timeframe)))]
+        if (candle && chartCandleBounds(candle, timeframe).untilUs > trade.timestamp * 1000) candleTime = candle.timestamp
+      } else candleTime = alignOpenTime(trade.timestamp, timeframe, 'floor')
+      const candleIndex = candleTime === undefined ? undefined : visible.get(candleTime)
       if (candleIndex === undefined) continue
       if (cashCandles && (!cashCandles[candleIndex] || !cashRanges(trade.timestamp, trade.timestamp + 1).length)) continue
       if (!Number.isFinite(trade.price)) continue

@@ -1,5 +1,6 @@
 import type { BybitTrade } from '../bybit/trades'
 import type { CTraderTick } from '../ctrader-market'
+import type { RangeTrade } from '../range-bars'
 
 const STRIDE = 4
 const TIME = 0
@@ -118,6 +119,24 @@ export function appendIndexedReplayTicks(index: LocalTradeIndex, fromUs: number,
     const timeUs = columns[offset + TIME]
     ticks.push({ timestamp: Math.floor(timeUs / 1000), timeUs, price: String(columns[offset + PRICE]),
       size: Math.abs(columns[offset + SIGNED_SIZE]) * contractValue })
+  }
+}
+
+/** Databento DBN record IDs are numeric and stable inside an archive. */
+export async function visitIndexedRangeTrades(index: LocalTradeIndex, fromUs: number, untilUs: number,
+  accept: (trade: RangeTrade) => void, signal: AbortSignal): Promise<void> {
+  const { columns } = index
+  const end = lowerBound(index, untilUs)
+  let nextYield = performance.now() + 12
+  for (let row = lowerBound(index, fromUs); row < end; row++) {
+    if ((row & 8191) === 0 && performance.now() >= nextYield) {
+      await new Promise(resolve => setTimeout(resolve, 0))
+      signal.throwIfAborted()
+      nextYield = performance.now() + 12
+    }
+    const offset = tradeOffset(index, row)
+    accept({ timeUs: columns[offset + TIME], id: columns[offset + ID], price: columns[offset + PRICE],
+      size: Math.abs(columns[offset + SIGNED_SIZE]) })
   }
 }
 

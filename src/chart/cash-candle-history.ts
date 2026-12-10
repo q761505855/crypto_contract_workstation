@@ -3,6 +3,8 @@ import type { Chart, KLineData } from 'klinecharts'
 import { readIndicatorHistory } from '../market-data/indicator-history'
 import { klineCloseBoundary } from '../market-data/intervals'
 import { cashRanges, isCashChart, mergeCashCandles } from './new-york-cash'
+import { isRangePeriod } from '../market-data/range-bars'
+import type { RangeChartCandle } from '../market-data/chart-candle'
 
 const minute = 60_000
 const minutePeriod: Period = { text: '1m', multiplier: 1, timespan: 'minute' }
@@ -65,6 +67,10 @@ export class CashCandleHistory {
   }
 
   private projectCandle(candle: KLineData, period: Period, until: number): KLineData | undefined {
+    if (isRangePeriod(period.text)) {
+      const cash = (candle as RangeChartCandle).range?.cash
+      return cash && { ...candle, ...cash }
+    }
     const { whole, ranges, detail } = this.range(candle, period, until)
     if (whole) return candle
     if (!ranges.length) return
@@ -82,7 +88,7 @@ export class CashCandleHistory {
   loadVisible(): void {
     if (!isCashChart(this.chart)) return
     const selection = this.selection()
-    if (!selection) return
+    if (!selection || isRangePeriod(selection.period.text)) return
     const { period, symbol, until } = selection
     const raw = this.chart.getDataList()
     const { from, to } = this.chart.getVisibleRange()

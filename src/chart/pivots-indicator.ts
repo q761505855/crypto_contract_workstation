@@ -8,6 +8,8 @@ import {
 } from 'klinecharts'
 import type { Datafeed, Period, SymbolInfo } from '@klinecharts/pro'
 import { alignOpenTime, nextOpenTime } from '../market-data/intervals'
+import { drawingIndexAt } from './drawing-coordinates'
+import { isRangePeriod } from '../market-data/range-bars'
 import { readIndicatorHistory } from '../market-data/indicator-history'
 import { SUPPORTED_PERIODS } from './chart-config'
 import {
@@ -90,6 +92,7 @@ function fractionalIndex(timestamp: number, candles: KLineData[], timeframe: str
     if (candles[middle].timestamp < timestamp) low = middle + 1
     else high = middle
   }
+  if (isRangePeriod(timeframe)) return drawingIndexAt(candles, timestamp, timeframe)
   if (low === 0) return (timestamp - candles[0].timestamp) / (nextOpenTime(candles[0].timestamp, timeframe) - candles[0].timestamp)
   if (low === candles.length) {
     const last = candles.at(-1)!

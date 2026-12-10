@@ -4,6 +4,7 @@ import { alignOpenTime, isWorkstationTimeframe, shiftOpenTime } from './interval
 import { INITIAL_LIVE_STATUS, type LiveMarketStatus } from './live-models'
 import { toSymbolInfo, type MarketCandle, type MarketSelection, type MarketSymbol } from './models'
 import { toChartCandle } from './chart-candle'
+import { isRangePeriod, type RangeHistoryMarket } from './range-bars'
 
 const HISTORY_CANDLES = 499
 const NEWER_HISTORY_MAX_WINDOWS = 12
@@ -15,7 +16,7 @@ interface ChartSubscription {
   stop?: () => void
 }
 
-export interface ChartPriceMarket {
+export interface ChartPriceMarket extends RangeHistoryMarket {
   historyBounds?(symbol: string, signal?: AbortSignal): Promise<{ from: number; to: number } | undefined>
   historyPageSize?(timeframe: string): number
   getSymbols(options?: { forceRefresh?: boolean; signal?: AbortSignal }): Promise<MarketSymbol[]>
@@ -104,6 +105,27 @@ export class CTraderDatafeed implements Datafeed {
   ): Promise<KLineData[]> {
     signal?.throwIfAborted()
     const timeframe = period.text
+    if (isRangePeriod(timeframe)) {
+      const sequence = notifySelection ? ++this.historySequence : this.historySequence
+      if (notifySelection) {
+        this.initialArchiveOnly = false
+        this.onSelection?.({ symbol, period })
+        this.onWarning?.('正在按价格跨度聚合本地逐笔成交…')
+      }
+      try {
+        const page = await this.service.loadRangeCandles?.(symbol.ticker, timeframe, {
+          from: from < to ? from : 0, until: to + 1, limit: HISTORY_CANDLES, signal,
+        })
+        signal?.throwIfAborted()
+        if (sequence !== this.historySequence && notifySelection) return []
+        if (notifySelection) this.onWarning?.('')
+        return page?.candles.map(toChartCandle) ?? []
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (notifySelection && sequence === this.historySequence) this.onWarning?.(error instanceof Error ? error.message : 'Range 行情读取失败。')
+        return []
+      }
+    }
     if (!isWorkstationTimeframe(timeframe) || !Number.isFinite(from) || !Number.isFinite(to)) return []
     const end = Math.min(to, Date.now())
     const pageSize = this.service.historyPageSize?.(timeframe) ?? HISTORY_CANDLES
@@ -150,6 +172,10 @@ export class CTraderDatafeed implements Datafeed {
 
   async getOlderHistory(symbol: SymbolInfo, period: Period, before: number, signal?: AbortSignal) {
     signal?.throwIfAborted()
+    if (isRangePeriod(period.text)) {
+      const page = await this.service.loadRangeCandles?.(symbol.ticker, period.text, { from: 0, until: before, limit: HISTORY_CANDLES, signal })
+      return { candles: page?.candles.map(toChartCandle) ?? [], hasMore: page?.hasMore ?? false }
+    }
     // The chart asks for an older page automatically if the latest archive
     // does not fill the viewport. Keep paging open for a later manual pan.
     if (this.initialArchiveOnly) return { candles: [], hasMore: true }
@@ -181,6 +207,12 @@ export class CTraderDatafeed implements Datafeed {
 
   async getNewerHistory(symbol: SymbolInfo, period: Period, after: number, signal?: AbortSignal) {
     const timeframe = period.text
+    if (isRangePeriod(timeframe)) {
+      const page = await this.service.loadRangeCandles?.(symbol.ticker, timeframe, {
+        from: after + 1 / 4096, until: Infinity, limit: HISTORY_CANDLES, forward: true, signal,
+      })
+      return { candles: page?.candles.map(toChartCandle) ?? [], hasMore: page?.hasMore ?? false }
+    }
     if (!isWorkstationTimeframe(timeframe) || !Number.isFinite(after)) return { candles: [], hasMore: false }
     const key = this.selectionKey(symbol, period)
     if (this.liveEnabled && this.detachedHistoryKey !== key) return { candles: [], hasMore: true }
@@ -215,6 +247,7 @@ export class CTraderDatafeed implements Datafeed {
 
   subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
     this.unsubscribe(symbol, period)
+    if (isRangePeriod(period.text)) return
     const key = this.selectionKey(symbol, period)
     const subscription = { symbol, period, callback }
     this.subscriptions.set(key, subscription)

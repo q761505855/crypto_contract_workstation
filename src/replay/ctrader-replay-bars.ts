@@ -2,8 +2,9 @@ import { isWorkstationTimeframe, shiftOpenTime } from '../market-data/intervals'
 import type { MarketCandle } from '../market-data/models'
 import type { CTraderTick } from '../market-data/ctrader-market'
 import type { PriceSource } from '../market-data/price-source-preferences'
+import type { RangeHistoryMarket } from '../market-data/range-bars'
 
-export interface CTraderReplayMarket {
+export interface CTraderReplayMarket extends RangeHistoryMarket {
   readonly source?: PriceSource
   readonly historyRevision?: number
   readonly tickWindowMs?: number

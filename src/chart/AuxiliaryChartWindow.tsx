@@ -6,6 +6,7 @@ import { INITIAL_LIVE_STATUS } from '../market-data/live-models'
 import type { MarketSelection } from '../market-data/models'
 import { DrawingStore } from './drawings'
 import { formatDisplayTime } from '../format-display-time'
+import { chartPeriodForSymbol, chartPeriodLabel } from './chart-config'
 
 const connectionLabels = {
   connected: '已连接',
@@ -49,8 +50,8 @@ function ConnectedChart({ connection, period, onSelection }: {
   }, [connection])
 
   useEffect(() => {
-    if (snapshot) document.title = `${snapshot.symbol.ticker} · ${period.text} · 副图`
-  }, [period.text, snapshot?.symbol.ticker])
+    if (snapshot) document.title = `${snapshot.symbol.ticker} · ${chartPeriodLabel(chartPeriodForSymbol(snapshot.symbol, period).text)} · 副图`
+  }, [period, snapshot?.symbol])
 
   useEffect(() => { setWarning('') }, [snapshot?.chartRevision, period.text])
 
@@ -80,7 +81,7 @@ function ConnectedChart({ connection, period, onSelection }: {
         key={`${snapshot.chartRevision}:${snapshot.configRevision}`}
         datafeed={connection.datafeed}
         symbol={snapshot.symbol}
-        period={period}
+        period={chartPeriodForSymbol(snapshot.symbol, period)}
         reloadKey={liveReloadKey}
         simulationOverlays={snapshot.simulationOverlays}
         showTradeOverlays={showTradeOverlays}

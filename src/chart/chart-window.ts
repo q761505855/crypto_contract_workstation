@@ -6,6 +6,7 @@ import type { CTraderDatafeed } from '../market-data/ctrader-datafeed'
 import { readChartWindowSize, saveChartWindowSize, type ChartWindowSize } from './chart-window-preferences'
 import type { SimulationOverlayState } from './pro-chart-adapter'
 import { drawingScope } from './drawings'
+import { chartPeriodForSymbol } from './chart-config'
 
 const CONNECT_EVENT = 'workstation:connect-chart-window'
 export const CHART_WINDOW_QUERY = 'chart-window'
@@ -104,7 +105,7 @@ export class ChartWindowHost {
     const liveDatafeed = this.runtime.datafeed.createChartView()
     const datafeed = this.runtime.replayDatafeed.createChartView(liveDatafeed)
     const listeners = new Set<() => void>()
-    const initialPeriod = request.period ?? initial.period
+    const initialPeriod = chartPeriodForSymbol(initial.symbol, request.period ?? initial.period)
     let period = initialPeriod
     let replay: ReplayContext | null = null
     let snapshot: ChartWindowSnapshot | null = null
@@ -126,6 +127,7 @@ export class ChartWindowHost {
       },
       update: (state: HostChartState) => {
         if (request.peer.closed) { view.close(); return }
+        period = chartPeriodForSymbol(state.symbol, period)
         const next = state.replay
         const visibleUntil = next === null ? null : replayVisibleUntil(next)
         const reload = snapshot !== null && (

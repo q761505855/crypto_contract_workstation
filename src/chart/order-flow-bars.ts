@@ -5,6 +5,7 @@ import { BYBIT_DAY_MS, BYBIT_HOUR_MS, type BybitTrade } from '../market-data/byb
 import type { OkxTradePage } from '../market-data/okx/live'
 import type { BigTradeMode } from './order-flow'
 import { cashRanges } from './new-york-cash'
+import type { RangeCandle } from '../market-data/range-bars'
 
 export interface TradeBubble { trade: BybitTrade; count?: number; sweep?: true }
 
@@ -21,6 +22,36 @@ export interface TradeBar {
   firstBybitPrice?: number
   pointRanges: BubbleRange[]
   complete: boolean
+}
+
+const rangeSlices = new WeakMap<TradeBar, { key: string; bar: TradeBar }>()
+
+export function sliceRangeTradeBar(raw: TradeBar, range: RangeCandle['range']): TradeBar {
+  const { startUs, startId, endUs, endId } = range
+  const key = `${startUs}:${startId}:${endUs}:${endId}`
+  const cached = rangeSlices.get(raw)
+  if (cached?.key === key) return cached.bar
+  const bar: TradeBar = { cursor: raw.cursor, pointRanges: [], volume: 0, complete: raw.complete }
+  for (const { points, from, until } of raw.pointRanges) {
+    let start = from
+    let end = until
+    while (start < end) {
+      const trade = points[start].trade
+      if (trade.timeUs > startUs || trade.timeUs === startUs && Number(trade.id) >= startId) break
+      start++
+    }
+    while (end > start) {
+      const trade = points[end - 1].trade
+      if (trade.timeUs < endUs || trade.timeUs === endUs && endId !== undefined && Number(trade.id) < endId) break
+      end--
+    }
+    if (start === end) continue
+    bar.firstPrice ??= points[start].trade.price
+    for (let index = start; index < end; index++) bar.volume += points[index].trade.size
+    bar.pointRanges.push({ points, from: start, until: end })
+  }
+  rangeSlices.set(raw, { key, bar })
+  return bar
 }
 
 export function* tradeBubbles(bar: TradeBar, fromUs = -Infinity, untilUs = Infinity): Iterable<TradeBubble> {
@@ -413,11 +444,11 @@ export class OrderFlowBars {
   }
 
   async load(starts: readonly number[], timeframe: string, cursor: number, source: CombinedBybitSource, signal: AbortSignal,
-    onUpdate: (range?: TradeRange) => void, cashOnly = false): Promise<void> {
+    onUpdate: (range?: TradeRange) => void, cashOnly = false, endAt?: (start: number) => number): Promise<void> {
     const requested = new Set<number>()
     for (const start of starts) {
       if (start * 1000 >= cursor) break
-      const end = Math.min(cursor, nextOpenTime(start, timeframe) * 1000)
+      const end = Math.min(cursor, endAt?.(start) ?? nextOpenTime(start, timeframe) * 1000)
       const ranges = cashOnly ? cashRanges(start, end / 1000) : [[start, end / 1000]]
       for (const [from, until] of ranges) {
         for (let hour = hourOf(from); hour < until; hour += BYBIT_HOUR_MS) {

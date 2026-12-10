@@ -85,7 +85,7 @@ function backup(): BackupEnvelope {
     priceSource: 'okx-local',
     okxSelectedSymbol: { ticker: 'ETH-USDT-SWAP', exchange: 'OKX', priceCurrency: 'USDT', type: 'PERPETUAL', pricePrecision: 2, volumePrecision: 3 },
     databentoSelectedSymbol: 'NQ.FUT',
-    pinnedPeriods: ['15s', '1m', '1d'],
+    pinnedPeriods: ['15s', '1m', '1d', '40r', '80r'],
     replayStepPeriod: '1M',
     replayTradingDefaults: {
       sources: { ...DEFAULT_REPLAY_TRADING_DEFAULTS.sources,
@@ -1077,7 +1077,7 @@ describe('GitHubSyncService', () => {
 
     // A correct checksum is insufficient: validate configuration before applying any of it.
     const before = await targetBackups.exportAll()
-    await rewriteRemotePreferences({ ...preferences, binanceRestBaseUrl: 'https://changed.test', pinnedPeriods: ['bogus'] })
+    await rewriteRemotePreferences({ ...preferences, binanceRestBaseUrl: 'https://changed.test', pinnedPeriods: ['40r', '60r'] })
     await expect(target.pull(client(remote))).rejects.toThrow(/pinnedPeriods/)
     expect((await targetBackups.exportAll()).data).toEqual(before.data)
     for (const patch of [{ priceSource: '' }, { priceSource: null }, { priceSource: 'binance' },

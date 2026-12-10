@@ -3,12 +3,14 @@ import { alignOpenTime, CTRADER_TIMEFRAMES, nextOpenTime } from '../market-data/
 import type { BybitTrade } from '../market-data/bybit/trades'
 import { BYBIT_DAY_MS } from '../market-data/bybit/trades'
 import { DATABENTO_CHART_PRICE_PRECISION, DATABENTO_PRICE_PRECISION } from '../market-data/models'
+import { chartCandleBounds, type RangeChartCandle } from '../market-data/chart-candle'
+import { isRangePeriod } from '../market-data/range-bars'
 import type { CombinedBybitSource, TradeRange } from '../market-data/bybit/combined-source'
 import { BIG_TRADES, DEFAULT_BIG_TRADE_NOTIONAL, VolumeProfileLevels, bigTradeMode, bigTradeThresholdUnits,
   volumeProfileBounds, volumeProfileCenter, type BigTradeMode, type VolumeProfile, type VolumeProfileBounds } from './order-flow'
 import { CANDLE_PANE, tradeBubbleOffset, tradeBubbleRadius, type BubbleDisplay, type ProfileDisplay } from './order-flow-renderers'
 import { selectVisibleTradeBubbles, type DisplayedTradeBubble } from './order-flow-bubbles'
-import { OrderFlowBars, tradeBubblePrice, type TradeBar } from './order-flow-bars'
+import { OrderFlowBars, sliceRangeTradeBar, tradeBubblePrice, type TradeBar } from './order-flow-bars'
 import { ReplayOrderFlow } from './order-flow-replay'
 import type { DrawingPoint } from './drawings'
 import { drawingIndexAt } from './drawing-coordinates'
@@ -376,12 +378,11 @@ export class OrderFlowChart {
     const period = this.timeframe()
     const first = Math.max(0, Math.floor(drawingIndexAt(candles, fromUs / 1000, period)))
     for (let index = first; index < candles.length; index++) {
-      const start = candles[index].timestamp * 1000
-      if (start >= untilUs) break
+      const bounds = chartCandleBounds(candles[index], period)
+      if (bounds.fromUs >= untilUs) break
       const candle = display[index]
       if (!candle) continue
-      const end = nextOpenTime(candle.timestamp, period) * 1000
-      if (end > fromUs) yield { candle, start, end }
+      if (bounds.untilUs > fromUs) yield { candle, start: bounds.fromUs, end: bounds.untilUs }
     }
   }
 
@@ -397,7 +398,7 @@ export class OrderFlowChart {
   }
 
   private cachedProfileLevels(fromUs: number, untilUs: number): VolumeProfileLevels | undefined {
-    if (this.cashOnly) return
+    if (this.cashOnly || isRangePeriod(this.timeframe())) return
     const flow = this.feed.replaying && !this.feed.localArchive ? this.replayFlow : this.flow
     if (flow?.key !== JSON.stringify([this.feed.archiveCacheKey, 0]) ||
         this.flowInvalidations.some(range => range.fromUs < untilUs && range.untilUs > fromUs)) return
@@ -463,7 +464,7 @@ export class OrderFlowChart {
     request.pendingUntil = untilUs
     try {
       const timeframe = this.timeframe()
-      const start = alignOpenTime(request.cursor / 1000, timeframe, 'floor')
+      const start = isRangePeriod(timeframe) ? request.cursor / 1000 : alignOpenTime(request.cursor / 1000, timeframe, 'floor')
       const fromUs = this.feed.mapping?.relation === 'etf' && !request.prices?.has(start) ? start * 1000 : request.cursor
       const levels = request.levels
       const parallel = await this.calculateProfile(request, timeframe, fromUs, untilUs, operation.signal)
@@ -605,7 +606,7 @@ export class OrderFlowChart {
       const timeframe = display.timeframe
       points = (sameSelection && previous?.points) || selectVisibleTradeBubbles(activeBars, mode, filter, limit, (bar, timestamp) =>
         this.bubbleWorkers.get(timestamp, bar, key, input,
-          replaying && timeframe !== undefined && cursor < nextOpenTime(timestamp, timeframe) * 1000))
+          replaying && timeframe !== undefined && (isRangePeriod(timeframe) || cursor < nextOpenTime(timestamp, timeframe) * 1000)))
     }
     this.bubbleWorkers.retain(activeBars, replaying)
     if (sameSelection && previous?.points === points && previous?.message === display.message && previous?.updating === display.updating) return
@@ -774,13 +775,13 @@ export class OrderFlowChart {
     return visible
   }
 
-  private visibleCandles(): KLineData[] {
+  private visibleCandles(): RangeChartCandle[] {
     const candles = displayCandles(this.chart)
     const { from, to } = this.chart.getVisibleRange()
     return candles.slice(Math.max(0, from), Math.max(0, to)).filter(candle => candle !== undefined)
   }
 
-  private flowCandles(dayOf?: (timestamp: number) => number): KLineData[] {
+  private flowCandles(dayOf?: (timestamp: number) => number): RangeChartCandle[] {
     const candles = this.chart.getDataList()
     const { from, to } = this.chart.getVisibleRange()
     let start = dayOf ? Math.max(0, Math.min(candles.length, from)) : 0
@@ -798,6 +799,7 @@ export class OrderFlowChart {
   }
 
   private vwapDay(timeframe: string, cursor: number): (timestamp: number) => number {
+    if (isRangePeriod(timeframe)) return timestamp => tradeDay(timestamp * 1000 + 1)
     return timestamp => {
       const until = Math.min(cursor, nextOpenTime(timestamp, timeframe) * 1000)
       return tradeDay((this.cashOnly ? cashTradeEnd(timestamp, until) : undefined) ?? until)
@@ -817,18 +819,22 @@ export class OrderFlowChart {
     const projected = this.feed.mapping?.relation === 'etf'
     const cme = this.feed.localArchive?.source === 'databento-cme'
     const precision = cme ? DATABENTO_PRICE_PRECISION : this.chart.getPriceVolumePrecision().price
-    const readCurrent = (timestamp: number) => {
-      const target = Math.min(cursor, nextOpenTime(timestamp, timeframe) * 1000)
-      return target > timestamp * 1000 ? read(timestamp, target) : undefined
+    const readCurrent = (candle: Pick<RangeChartCandle, 'timestamp' | 'range'>) => {
+      const { fromUs, untilUs } = chartCandleBounds(candle, timeframe)
+      const target = Math.min(cursor, untilUs)
+      if (target <= fromUs) return
+      const bar = read(candle.range ? Math.floor(fromUs / 1000) : candle.timestamp, target)
+      return bar && candle.range ? sliceRangeTradeBar(bar, candle.range) : bar
     }
     let partial = false
     let footprintPending = false
     const visible = this.visibleCandles()
-    for (const { timestamp, open, high, low } of visible) {
-      const bar = readCurrent(timestamp)
+    for (const candle of visible) {
+      const { timestamp, open, high, low } = candle
+      const bar = readCurrent(candle)
       if (!bar) continue
       bars.set(timestamp, bar)
-      if (bar.firstPrice !== undefined) volumes.set(timestamp, bar.volume)
+      if (bar.firstPrice !== undefined) volumes.set(timestamp, candle.range ? candle.volume ?? bar.volume : bar.volume)
       partial ||= !bar.complete
       if (candleProfileEnabled && bar.firstPrice !== undefined) {
         const levels = tradeBarProfileLevels(bar, open, projected)
@@ -893,14 +899,23 @@ export class OrderFlowChart {
       this.showVisibleProfile(profile, status ?? (profile ? undefined : '可见范围暂无成交'))
     }
     if (allTrades && this.mainIndicator(VWAP)?.visible) {
-      const { values, partial: incompleteVwap } = dailyTradeVwap(this.flowCandles(this.vwapDay(timeframe, cursor)), timeframe, cursor, read, projected, this.cashOnly)
+      const { values, partial: incompleteVwap } = dailyTradeVwap(this.flowCandles(this.vwapDay(timeframe, cursor)), timeframe, cursor, read, projected,
+        this.cashOnly, isRangePeriod(timeframe) ? readCurrent : undefined)
       this.showVwap(values, message ?? (this.updating ? '正在计算逐笔成交…' : incompleteVwap ? missingHistory : undefined))
     }
     if (this.cvd()?.[1].visible) {
       const until = (timestamp: number) => Math.min(cursor, nextOpenTime(timestamp, timeframe) * 1000)
       const dayOf = this.cvdDay(timeframe, cursor)
       let missingPrefix = false
-      const values = cumulativeVolumeDelta(this.flowCandles(dayOf), timestamp => {
+      const flowCandles = this.flowCandles(dayOf)
+      const rangeCandles = isRangePeriod(timeframe) ? new Map(flowCandles.map(candle => [candle.timestamp, candle])) : undefined
+      const values = cumulativeVolumeDelta(flowCandles, timestamp => {
+        if (rangeCandles) {
+          const candle = rangeCandles.get(timestamp)
+          const bar = candle && readCurrent(candle)
+          if (!bar?.complete) missingPrefix = true
+          return bar
+        }
         const end = until(timestamp)
         if (end <= timestamp * 1000) return
         const from = dayOf ? Math.max(timestamp, dayOf(timestamp) * BYBIT_DAY_MS) : timestamp
@@ -989,7 +1004,10 @@ export class OrderFlowChart {
         await replay.prepare(this.feed.downloadedDays, this.feed, operation.signal, update)
       } else {
         const candles = cvd ? this.flowCandles(this.cvdDay(timeframe, cursor)) : vwap ? this.flowCandles(this.vwapDay(timeframe, cursor)) : visible
-        await flow?.load(candles.map(bar => bar.timestamp), timeframe, cursor, this.feed, operation.signal, update, this.cashOnly)
+        const rangeEnds = isRangePeriod(timeframe) ? new Map(candles.flatMap(candle => candle.range
+          ? [[Math.floor(candle.range.startUs / 1000), chartCandleBounds(candle, timeframe).untilUs] as const] : [])) : undefined
+        await flow?.load(rangeEnds ? [...rangeEnds.keys()] : candles.map(bar => bar.timestamp), timeframe, cursor, this.feed,
+          operation.signal, update, this.cashOnly, rangeEnds ? start => rangeEnds.get(start)! : undefined)
       }
     } catch (error) {
       if (!operation.signal.aborted) {
@@ -1038,10 +1056,10 @@ export class OrderFlowChart {
       const points = display.points.get(candle.timestamp)
       const bar = display.bars?.get(candle.timestamp)
       if (!points || !bar) continue
-      const end = nextOpenTime(candle.timestamp, display.timeframe)
+      const { fromUs, untilUs } = chartCandleBounds(candle, display.timeframe)
       for (const bubble of points) {
         const { trade } = bubble
-        const offset = tradeBubbleOffset(bubble, candle.timestamp, end)
+        const offset = tradeBubbleOffset(bubble, fromUs / 1000, untilUs / 1000)
         const price = tradeBubblePrice(trade, bar, candle.open, display.projectToCandle)
         const point = this.chart.convertToPixel({ dataIndex: index + offset, value: price }, { paneId: CANDLE_PANE }) as { x?: number; y?: number }
         const dx = Math.abs((point.x ?? Infinity) - cursorX)

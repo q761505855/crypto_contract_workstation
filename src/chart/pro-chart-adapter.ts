@@ -35,7 +35,8 @@ import { CombinedBybitSource, type TradeDownloadReview } from '../market-data/by
 import type { LocalArchiveMarket } from '../market-data/local-archive-market'
 import { DATABENTO_CHART_PRICE_PRECISION } from '../market-data/models'
 import { BYBIT_DAY_MS, bybitDay } from '../market-data/bybit/trades'
-import { toChartCandle } from '../market-data/chart-candle'
+import { toChartCandle, type RangeChartCandle } from '../market-data/chart-candle'
+import { isRangePeriod } from '../market-data/range-bars'
 import type { GitHubContentsClient } from '../github-sync/github-client'
 import { OrderFlowChart } from './order-flow-chart'
 import { registerOrderFlow } from './order-flow-renderers'
@@ -321,7 +322,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.coreChart.setRightMinVisibleBarCount?.(0)
     this.coreChart.setCustomApi?.({
       formatDate: (formatter, timestamp) => formatDisplayTime(
-        timestamp, formatter.resolvedOptions().timeZone, this.getPeriod().text === '15s' ? 'second' : 'minute',
+        timestamp, formatter.resolvedOptions().timeZone, this.getPeriod().text === '15s' || isRangePeriod(this.getPeriod().text) ? 'second' : 'minute',
       ),
     })
     const candlePane = this.coreChart.getDom?.('candle_pane', DomPosition.Main)
@@ -421,6 +422,7 @@ export class ProChartAdapter implements ChartAdapterPort {
   downloadBybitDays(start: string, end: string, report: (message: string) => void, review?: TradeDownloadReview): Promise<string> {
     if (!this.source) throw new Error('当前品种暂无成交量')
     const timeframe = this.getPeriod().text
+    if (isRangePeriod(timeframe)) return this.source.downloadDays(start, end, report, undefined, review)
     const context = (this.datafeed as Datafeed & { getReplayContext?(): ReplayContext | null }).getReplayContext?.()
     const replayUntil = context ? replayConfirmedUntil(context) : undefined
     const visible = this.hasCurrentCandles() ? this.getRightmostVisibleCandleTime() : null
@@ -673,6 +675,10 @@ export class ProChartAdapter implements ChartAdapterPort {
   private timeWindow(timestamp: number, period: Period, includeAdjacentMonths = false): { target: number; from: number; to: number } {
     const replayEnd = this.replayHistoryEnd()
     const latest = replayEnd ?? Date.now()
+    if (isRangePeriod(period.text)) {
+      const target = Math.min(timestamp, latest)
+      return { target, from: 0, to: Math.min(latest, target + 5 * 60_000) }
+    }
     const target = alignOpenTime(Math.min(timestamp, latest), period.text, 'floor')
     const chartStart = shiftOpenTime(target, period.text, -249)
     const chartEnd = shiftOpenTime(target, period.text, 249)
@@ -696,7 +702,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     const feed = this.datafeed!
     const candles = await readChartHistory(feed, symbol, period, from, to, notifySelection, signal, preferLatestArchive)
     signal?.throwIfAborted()
-    if (!notifySelection || !this.isShowingCashCandles()) return candles
+    if (!notifySelection || !this.isShowingCashCandles() || isRangePeriod(period.text)) return candles
     const until = (this.replayHistoryEnd() ?? Date.now() - 1) + 1
     if (candles.some(candle => candleIntersectsCash(candle.timestamp, period.text, until))) return candles
     // A short-period history page can land entirely between cash sessions.
@@ -722,7 +728,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     const start = Math.max(0, Math.min(rows.length, from))
     const end = Math.max(start, Math.min(rows.length, to))
     const until = (this.replayHistoryEnd() ?? Date.now() - 1) + 1
-    const hasCash = (row: KLineData) => candleIntersectsCash(row.timestamp, period.text, until)
+    const hasCash = (row: RangeChartCandle) => isRangePeriod(period.text) ? !!row.range?.cash : candleIntersectsCash(row.timestamp, period.text, until)
     if (rows.slice(start, end).some(hasCash)) return false
     let row: KLineData | undefined
     for (let index = start - 1; index >= 0; index--) {
@@ -845,12 +851,13 @@ export class ProChartAdapter implements ChartAdapterPort {
     const core = this.requireCoreChart()
     const symbol = chart.getSymbol()
     if (symbol.ticker !== ticker) return
-    const ordered = [...days].sort()
     const period = chart.getPeriod()
+    const ordered = [...(isRangePeriod(period.text) && append ? market.activeDays(ticker) : days)].sort()
     let candles: KLineData[] = []
     if (ordered.length) {
       const signal = this.historyAbort.signal
-      const from = alignOpenTime(market.archiveDayStart(ordered[0]), period.text, 'floor')
+      const firstDay = market.archiveDayStart(ordered[0])
+      const from = isRangePeriod(period.text) ? firstDay : alignOpenTime(firstDay, period.text, 'floor')
       const to = market.archiveDayStart(ordered.at(-1)!) + BYBIT_DAY_MS - 1
       candles = (await market.loadCandles('trade', ticker, period.text, from, to, { signal })).map(toChartCandle)
       signal.throwIfAborted()
@@ -861,7 +868,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     const loaded = first === undefined || lastLoaded === undefined ? null : { first, last: lastLoaded, timeZone: core.getTimezone() }
     const anchor = append ? this.getRightmostVisibleCandleTime() : null
     if (!loaded && (append || market.source === 'databento-cme' && ordered.length)) return null
-    if (append) {
+    if (append && !isRangePeriod(period.text)) {
       const merged = new Map(core.getDataList().map(bar => [bar.timestamp, bar]))
       for (const bar of candles) merged.set(bar.timestamp, bar)
       candles = [...merged.values()].sort((a, b) => a.timestamp - b.timestamp)
@@ -957,7 +964,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     const liveCandle = coreChart.getDataList().at(-1)
     // Minute history contains closed minutes. Keep the current websocket bar
     // when locating live data instead of replacing it with the previous close.
-    if (!replay && liveCandle && this.candleOwners.get(liveCandle) === this.selectionKey(chart.getSymbol(), period) &&
+    if (!isRangePeriod(period.text) && !replay && liveCandle && this.candleOwners.get(liveCandle) === this.selectionKey(chart.getSymbol(), period) &&
         liveCandle.timestamp === alignOpenTime(Date.now(), period.text, 'floor') &&
         liveCandle.timestamp >= from && liveCandle.timestamp <= to) {
       const index = candles.findIndex(candle => candle.timestamp === liveCandle.timestamp)
