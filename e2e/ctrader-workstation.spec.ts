@@ -1366,6 +1366,49 @@ test('updates the open 15m candle on quotes and replaces it with a late official
   expect((await readChart()).last?.close).toBe(1.1011)
 })
 
+test('zooms out to show about two days of one-minute candles and loads the older pages', async ({ page }) => {
+  const latest = Date.UTC(2026, 10, 20, 15)
+  await page.clock.setFixedTime(latest + 30_000)
+  await connectFixture(page, false, { historyAvailable: stamp => stamp >= latest - 3 * 24 * 60 * minute })
+  const readChart = await installViewportProbe(page)
+  await page.goto('./')
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await expect.poll(async () => (await readChart()).last?.timestamp).toBe(latest)
+  await expect.poll(async () => (await readChart()).previous?.timestamp).toBe(latest - minute)
+  expect((await readChart()).timestamps.length).toBeLessThan(1_000)
+
+  const chart = page.locator('[data-pane-id="candle_pane"]').first()
+  const zoom = async (delta: number, steps: number) => {
+    const box = (await chart.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let step = 0; step < steps; step++) await page.mouse.wheel(0, delta)
+  }
+  const visible = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const { realFrom, to } = coreChart.getVisibleRange()
+    const rows = coreChart.getDataList().slice(Math.max(0, realFrom), to)
+    return {
+      spanHours: (rows.at(-1)!.timestamp - rows[0].timestamp) / 3_600_000,
+      rightmost: rows.at(-1)!.timestamp,
+      barSpace: coreChart.getBarSpace(),
+    }
+  })
+
+  for (const width of [1280, 900]) {
+    await page.setViewportSize({ width, height: 720 })
+    await zoom(100, 45)
+    await expect.poll(async () => (await visible()).spanHours).toBeGreaterThan(47)
+    const state = await visible()
+    expect(state.spanHours).toBeLessThan(49)
+    expect(state.rightmost).toBe(latest)
+    expect(state.barSpace).toBeLessThan(1)
+  }
+
+  await zoom(-100, 8)
+  await expect.poll(async () => (await visible()).spanHours).toBeLessThan(30)
+})
+
 test('pans to older live candles after an empty history page and keeps streaming', async ({ page }) => {
   const latest = Date.UTC(2026, 10, 20, 15)
   const recentStart = latest - 159 * minute
