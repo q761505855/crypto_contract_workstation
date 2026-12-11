@@ -132,6 +132,18 @@ describe('automatic configuration sync', () => {
     expect(unresolved.preferences.chartIndicators!.orderFlow).toEqual({ bubbles: { minRadius: 18, maxRadius: 20 }, profile: { rows: 64 } })
     expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
   })
+  it('keeps VWAP distances paired with their calculation mode in a conflict', () => {
+    const withVwap = (bandMode: 'deviation' | 'percentage', band1Distance: number): BackupPreferences => ({
+      ...base, chartIndicators: { schemaVersion: 1, main: [], sub: [], orderFlow: { vwap: { bandMode, band1Distance } } },
+    })
+    const before = withVwap('deviation', 1)
+    const local = withVwap('deviation', 1.5)
+    const remote = withVwap('percentage', 1)
+    expect(mergeConfig(before, local, remote)).toEqual({ preferences: local, conflicts: ['chartIndicators.orderFlow.vwap'] })
+    expect(mergeConfig(before, local, remote, 'remote').preferences).toEqual(remote)
+    expect(mergeConfig(before, local, base).preferences).toEqual(local)
+  })
+
   it('syncs a removed per-candle color override and retains independent changes', async () => {
     const profile = { valueAreaColor: '#e2a11200' }
     const candleProfile = { rows: 24, showValues: true, valueAreaColor: '#e2a112b3' }

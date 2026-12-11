@@ -21,6 +21,7 @@ const equal = (left: unknown, right: unknown) => stable(left) === stable(right)
 const atomicFields = new Set([
   'chartWindowSize', 'selectedSymbol', 'okxSelectedSymbol', 'riskReward',
   'chartIndicators.orderFlow.footprint', 'chartIndicators.orderFlow.bubbles',
+  'chartIndicators.orderFlow.vwap',
 ])
 
 /** A product and its metadata move together, as do arrays and captured window sizes. */

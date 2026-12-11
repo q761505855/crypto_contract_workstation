@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
-import { bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, rangeEffortTitle, validateOrderFlowPreferences, volumeProfileColorFields, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
+import { VWAP, bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, rangeEffortTitle, validateOrderFlowPreferences, volumeProfileColorFields, vwapBands, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { VOLUME_PROFILE_ROW_SIZE_PERCENT, volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
 import { candleProfileTitle, cvdTitle, footprintTitle, visibleProfileTitle } from './order-flow-indicators'
 import { bigTradesTitle } from './order-flow-renderers'
@@ -9,7 +9,7 @@ import './order-flow-settings.css'
 
 const titles: Record<OrderFlowGroup, string> = {
   footprint: footprintTitle, bubbles: bigTradesTitle, cvd: cvdTitle, profile: '框选成交分布（Profile）',
-  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle, effort: rangeEffortTitle,
+  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle, effort: rangeEffortTitle, vwap: VWAP,
 }
 
 type Draft = Record<string, string | number | boolean>
@@ -52,6 +52,10 @@ const sections = {
   cvd: [
     { title: '累计与显示', open: true, fields: ['reset', 'plot', 'lineWidth', 'showZero'] },
     { title: '配色', fields: ['positiveColor', 'negativeColor', 'zeroColor'] },
+  ],
+  vwap: [
+    { title: '计算与样式', open: true, fields: ['bandMode', 'lineColor', 'lineWidth', 'bandStyle', 'bandWidth'] },
+    ...vwapBands.map(({ title, enabled, distance, upColor, downColor }) => ({ title, fields: [enabled, distance, upColor, downColor] })),
   ],
   effort: [
     { title: '力度区规则', open: true, fields: ['mode', 'percentile', 'bounds', 'extendBars'] },
@@ -105,6 +109,7 @@ const visibility: Record<OrderFlowGroup, Readonly<Record<string, (values: Draft)
     lineWidth: values => values.plot === 'line',
     zeroColor: values => !!values.showZero,
   },
+  vwap: {},
   effort: {},
 }
 
@@ -159,7 +164,9 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
   function renderField(key: string) {
     const field = fields[key]
     const matchesThreshold = !activeThresholdFields || !thresholdFieldSet.has(key) || activeThresholdFields.includes(key)
-    if (key !== error?.field && (!matchesThreshold || visibility[group][key]?.(values) === false)) return null
+    const band = group === 'vwap' ? vwapBands.find(({ distance, upColor, downColor }) => key === distance || key === upColor || key === downColor) : undefined
+    if (key !== error?.field && (!matchesThreshold || visibility[group][key]?.(values) === false || (band && !values[band.enabled]))) return null
+    const label = key === band?.distance ? `轨道距离（${values.bandMode === 'percentage' ? '%' : 'σ'}）` : field.label
     const setValue = (value: string | number | boolean) => setValues(current => ({ ...current, [key]: value }))
     const value = values[key]
     const cmeThreshold = cme && key === 'thresholdUnit'
@@ -167,7 +174,7 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
       return <ChartColorField key={key} className="order-flow-color-field" label={field.label} value={String(value)} onChange={setValue} />
     }
     return <label key={key} className={field.kind === 'boolean' ? 'order-flow-toggle' : undefined}>
-      <span>{field.label}</span>
+      <span>{label}</span>
       {field.kind === 'select' ? (
         <select aria-label={field.label} value={String(value)} onChange={event => setValue(event.target.value)}>
           {Object.entries(cmeThreshold ? { ...field.options, quantity: '成交数量（张）', contracts: 'CME 期货张数（张）' }
@@ -186,7 +193,12 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
   return <WorkspaceDialog open title={`${titles[group]}设置`} onClose={onClose} className="order-flow-dialog"
     actions={<>
       {error && <p className="order-flow-error" role="alert">{error.message}</p>}
-      <div className="order-flow-actions"><button type="button" onClick={onClose}>取消</button>
+      <div className="order-flow-actions">
+        {group === 'vwap' && <button type="button" onClick={() => {
+          setValues(orderFlowSettings('vwap'))
+          setError(undefined)
+        }}>恢复默认</button>}
+        <button type="button" onClick={onClose}>取消</button>
         <button type="submit" form={formId}>保存</button></div>
     </>}>
     <form id={formId} className="order-flow-form" noValidate onSubmit={submit}>
@@ -194,14 +206,19 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
       {isProfile && <p className="order-flow-hint">档宽固定为{group === 'candleProfile' ? '本根 K 线高低价差'
         : group === 'visibleProfile' ? '当前可见 K 线高低价差' : '框选区间成交高低价差'}的 {VOLUME_PROFILE_ROW_SIZE_PERCENT}%。三种成交分布共用价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
+      {group === 'vwap' && <p className="order-flow-hint">按逐笔成交量加权，每个 UTC 自然日重新累计。各组上下轨的距离和配色可单独调整。</p>}
       {group === 'effort' && <p className="order-flow-hint">适用于 Databento-CME 的 NQ 所有图表周期，覆盖全部已加载时段。至少需要 40 根有效历史柱，默认等下一根收柱确认后画在触发柱。</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]
         const bodyId = `${formId}-${index}`
+        const band = group === 'vwap' ? vwapBands.find(band => band.title === section.title) : undefined
         return <section className="order-flow-section" key={section.title}>
           <h3><button type="button" aria-expanded={open} aria-controls={bodyId}
             onClick={() => setExpanded(current => ({ ...current, [section.title]: !current[section.title] }))}>
-            {section.title}<span className="order-flow-chevron" aria-hidden="true" />
+            {section.title}
+            {band && <span className="order-flow-section-summary">{values[band.enabled]
+              ? `±${values[band.distance] || '—'}${values.bandMode === 'percentage' ? '%' : 'σ'}` : '已关闭'}</span>}
+            <span className="order-flow-chevron" aria-hidden="true" />
           </button></h3>
           <div className="order-flow-section-body" id={bodyId} hidden={!open}>
             {open && <>

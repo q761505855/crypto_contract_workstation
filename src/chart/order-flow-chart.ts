@@ -101,6 +101,7 @@ export class OrderFlowChart {
   private candleProfileSettings = orderFlowSettings('candleProfile')
   private visibleProfileSettings = orderFlowSettings('visibleProfile')
   private cvdSettings = orderFlowSettings('cvd')
+  private vwapSettings = orderFlowSettings('vwap')
   private footprintRows = new WeakMap<TradeBar, { open: number; precision: number; projected: boolean; targetRows: number; rows: FootprintRow[] }>()
   private candleProfiles = new WeakMap<VolumeProfileLevels, VolumeProfileBounds & { profile?: VolumeProfile }>()
   private readonly footprintWorkers = new CandleWorkerResults<FootprintRow[]>(() => this.schedule())
@@ -205,6 +206,7 @@ export class OrderFlowChart {
     this.footprintSettings = orderFlowSettings('footprint', preferences)
     this.bubbleSettings = orderFlowSettings('bubbles', preferences)
     this.cvdSettings = orderFlowSettings('cvd', preferences)
+    this.vwapSettings = orderFlowSettings('vwap', preferences)
     this.applyEffortPreferences()
     this.footprintRows = new WeakMap()
     this.footprintWorkers.clear()
@@ -700,12 +702,12 @@ export class OrderFlowChart {
     if (!indicator) return
     const precision = this.chart.getPriceVolumePrecision().price
     const previous = indicator.extendData as VwapDisplay | undefined
-    if (previous?.message === message && previous?.precision === precision && previous.values?.size === values?.size &&
+    if (previous?.settings === this.vwapSettings && previous.message === message && previous.precision === precision && previous.values?.size === values?.size &&
         [...values ?? []].every(([timestamp, point]) => {
           const prior = previous.values?.get(timestamp)
-          return prior?.price === point.price && prior.day === point.day
+          return prior?.price === point.price && prior.day === point.day && prior.deviation === point.deviation
         })) return
-    const display: VwapDisplay = { values, message, precision }
+    const display: VwapDisplay = { values, message, precision, settings: this.vwapSettings }
     this.overrideIndicator.call(this.chart, { name: VWAP, extendData: display }, CANDLE_PANE)
   }
 

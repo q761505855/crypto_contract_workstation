@@ -1,7 +1,7 @@
 import { registerIndicator, type Indicator, type IndicatorDrawParams, type IndicatorTooltipData, type VisibleRange } from 'klinecharts'
 import { paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, rangeEffortTitle, type FootprintType } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
 import { calculateRangeEffort, type EffortZone } from './range-effort'
 
 export const footprintTitle = '足迹图（Footprint）'
@@ -105,9 +105,14 @@ type CvdPoint = Partial<CvdCandle> & { zero?: number }
 
 export interface VwapDisplay {
   values?: ReadonlyMap<number, VwapPoint>
+  settings: ReturnType<typeof orderFlowSettings<'vwap'>>
   precision: number
   message?: string
 }
+
+type VwapBand = typeof vwapBands[number]
+type VwapLineKey = 'price' | VwapBand['upper' | 'lower']
+type VwapChartPoint = Partial<VwapPoint & Record<VwapLineKey, number>>
 
 export interface VisibleProfileDisplay {
   rows?: readonly VolumeProfileRow[]
@@ -284,25 +289,40 @@ function drawCvd({ ctx, barSpace, indicator, visibleRange, xAxis, yAxis, boundin
   return true
 }
 
-function drawVwap({ ctx, indicator, visibleRange, xAxis, yAxis, barSpace }: IndicatorDrawParams<Partial<VwapPoint>>): boolean {
+function drawVwap({ ctx, indicator, visibleRange, xAxis, yAxis, barSpace }: IndicatorDrawParams<VwapChartPoint>): boolean {
+  const settings = (indicator.extendData as VwapDisplay | undefined)?.settings
+  if (!settings) return true
   const { result } = indicator
-  ctx.save()
-  ctx.strokeStyle = '#f4bc58'
-  ctx.lineWidth = 1.5
-  ctx.beginPath()
-  for (let index = Math.max(0, visibleRange.from - 1); index < Math.min(visibleRange.to + 1, result.length); index++) {
-    const point = result[index]
-    if (point?.price === undefined) continue
-    const x = xAxis.convertToPixel(index)
-    const y = yAxis.convertToPixel(point.price)
-    if (result[index - 1]?.price !== undefined && result[index - 1].day === point.day && index > Math.max(0, visibleRange.from - 1)) {
-      ctx.lineTo(x, y)
-    } else {
-      ctx.moveTo(x - barSpace.gapBar / 2, y)
+  const start = Math.max(0, visibleRange.from - 1)
+  const end = Math.min(visibleRange.to + 1, result.length)
+  const bandDash = { solid: [], dashed: [5, 4], dotted: [1, 3] }[settings.bandStyle]
+
+  function drawLine(key: VwapLineKey, color: string, width: number, dash: number[]) {
+    ctx.strokeStyle = color
+    ctx.lineWidth = width
+    ctx.setLineDash(dash)
+    ctx.beginPath()
+    for (let index = start; index < end; index++) {
+      const point = result[index]
+      const price = point?.[key]
+      if (price === undefined) continue
+      const x = xAxis.convertToPixel(index)
+      const y = yAxis.convertToPixel(price)
+      if (index === start || result[index - 1]?.[key] === undefined || result[index - 1].day !== point.day) {
+        ctx.moveTo(x - barSpace.gapBar / 2, y)
+      }
       ctx.lineTo(x, y)
     }
+    ctx.stroke()
   }
-  ctx.stroke()
+
+  ctx.save()
+  for (const band of vwapBands) {
+    if (!settings[band.enabled]) continue
+    drawLine(band.upper, settings[band.upColor], settings.bandWidth, bandDash)
+    drawLine(band.lower, settings[band.downColor], settings.bandWidth, bandDash)
+  }
+  drawLine('price', settings.lineColor, settings.lineWidth, [])
   ctx.restore()
   return true
 }
@@ -514,20 +534,46 @@ export function registerOrderFlowIndicators(): void {
       return flowTooltip(rangeEffortTitle, defaultStyles, indicator.visible, values, true)
     },
   })
-  registerIndicator<Partial<VwapPoint>>({
-    name: VWAP, shortName: VWAP, calcParams: [], figures: [{ key: 'price' }],
+  registerIndicator<VwapChartPoint>({
+    name: VWAP, shortName: VWAP, calcParams: [],
+    figures: ['price', ...vwapBands.flatMap(({ upper, lower }) => [upper, lower])].map(key => ({ key })),
     calc: (candles, { extendData }) => {
       const display = extendData as VwapDisplay | undefined
-      return candles.map(({ timestamp }) => display?.values?.get(timestamp) ?? {})
+      if (!display?.values) return []
+      const { settings, values } = display
+      const enabled = vwapBands.filter(band => settings[band.enabled])
+      return candles.map(({ timestamp }) => {
+        const point = values.get(timestamp)
+        if (!point) return {}
+        const result: VwapChartPoint = { ...point }
+        const unit = settings.bandMode === 'deviation' ? point.deviation : Math.abs(point.price) / 100
+        for (const band of enabled) {
+          const offset = unit * settings[band.distance]
+          result[band.upper] = point.price + offset
+          result[band.lower] = point.price - offset
+        }
+        return result
+      })
     },
     draw: drawVwap,
     createTooltipDataSource: ({ indicator, crosshair, defaultStyles }) => {
       const display = indicator.extendData as VwapDisplay | undefined
-      const price = indicator.result[crosshair.dataIndex ?? indicator.result.length - 1]?.price
+      const point = indicator.result[crosshair.dataIndex ?? indicator.result.length - 1]
       const values: IndicatorTooltipData['values'] = []
-      if (price !== undefined) values.push({ title: '', value: price.toFixed(display?.precision ?? 2) })
+      if (point?.price !== undefined && display) {
+        const { settings, precision } = display
+        values.push({ title: '', value: point.price.toFixed(precision) })
+        const unit = settings.bandMode === 'deviation' ? 'σ' : '%'
+        for (const band of vwapBands) {
+          const upper = point[band.upper]
+          const lower = point[band.lower]
+          if (upper === undefined || lower === undefined) continue
+          const label = `${settings[band.distance]}${unit} `
+          values.push({ title: `+${label}`, value: upper.toFixed(precision) }, { title: `−${label}`, value: lower.toFixed(precision) })
+        }
+      }
       if (display?.message) values.push({ title: '', value: display.message })
-      return flowTooltip(VWAP, defaultStyles, indicator.visible, values)
+      return flowTooltip(VWAP, defaultStyles, indicator.visible, values, true)
     },
   })
   registerIndicator({

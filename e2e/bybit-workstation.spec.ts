@@ -398,6 +398,22 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   for (const name of [vwap, visibleProfile, candleProfile]) {
     await expect(list.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true')
   }
+  const vwapDialog = await settings(vwap)
+  await expect(vwapDialog.getByLabel('轨道计算方式')).toHaveValue('deviation')
+  await vwapDialog.getByRole('button', { name: /第一组轨道.*1σ/ }).click()
+  await vwapDialog.getByLabel('显示第一组上下轨').uncheck()
+  await expect(vwapDialog.getByLabel('第一组上轨颜色', { exact: true })).toHaveCount(0)
+  await vwapDialog.getByLabel('轨道计算方式').selectOption('percentage')
+  await vwapDialog.getByLabel('轨道线型').selectOption('dotted')
+  await vwapDialog.getByRole('button', { name: /第三组轨道.*已关闭/ }).click()
+  await vwapDialog.getByLabel('显示第三组上下轨').check()
+  await vwapDialog.getByLabel('轨道距离（%）', { exact: true }).fill('0')
+  await vwapDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(vwapDialog.getByRole('alert')).toContainText('距离')
+  await vwapDialog.getByLabel('轨道距离（%）', { exact: true }).fill('2.5')
+  await vwapDialog.getByLabel('第三组上轨颜色', { exact: true }).fill('#5478ab')
+  await vwapDialog.getByLabel('第三组上轨颜色透明度', { exact: true }).fill('100')
+  await vwapDialog.getByRole('button', { name: '保存', exact: true }).click()
   const cvdDialog = await settings(cvd)
   await expect(cvdDialog.getByLabel('显示样式', { exact: true })).toHaveValue('candlestick')
   await section(cvdDialog, '配色').click()
@@ -478,6 +494,9 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   ]))
   archive.data.preferences.chartIndicators.main = main.filter(({ name }) => name !== 'VWAP')
   const orderFlow = archive.data.preferences.chartIndicators.orderFlow
+  expect(orderFlow.vwap).toMatchObject({ bandMode: 'percentage', bandStyle: 'dotted',
+    showBand1: false, showBand3: true, band3Distance: 2.5, band3UpColor: '#5478ab00' })
+  Object.assign(orderFlow.vwap, { showBand3: false, bandMode: 'deviation', bandWidth: 3 })
   expect(orderFlow.profile).toMatchObject({ valueArea: 77, showPoc: false, showDelta: false })
   expect(orderFlow.profile).not.toHaveProperty('rowSizePercent')
   expect(orderFlow.candleProfile).toMatchObject({ showPoc: false, showDelta: false, showValues: true })
@@ -509,6 +528,22 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await open()
   await expect(list.getByRole('button', { name: vwap, exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(list.getByRole('button', { name: visibleProfile, exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const restoredVwap = await settings(vwap)
+  await expect(restoredVwap.getByLabel('轨道计算方式')).toHaveValue('deviation')
+  await expect(restoredVwap.getByLabel('轨道线宽')).toHaveValue('3')
+  await expect(restoredVwap.getByRole('button', { name: /第一组轨道.*已关闭/ })).toBeVisible()
+  await expect(restoredVwap.getByRole('button', { name: /第三组轨道.*已关闭/ })).toBeVisible()
+  const desktopViewport = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(restoredVwap.getByRole('button', { name: '保存', exact: true })).toBeInViewport()
+  expect(await restoredVwap.locator('.workspace-dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBe(true)
+  await page.setViewportSize(desktopViewport)
+  await restoredVwap.getByRole('button', { name: '恢复默认' }).click()
+  await expect(restoredVwap.getByRole('button', { name: /第一组轨道.*1σ/ })).toBeVisible()
+  await restoredVwap.getByRole('button', { name: '取消', exact: true }).click()
+  const reopenedVwap = await settings(vwap)
+  await expect(reopenedVwap.getByLabel('轨道线宽')).toHaveValue('3')
+  await reopenedVwap.getByRole('button', { name: '取消', exact: true }).click()
   const importedViewportProfile = await settings(visibleProfile)
   await expectFixedProfilePrecision(importedViewportProfile)
   await expect(importedViewportProfile.getByLabel('位置', { exact: true })).toHaveValue('right')
@@ -913,6 +948,40 @@ test('IC 主图叠加 Bybit 成交量和气泡，按回放进度揭示成交', a
   await expect.poll(() => page.evaluate(() => (
     window as unknown as { __footprintTextLayers: Record<string, number> }
   ).__footprintTextLayers), { timeout: 3000 }).toEqual({ '40': 1 })
+
+  await page.evaluate(() => {
+    const styles = new Map<string, { width: number; dash: number[] }>()
+    Object.assign(window, { vwapStrokeStyles: styles })
+    const stroke = CanvasRenderingContext2D.prototype.stroke
+    CanvasRenderingContext2D.prototype.stroke = function (...args: Parameters<typeof stroke>) {
+      if (this.strokeStyle === '#f4bc58' || this.strokeStyle === '#397c9f') {
+        styles.set(this.strokeStyle, { width: this.lineWidth, dash: this.getLineDash() })
+      }
+      return Reflect.apply(stroke, this, args)
+    }
+  })
+  await chart.getByText('指标', { exact: true }).click()
+  await list.getByRole('button', { name: 'VWAP设置', exact: true }).click()
+  const vwapSettings = page.getByRole('dialog', { name: 'VWAP设置' })
+  await vwapSettings.getByLabel('轨道计算方式').selectOption('percentage')
+  await vwapSettings.getByLabel('轨道线型').selectOption('dotted')
+  await vwapSettings.getByLabel('轨道线宽').fill('2')
+  await vwapSettings.getByRole('button', { name: /第一组轨道/ }).click()
+  await vwapSettings.getByLabel('轨道距离（%）', { exact: true }).fill('0.25')
+  await vwapSettings.getByLabel('第一组上轨颜色透明度', { exact: true }).fill('0')
+  await vwapSettings.getByLabel('第一组上轨颜色', { exact: true }).fill('#397c9f')
+  await vwapSettings.getByRole('button', { name: /第二组轨道/ }).click()
+  await vwapSettings.getByLabel('显示第二组上下轨').uncheck()
+  await vwapSettings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(() => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const point = (coreChart.getIndicatorByPaneId('candle_pane', 'VWAP') as import('klinecharts').Indicator).result.at(-1)
+    return [point?.upper1 / point?.price, point?.lower1 / point?.price, point?.upper2 ?? null, point?.lower3 ?? null]
+  })).toEqual([expect.closeTo(1.0025, 6), expect.closeTo(0.9975, 6), null, null])
+  await expect.poll(() => page.evaluate(() => Object.fromEntries(
+    (window as unknown as { vwapStrokeStyles: Map<string, unknown> }).vwapStrokeStyles,
+  ))).toEqual({ '#397c9f': { width: 2, dash: [1, 3] }, '#f4bc58': { width: 1.5, dash: [] } })
 })
 
 test('实时成交可按数量与手数显示大单，切到未匹配品种时恢复报价量', async ({ page }) => {

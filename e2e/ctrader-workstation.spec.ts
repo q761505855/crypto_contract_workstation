@@ -936,13 +936,15 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   const root = 'projects/crypto-contract-workstation/experiments/ctrader'
   const cloudFiles = (candleTransparency: number, candleUpColor: string,
     riskReward: import('../src/chart/risk-reward-preferences').RiskRewardPreferences, pinnedPeriods: string[], initialBalance: string,
-    tradeMarkerStyle: typeof DEFAULT_TRADE_MARKER_STYLE, candleDownColor?: string) => {
+    tradeMarkerStyle: typeof DEFAULT_TRADE_MARKER_STYLE, vwap: NonNullable<import('../src/chart/order-flow-preferences').OrderFlowPreferences['vwap']>,
+    candleDownColor?: string) => {
     const defaults = DEFAULT_REPLAY_TRADING_DEFAULTS
     const replayTradingDefaults = { ...defaults, sources: { ...defaults.sources, ctrader: { ...defaults.sources.ctrader, initialBalance } } }
     const files = new Map([
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
         riskReward, pinnedPeriods, replayTradingDefaults, tradeMarkerStyle,
+        chartIndicators: { schemaVersion: 1, main: [{ name: 'VWAP', calcParams: [], visible: true, styles: null }], sub: [], orderFlow: { vwap } },
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -957,9 +959,11 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   }
   const snapshots = new Map([
     ['config-start', cloudFiles(35, '#288ade80', { mode: 'fixed-loss', lossAmount: 62.5 }, ['15s'], '20000',
-      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#8ea1bc', transparency: 75 }, '#e3713300')],
+      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#8ea1bc', transparency: 75 },
+      { bandMode: 'percentage', showBand1: false, bandWidth: 2.5 }, '#e3713300')],
     ['config-update', cloudFiles(0, '#431bea', { mode: 'fixed-loss-percent', percentage: { capital: 2500, percent: 3.5 } }, [], '31000',
-      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#9f8ccd', transparency: 0, showNumber: false, showAmount: false })],
+      { ...DEFAULT_TRADE_MARKER_STYLE, entryColor: '#9f8ccd', transparency: 0, showNumber: false, showAmount: false },
+      { bandMode: 'deviation', showBand2: false, bandWidth: 1 })],
   ])
   let head = 'config-start'
   await page.route('https://api.github.com/**', route => {
@@ -991,6 +995,18 @@ test('restores chart and replay settings from GitHub on startup and while the wo
     await page.getByText('指标', { exact: true }).click()
     await page.getByRole('button', { name: '盈亏比设置', exact: true }).click()
   }
+  const verifyVwap = async (mode: string, width: string, secondBand: RegExp) => {
+    await page.getByText('指标', { exact: true }).click()
+    await page.getByRole('button', { name: 'VWAP设置', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'VWAP设置' })
+    await expect(dialog.getByLabel('轨道计算方式')).toHaveValue(mode)
+    await expect(dialog.getByLabel('轨道线宽')).toHaveValue(width)
+    await expect(dialog.getByRole('button', { name: /第一组轨道.*已关闭/ })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: secondBand })).toBeVisible()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  }
+  await verifyVwap('percentage', '2.5', /第二组轨道.*2%/)
   await openRiskRewardSettings()
   await expect(riskRewardDialog.getByLabel('计算模式')).toHaveValue('fixed-loss')
   await expect(riskRewardDialog.getByLabel(/账户资金/)).toHaveValue('')
@@ -1002,6 +1018,7 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
   await expect(shortcut).toHaveCount(0)
   await expect(riskRewardDialog).toBeHidden()
+  await verifyVwap('deviation', '1', /第二组轨道.*已关闭/)
   await openRiskRewardSettings()
   await expect(riskRewardDialog.getByLabel('计算模式')).toHaveValue('fixed-loss')
   await expect(riskRewardDialog.getByLabel(/账户资金/)).toHaveValue('2500')

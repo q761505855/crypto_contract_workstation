@@ -47,6 +47,13 @@ const selectionProfileFields = {
 }
 export const volumeProfileColorFields = ['volumeColor', 'valueAreaColor', 'bidColor', 'askColor', 'pocColor', 'levelColor'] as const
 
+const vwapBandDistance = (level: number) => number('距离', level, 0.01, 100, 'any')
+export const vwapBands = [
+  { title: '第一组轨道', enabled: 'showBand1', distance: 'band1Distance', upColor: 'band1UpColor', downColor: 'band1DownColor', upper: 'upper1', lower: 'lower1' },
+  { title: '第二组轨道', enabled: 'showBand2', distance: 'band2Distance', upColor: 'band2UpColor', downColor: 'band2DownColor', upper: 'upper2', lower: 'lower2' },
+  { title: '第三组轨道', enabled: 'showBand3', distance: 'band3Distance', upColor: 'band3UpColor', downColor: 'band3DownColor', upper: 'upper3', lower: 'lower3' },
+] as const
+
 export const orderFlowFields = {
   footprint: {
     type: select('数值内容', 'bidAsk', footprintTypes),
@@ -131,6 +138,25 @@ export const orderFlowFields = {
     positiveColor: color('正值色', '#35c6a1'),
     negativeColor: color('负值色', '#ef7881'),
     zeroColor: color('零线色', '#8493a8'),
+  },
+  vwap: {
+    bandMode: select('轨道计算方式', 'deviation', { deviation: '成交量加权标准差', percentage: '价格百分比' }),
+    lineColor: color('中线颜色', '#f4bc58'),
+    lineWidth: number('中线宽度', 1.5, 0.5, 5, 'any'),
+    bandWidth: number('轨道线宽', 1, 0.5, 5, 'any'),
+    bandStyle: select('轨道线型', 'dashed', { solid: '实线', dashed: '虚线', dotted: '点线' }),
+    showBand1: toggle('显示第一组上下轨', true),
+    band1Distance: vwapBandDistance(1),
+    band1UpColor: color('第一组上轨颜色', '#f4bc58bb'),
+    band1DownColor: color('第一组下轨颜色', '#f4bc58bb'),
+    showBand2: toggle('显示第二组上下轨', true),
+    band2Distance: vwapBandDistance(2),
+    band2UpColor: color('第二组上轨颜色', '#5abeb5bb'),
+    band2DownColor: color('第二组下轨颜色', '#5abeb5bb'),
+    showBand3: toggle('显示第三组上下轨', false),
+    band3Distance: vwapBandDistance(3),
+    band3UpColor: color('第三组上轨颜色', '#9daeeeaa'),
+    band3DownColor: color('第三组下轨颜色', '#9daeeeaa'),
   },
   effort: {
     mode: select('定色方式', 'confirmed', { confirmed: '成交力度与价格反应', pressure: '仅主动成交方向' }),

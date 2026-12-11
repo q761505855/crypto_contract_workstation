@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 的轨道计算和样式、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -74,6 +74,8 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 CVD 的显示样式保存在 `chartIndicators.orderFlow.cvd.plot`，接受 `candlestick`、`line`、`histogram`。旧档缺字段时保留本机样式，本机缺省使用蜡烛图。显式折线或柱形按存档恢复，`showZero: false` 原样保留。空值、空字符串和未知样式在写入前拒绝。样式随本机、应用配置／完整 JSON 和 GitHub「应用配置」往返，沿用现有校验和冲突处理。自动恢复会重建图表，手动恢复按提示刷新。CVD 蜡烛由已加载且已揭示的逐笔成交重算。
 
 VWAP 和可见范围成交分布以 `VWAP` 和 `VISIBLE_VOLUME_PROFILE` 加入 `chartIndicators.main`，默认为关闭。二者保存选择和 `visible`，使用显式空 `calcParams` 和空样式。`visible: false` 原样保留。旧档缺少整个 `chartIndicators` 时保留本机指标设置，有指标清单时按清单恢复，其中没有这两项就不启用。空主图列表原样恢复，重复项、副图配置和非法值在任何写入前拒绝。应用配置／完整 JSON 和 GitHub「应用配置」沿用现有差异、校验和及冲突流程。自动恢复会重建图表，手动恢复后按提示刷新。计算结果和图表可见范围属于运行状态。
+
+VWAP 的轨道设置位于 `chartIndicators.orderFlow.vwap`，在指标关闭时也可独立保存。`bandMode` 接受 `deviation`（成交量加权标准差）或 `percentage`（价格百分比）。三组轨道各保存 `showBand1` 至 `showBand3` 开关、`band1Distance` 至 `band3Distance` 距离（0.01–100），以及上下轨颜色。中线颜色、0.5–5 像素的中线和轨道宽度，以及 `solid`／`dashed`／`dotted` 轨道线型一并存档。默认轨道为 ±1σ、±2σ 与 ±3σ，前两组开启、第三组关闭。旧档缺少该组或其中的字段时保留本机值，本机缺省时使用默认值。显式 `false` 和颜色透明度原样恢复。空值、类型错误、未知设置和越界数值在任何数据写入前拒绝。配置／完整 JSON 与 GitHub「应用配置」沿用现有 Schema 1 和校验流程。自动同步按 VWAP 设置组处理冲突，使距离始终与它的计算单位一起恢复。手动导入或拉取后按提示刷新。
 
 可见范围 Profile 的独立显示参数以 `chartIndicators.orderFlow.visibleProfile` 保存。位置接受 `left` 或 `right`，偏移 0–40% 和宽度 5–50% 为整数。内容接受 `volumeDelta`、`volume` 或 `delta`。默认靠右、偏移 0%、宽度 26%、双列且显示标题。`showPoc`、`showValueArea` 和 `showLabels` 默认开启。`valueAreaColor`、`pocColor` 和 `levelColor` 分别保存价值区成交量、POC 线和 VAH／VAL 线的颜色。旧档缺字段时保留本机值，本机无值时使用默认值。显式偏移 0、`false` 和透明色原样恢复，空值和非法值在任何写入前拒绝。关闭指标后仍保留设置。本地、配置／完整 JSON 和 GitHub「应用配置」沿用现有流程。框选 Profile 的独立显示设置位于 `chartIndicators.orderFlow.profile`。
 

@@ -45,6 +45,12 @@
 .order-flow-section h3 button:hover { background: #20324a; }
 .order-flow-section h3 button[aria-expanded=true] { border-radius: 8px 8px 0 0; }
 
+.order-flow-section-summary {
+  margin-left: auto;
+  color: #a8b9cf;
+  font-weight: 400;
+}
+
 .order-flow-chevron {
   width: 8px;
   height: 8px;
@@ -62,6 +68,8 @@
   padding: 14px;
   border-top: 1px solid #34465f;
 }
+
+.order-flow-section-body[hidden] { display: none; }
 
 .order-flow-fields {
   display: grid;

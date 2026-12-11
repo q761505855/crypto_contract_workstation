@@ -152,7 +152,7 @@ export function cumulativeVolumeDelta(candles: readonly Pick<KLineData, 'timesta
   return values
 }
 
-export interface VwapPoint { price: number; day: number }
+export interface VwapPoint { price: number; day: number; deviation: number }
 
 export const tradeDay = (untilUs: number): number => Math.floor((untilUs - 1) / (BYBIT_DAY_MS * 1000)) * BYBIT_DAY_MS
 
@@ -160,15 +160,27 @@ type FlowCandle = Pick<RangeChartCandle, 'timestamp' | 'open' | 'range'>
 type PricedBar = { bar: TradeBar; open: number }
 type TradeRead = (start: number, untilUs: number) => TradeBar | undefined
 
-const weightedBars = new WeakMap<TradeBar, { scale: number; volume: number; weighted: number }>()
+interface WeightedPrice {
+  volume: number
+  mean: number
+  squaredDeviation: number
+}
 
-function weightedTrades(bar: TradeBar, scale: number): { volume: number; weighted: number } {
+const weightedBars = new WeakMap<TradeBar, WeightedPrice & { scale: number }>()
+
+function weightedTrades(bar: TradeBar, scale: number): WeightedPrice {
   const cached = weightedBars.get(bar)
   if (cached?.scale === scale) return cached
-  const totals = { scale, volume: 0, weighted: 0 }
+  const totals = { scale, volume: 0, mean: 0, squaredDeviation: 0 }
+  // Center on the evolving mean so a large price level cannot erase a small spread.
   for (const { trade } of tradeBubbles(bar)) {
-    totals.volume += trade.size
-    totals.weighted += trade.price * (trade.venue ? 1 : scale) * trade.size
+    if (trade.size <= 0) continue
+    const price = trade.price * (trade.venue ? 1 : scale)
+    const difference = price - totals.mean
+    const nextVolume = totals.volume + trade.size
+    totals.squaredDeviation += difference * difference * (totals.volume / nextVolume) * trade.size
+    totals.mean += difference * (trade.size / nextVolume)
+    totals.volume = nextVolume
   }
   weightedBars.set(bar, totals)
   return totals
@@ -180,7 +192,8 @@ export function dailyTradeVwap(candles: readonly FlowCandle[], timeframe: string
   const values = new Map<number, VwapPoint>()
   let day = -Infinity
   let end = 0
-  let weighted = 0
+  let mean = 0
+  let squaredDeviation = 0
   let volume = 0
   let partial = false
   for (const candle of candles) {
@@ -194,7 +207,8 @@ export function dailyTradeVwap(candles: readonly FlowCandle[], timeframe: string
       day = currentDay
       end = day
       volume = 0
-      weighted = 0
+      mean = 0
+      squaredDeviation = 0
     }
     // Native prices can include trades in gaps between candles. Projected prices need the containing candle's open.
     const start = projected ? Math.max(end, timestamp, day) : end
@@ -205,10 +219,15 @@ export function dailyTradeVwap(candles: readonly FlowCandle[], timeframe: string
     if (bar) {
       const anchor = projected ? (start === timestamp ? bar : read(timestamp, until))?.firstBybitPrice : undefined
       const totals = weightedTrades(bar, anchor ? open / anchor : 1)
-      weighted += totals.weighted
-      volume += totals.volume
+      if (totals.volume > 0) {
+        const difference = totals.mean - mean
+        const nextVolume = volume + totals.volume
+        squaredDeviation += totals.squaredDeviation + difference * difference * (volume / nextVolume) * totals.volume
+        mean += difference * (totals.volume / nextVolume)
+        volume = nextVolume
+      }
     }
-    if (volume > 0) values.set(timestamp, { price: weighted / volume, day })
+    if (volume > 0) values.set(timestamp, { price: mean, day, deviation: Math.sqrt(squaredDeviation / volume) })
   }
   return { values, partial }
 }

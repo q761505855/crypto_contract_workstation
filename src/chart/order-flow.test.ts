@@ -153,11 +153,26 @@ describe('Bybit 成交指标', () => {
 
     const { values, partial } = dailyTradeVwap(candles, '1m', cursor, read, false)
     expect([...values]).toEqual([
-      [midnight - minute, { price: 80, day: midnight - 86_400_000 }],
-      [midnight, { price: 107.5, day: midnight }],
-      [midnight + minute, { price: 104, day: midnight }],
+      [midnight - minute, { price: 80, day: midnight - 86_400_000, deviation: 0 }],
+      [midnight, { price: 107.5, day: midnight, deviation: Math.sqrt(18.75) }],
+      [midnight + minute, { price: 104, day: midnight, deviation: Math.sqrt(64) }],
     ])
     expect(partial).toBe(true)
+  })
+
+  it('VWAP 以投影后价格计算窄幅偏差，原生价格按原值计入', () => {
+    const timestamp = Date.UTC(2026, 10, 20)
+    const open = 1e9
+    const points = [
+      { trade: trade(open / 2, 1, 'buy') },
+      { trade: { ...trade(open + 0.25, 1, 'sell'), venue: 'OKX' as const } },
+      { trade: trade(open, 0, 'buy') },
+    ].map(({ trade }, index) => ({ trade: { ...trade, timeUs: timestamp * 1000 + index } }))
+    const bar: TradeBar = { cursor: Infinity, complete: true, volume: 2, firstBybitPrice: open / 2,
+      pointRanges: [{ points, from: 0, until: points.length }] }
+    const { values, partial } = dailyTradeVwap([{ timestamp, open }], '1m', Infinity, () => bar, true)
+    expect(values.get(timestamp)).toEqual({ price: open + 0.125, deviation: 0.125, day: timestamp })
+    expect(partial).toBe(false)
   })
 
   it('可见成交分布汇总同价位的主动买卖，单一成交价也有可绘制的档位', () => {

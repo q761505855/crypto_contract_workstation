@@ -591,6 +591,10 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         showPoc: true, showValueArea: false, valueArea: 86, showLabels: false, pocColor: '#ff8321', levelColor: '#abcdef',
         volumeColor: '#12345600', valueAreaColor: '#23457800', positiveColor: '#23456780', negativeColor: '#345678' },
       cvd: { reset: 'continuous', showZero: false, plot: 'candlestick' },
+      vwap: { bandMode: 'percentage', lineColor: '#abcdef80', lineWidth: 2.5, bandWidth: 0.5, bandStyle: 'dotted',
+        showBand1: false, band1Distance: 0.5, band1UpColor: '#12345600', band1DownColor: '#345678',
+        showBand2: true, band2Distance: 1.75, band2UpColor: '#7ef6ec', band2DownColor: '#68adc0',
+        showBand3: true, band3Distance: 2.5, band3UpColor: '#be9de2', band3DownColor: '#8972e8' },
       effort: { mode: 'pressure', percentile: 92, bounds: 'poc', extendBars: 0 },
     },
     main: [
@@ -1040,6 +1044,7 @@ describe('WorkstationBackupService', () => {
     legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
     delete legacyIndicators.orderFlow!.effort
+    delete legacyIndicators.orderFlow!.vwap
     delete legacyIndicators.orderFlow!.bubbles!.maxRadius
     Object.assign(legacyIndicators.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyIndicators.orderFlow!.profile!.showDelta
@@ -1096,6 +1101,12 @@ describe('WorkstationBackupService', () => {
     for (const effort of [null, { mode: '' }, { percentile: 69 }, { bounds: null }, { extendBars: 1.5 }]) {
       archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { effort } } as ChartIndicatorPreferences
       await expect(target.import(archive)).rejects.toThrow(/orderFlow.effort/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
+    for (const vwap of [null, [], { bandMode: '' }, { showBand1: 0 }, { band1Distance: 0 }, { band2Distance: null },
+      { band3Distance: 100.1 }, { bandWidth: '1' }, { lineWidth: 0 }, { bandStyle: 'dash' }, { band3UpColor: 'invalid' }]) {
+      archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { vwap } } as unknown as ChartIndicatorPreferences
+      await expect(target.import(archive)).rejects.toThrow(/orderFlow.vwap/)
       expect((await target.exportAll()).data).toEqual(before)
     }
     for (const bubbles of [{ thresholdUnit: null }, { maxQuantity: '10' }, { minLots: 2, maxLots: 1 },

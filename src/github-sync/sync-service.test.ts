@@ -120,6 +120,10 @@ function backup(): BackupEnvelope {
           showPoc: false, showValueArea: true, valueArea: 83, showLabels: false, pocColor: '#ffe192', levelColor: '#aabbcc00',
           volumeColor: '#12345600', valueAreaColor: '#13568080', positiveColor: '#23456780', negativeColor: '#345678' },
         cvd: { reset: 'continuous', showZero: false, plot: 'candlestick' },
+        vwap: { bandMode: 'percentage', lineColor: '#abecd880', lineWidth: 2, bandWidth: 0.5, bandStyle: 'dotted',
+          showBand1: false, band1Distance: 0.75, band1UpColor: '#12345600', band1DownColor: '#546789',
+          showBand2: true, band2Distance: 2.5, band2UpColor: '#71dfce', band2DownColor: '#6da7bc',
+          showBand3: true, band3Distance: 4, band3UpColor: '#b49bf2', band3DownColor: '#8ca9ef' },
         effort: { mode: 'pressure', percentile: 94, bounds: 'poc', extendBars: 0 },
       },
       main: [
@@ -1277,6 +1281,7 @@ describe('GitHubSyncService', () => {
     legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
     delete legacyDefaults.orderFlow!.effort
+    delete legacyDefaults.orderFlow!.vwap
     delete legacyDefaults.orderFlow!.bubbles!.maxRadius
     Object.assign(legacyDefaults.orderFlow!.profile!, { rowSizePercent: 0.025 })
     delete legacyDefaults.orderFlow!.profile!.showDelta
@@ -1317,6 +1322,11 @@ describe('GitHubSyncService', () => {
       { maxRadius: null }, { maxRadius: 0 }, { maxRadius: 79.5 }, { maxRadius: 81 }]) {
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { bubbles } } })
       await expect(target.pull(client(remote))).rejects.toThrow(/orderFlow.bubbles/)
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
+    for (const vwap of [null, [], { showBand3: null }, { bandMode: 'unknown' }, { band2Distance: 0 }, { band1DownColor: '' }]) {
+      await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { vwap } } })
+      await expect(target.pull(client(remote))).rejects.toThrow(/orderFlow.vwap/)
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
     for (const [group, value] of [['profile', { showDelta: 0 }], ['visibleProfile', { showDelta: null }], ['candleProfile', { width: 101 }],

@@ -171,7 +171,7 @@ index 6f78d0e..ecb3857 100644
 +            ["bubbles", l("big_trades", e.locale), "BIG_TRADES", false],
 +            ["profile", "框选成交分布（Profile）", "", false],
 +            ["cvd", "累计成交量差（CVD）", "CVD", true],
-+            ["", "VWAP", "VWAP", false],
++            ["vwap", "VWAP", "VWAP", false],
 +            ["effort", "NQ 成交力度区", "RANGE_EFFORT", false],
 +            ["visibleProfile", "可见范围成交分布（Volume Profile）", "VISIBLE_VOLUME_PROFILE", false]
 +          ].map(([group, label, name, sub]) => {
@@ -972,7 +972,7 @@ index 6f78d0e..ecb3857 100644
              break;
            }
            case "setting": {
-+            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile", RANGE_EFFORT: "effort" }[f.indicatorName];
++            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", VWAP: "vwap", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile", RANGE_EFFORT: "effort" }[f.indicatorName];
 +            if (e.onOrderFlowSettings && flowGroup) {
 +              e.onOrderFlowSettings(flowGroup);
 +              break;

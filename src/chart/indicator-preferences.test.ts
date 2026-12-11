@@ -154,6 +154,22 @@ describe('chart indicator preferences', () => {
     }
   })
 
+  it('saves VWAP bands independently of the indicator and preserves omitted fields', () => {
+    const storage = new MemoryStorage()
+    const vwap = { showBand1: false, showBand2: false, showBand3: false, band1Distance: 1.75, band2UpColor: '#aabbcc00' }
+    const value = { ...preferences, orderFlow: { vwap } }
+    saveChartIndicatorPreferences(value, storage)
+    expect(loadChartIndicatorPreferences(storage)).toEqual(value)
+    expect(validateChartIndicatorPreferences(preferences, value)).toEqual(value)
+    expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { vwap: {} } }, value)).toEqual(value)
+    expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { vwap: { showBand2: true } } }, value).orderFlow?.vwap)
+      .toEqual({ ...vwap, showBand2: true })
+    expect(orderFlowSettings('vwap', validateChartIndicatorPreferences(preferences).orderFlow)).toMatchObject({
+      bandMode: 'deviation', showBand1: true, showBand2: true, showBand3: false,
+      band1Distance: 1, band2Distance: 2, band3Distance: 3,
+    })
+  })
+
   it('defaults to all markets, restores explicit false and retains the settings for legacy archives', () => {
     const storage = new MemoryStorage()
     const legacy = { schemaVersion: 1 as const, main: [{ name: 'MARKET_SESSIONS', calcParams: [], visible: true, styles: null }], sub: [] }
