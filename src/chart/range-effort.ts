@@ -120,7 +120,8 @@ function priceReaction(index: number, sample: EffortSample, history: EffortSampl
 export function calculateRangeEffort(candles: readonly RangeChartCandle[], settings: EffortSettings): { zone?: EffortZone }[] {
   const history: EffortSample[] = []
   const results: { zone?: EffortZone }[] = Array.from({ length: candles.length }, () => ({}))
-  const recentZones: ZoneOrigin[] = []
+  let recentZones: ZoneOrigin[] = []
+  let activeZones: { index: number; zone: EffortZone }[] = []
   let pending: ReactionCandidate | undefined
 
   function mark(index: number, sample: EffortSample, direction: EffortZone['direction'], kind: EffortZone['kind'], poc: number) {
@@ -134,13 +135,26 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
     if (kind === 'pressure' ? comparable && repeats(comparable) : recentZones.some(repeats)) return
     recentZones.push({ index, direction, low, high })
     const radius = Math.max(NQ_TICK_SIZE, Math.round(span / (4 * NQ_TICK_SIZE)) * NQ_TICK_SIZE)
-    results[index] = { zone: { direction, kind, delta, poc,
+    const zone: EffortZone = { direction, kind, delta, poc,
       low: settings.bounds === 'poc' ? Math.max(low, poc - radius) : low,
-      high: settings.bounds === 'poc' ? Math.min(high, poc + radius) : high } }
+      high: settings.bounds === 'poc' ? Math.min(high, poc + radius) : high }
+    results[index] = { zone }
+    if (settings.extendBars) activeZones.push({ index, zone })
   }
 
   for (const [index, candle] of candles.entries()) {
-    if (pending && hasEffort(candle) && adjacent(pending.sample.candle, candle)) {
+    const withEffort = hasEffort(candle)
+    if (activeZones.length && (candle.databentoClosed ?? withEffort)) {
+      activeZones = activeZones.filter(({ index: origin, zone }) => {
+        if (index - origin > settings.extendBars) return false
+        const broken = zone.direction === 'up' ? candle.close <= zone.low - NQ_TICK_SIZE : candle.close >= zone.high + NQ_TICK_SIZE
+        if (!broken) return true
+        results[origin] = {}
+        return false
+      })
+      recentZones = recentZones.filter(({ index: origin }) => results[origin].zone)
+    }
+    if (pending && withEffort && adjacent(pending.sample.candle, candle)) {
       const { sample, direction } = pending
       const advance = (candle.close - sample.candle.close) * (direction === 'up' ? 1 : -1)
       if (pending.absorptionPoc !== undefined && advance >= sample.span * 0.8) {
@@ -151,7 +165,7 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
       }
     }
     pending = undefined
-    if (!hasEffort(candle)) continue
+    if (!withEffort) continue
     const { high, low, candleEffort: effort, effortTimeframe, volume } = candle
     const span = high - low
     const minTicks = isRangePeriod(effortTimeframe) ? RANGE_PERIODS[effortTimeframe] * 0.75 : 1

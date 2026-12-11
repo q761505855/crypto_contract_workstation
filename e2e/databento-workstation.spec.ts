@@ -225,6 +225,7 @@ test('NQ Range effort draws premarket green and red zones even with cash candles
     const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator
     return indicator?.result.slice(-5).map(row => row?.zone ? [row.zone.direction, row.zone.kind] : null)
   })
+  // The last open Range candle trades below the green zone. The zone stays until a later bar closes through it.
   await expect.poll(zones).toEqual([['up', 'continuation'], null, ['down', 'absorption'], null, null])
   await expect.poll(() => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -956,15 +957,6 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
   const supplied = process.env.DATABENTO_E2E_DIRECTORY
   test.skip(!supplied, 'Set DATABENTO_E2E_DIRECTORY to an NQ.FUT folder to verify the real archive')
   test.setTimeout(90_000)
-  await page.addInitScript(() => {
-    const fill = CanvasRenderingContext2D.prototype.fillRect
-    CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
-      if (String(this.fillStyle).startsWith('rgba(227, 74, 92,') && x + width > 0 && x < this.canvas.width && y >= 0 && y + height <= this.canvas.height) {
-        document.documentElement.dataset.cmeEffortZone = 'drawn'
-      }
-      fill.call(this, x, y, width, height)
-    }
-  })
   const day = '2026-11-23'
   const files = Object.fromEntries(await Promise.all(['2026-11-19', '2026-11-20', '2026-11-22', day].map(async date => {
     const name = filename(date)
@@ -988,13 +980,20 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
   await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
   await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ 成交力度区', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
-  await expect.poll(() => page.evaluate(time => {
+  await expect.poll(() => page.evaluate(async time => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
-    const index = coreChart.getDataList().findIndex(candle => candle.timestamp === time)
+    const bars = coreChart.getDataList()
+    const index = bars.findIndex(candle => candle.timestamp === time)
     const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator | null
-    return indicator?.result[index]?.zone?.direction
-  }, Date.parse(`${day}T13:15:00Z`))).toBe('down')
-  await expect(page.locator('html')).toHaveAttribute('data-cme-effort-zone', 'drawn')
+    if (!indicator?.result.length || index < 0 || !bars[index + 2]) return null
+    const confirmed = bars.slice(0, index + 2)
+    const crossing = bars[index + 2]
+    const before = await indicator.calc(confirmed, indicator)
+    const during = await indicator.calc([...confirmed, { ...crossing, databentoClosed: false, candleEffort: undefined } as typeof crossing], indicator)
+    const after = await indicator.calc([...confirmed, crossing], indicator)
+    return { before: before[index]?.zone?.direction, during: during[index]?.zone?.direction,
+      after: after[index]?.zone?.direction ?? null, displayed: indicator.result[index]?.zone?.direction ?? null }
+  }, Date.parse(`${day}T13:15:00Z`))).toEqual({ before: 'down', during: 'down', after: null, displayed: null })
 
   const sunday = Date.parse('2026-11-22T00:00:00Z')
   expect(before.timestamps[0]).toBeGreaterThan(sunday)

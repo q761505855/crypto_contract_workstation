@@ -50,6 +50,35 @@ describe('NQ Range effort zones', () => {
     expect(calculateRangeEffort([...baseline, push, gap], settings)[40].zone).toBeUndefined()
   })
 
+  it.each(['up', 'down'] as const)('retires an active %s zone only after a completed bar closes through its far edge', direction => {
+    const up = direction === 'up'
+    const signal = { ...quiet(40), volume: 100, close: up ? 110 : 100,
+      candleEffort: { ...quiet(40).candleEffort!, buy: { volume: up ? 90 : 10, poc: 109 },
+        sell: { volume: up ? 10 : 90, poc: 101 } } }
+    const end = up ? 100 : 110
+    const through = end + (up ? -0.25 : 0.25)
+    const wick = { ...quiet(41), open: end, low: up ? through : 100.25, high: up ? 109.75 : through, close: end }
+    const closing = { ...quiet(42), open: end, high: Math.max(end, through), low: Math.min(end, through), close: through,
+      candleEffort: undefined, databentoClosed: false }
+    const pressure = { ...settings, mode: 'pressure' as const }
+    const seen = [...baseline, signal, wick]
+    expect(calculateRangeEffort(seen, pressure)[40].zone?.direction).toBe(direction)
+    expect(calculateRangeEffort([...seen, closing], pressure)[40].zone?.direction).toBe(direction)
+    expect(calculateRangeEffort([...seen, { ...closing, databentoClosed: true }], pressure)[40].zone).toBeUndefined()
+    expect(calculateRangeEffort([...seen, { ...closing, databentoClosed: true }], { ...pressure, extendBars: 1 })[40].zone?.direction).toBe(direction)
+    expect(calculateRangeEffort([...seen, { ...closing, databentoClosed: true }], { ...pressure, extendBars: 0 })[40].zone?.direction).toBe(direction)
+  })
+
+  it('tests the displayed POC boundary on time candles', () => {
+    const candles = [...baseline, { ...quiet(40), volume: 120,
+      candleEffort: { ...quiet(40).candleEffort!, buy: { volume: 100, poc: 108 } } },
+    { ...quiet(41), databentoClosed: true, low: 104, close: 105.25, candleEffort: undefined }]
+      .map((bar, index) => ({ ...bar, range: undefined, timestamp: index * 15_000, effortTimeframe: '15s' }))
+    const pressure = { ...settings, mode: 'pressure' as const }
+    expect(calculateRangeEffort(candles, pressure)[40].zone).toBeDefined()
+    expect(calculateRangeEffort(candles, { ...pressure, bounds: 'poc' })[40].zone).toBeUndefined()
+  })
+
   it.each(['15s', '1m', '1d', '1w', '1M'])('confirms a small-span %s signal only at the next complete bucket', timeframe => {
     let timestamp = Date.UTC(2020, 0, 6)
     const timeBars = Array.from({ length: 42 }, (_, index) => {
