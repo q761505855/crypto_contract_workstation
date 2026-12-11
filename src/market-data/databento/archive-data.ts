@@ -32,7 +32,7 @@ export type ArchiveResult = { kind: 'summary'; summary: ArchiveSummary } |
   { kind: 'bars'; bars: ArchiveBars; effort?: ArchiveEffort } | { kind: 'trades'; index: LocalTradeIndex }
 type TradeBar = LocalBar & { first: number; last: number }
 
-function addEffort(levels: Map<number, EffortLevels>, open: number, price: number, size: number, side: 'buy' | 'sell') {
+function addEffort(levels: Map<number, EffortLevels>, open: number, price: number, size: number, side?: 'buy' | 'sell') {
   let group = levels.get(open)
   if (!group) levels.set(open, group = new EffortLevels())
   group.add(price, size, side)
@@ -78,9 +78,9 @@ export async function readArchive(task: ArchiveTask, request: ArchiveRead, signa
     if (!isSelected(contract, trade.time)) return
     const openTime = alignOpenTime(trade.time, '15s', 'floor')
     const { price, size, time, side } = trade
-    if (effortPeriod && side) {
+    if (effortPeriod) {
       const effortOpen = alignOpenTime(time, effortPeriod, 'floor')
-      const direction = side === 'Buy' ? 'buy' : 'sell'
+      const direction = side === 'Buy' ? 'buy' : side === 'Sell' ? 'sell' : undefined
       addEffort(effortLevels, effortOpen, price, size, direction)
     }
     const bar = bars.get(openTime)

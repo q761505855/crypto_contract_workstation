@@ -170,6 +170,12 @@ test('NQ 40 Range shows isolated single-price fills as dots at the traded price'
 test('NQ Range effort draws premarket green and red zones even with cash candles and restores its settings', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const fill = CanvasRenderingContext2D.prototype.fillRect
+    const strokeText = CanvasRenderingContext2D.prototype.strokeText
+    CanvasRenderingContext2D.prototype.strokeText = function (value, x, y, maxWidth) {
+      if (/^\d{1,3}$/.test(value)) document.documentElement.dataset.nqStrength = value
+      if (maxWidth === undefined) strokeText.call(this, value, x, y)
+      else strokeText.call(this, value, x, y, maxWidth)
+    }
     CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
       const color = String(this.fillStyle)
       const marker = color.startsWith('rgba(227, 74, 92,') ? 'nqRedZone' : color.startsWith('rgba(33, 175, 119,') ? 'nqGreenZone' : undefined
@@ -230,8 +236,10 @@ test('NQ Range effort draws premarket green and red zones even with cash candles
   await expect.poll(() => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     const effort = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator | undefined
-    return { effortKeys: Object.keys(effort?.result.at(-3) ?? {}), effortForeground: !!effort?.drawForeground }
-  })).toEqual({ effortKeys: ['zone'], effortForeground: false })
+    const strength = effort?.result.at(-3)?.zone?.strength
+    return { effortKeys: Object.keys(effort?.result.at(-3) ?? {}), effortForeground: !!effort?.drawForeground,
+      hasStrength: strength?.score === strength?.formation + strength?.historical && strength?.score > 0 }
+  })).toEqual({ effortKeys: ['zone'], effortForeground: true, hasStrength: true })
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -239,6 +247,7 @@ test('NQ Range effort draws premarket green and red zones even with cash candles
   })
   await expect(page.locator('html')).toHaveAttribute('data-nq-green-zone', 'candle_solid')
   await expect(page.locator('html')).toHaveAttribute('data-nq-red-zone', 'candle_solid')
+  await expect(page.locator('html')).toHaveAttribute('data-nq-strength', /^\d{1,3}$/)
   await selectCandleType(page, host, '纽约现金时段 K 线')
   await expect.poll(() => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter

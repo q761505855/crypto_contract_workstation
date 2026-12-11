@@ -72,7 +72,7 @@ export class RangeBarBuilder {
         volume: trade.size, turnover: trade.price * trade.size, count: 1,
         ...(this.collectEffort && { levels: new EffortLevels() }) }
       this.includeCash(this.bar, trade)
-      if (trade.side) this.bar.levels?.add(trade.price, trade.size, trade.side)
+      this.bar.levels?.add(trade.price, trade.size, trade.side)
       return closed
     }
     bar.last = trade
@@ -82,7 +82,7 @@ export class RangeBarBuilder {
     bar.turnover += trade.price * trade.size
     bar.count++
     this.includeCash(bar, trade)
-    if (trade.side) bar.levels?.add(trade.price, trade.size, trade.side)
+    bar.levels?.add(trade.price, trade.size, trade.side)
   }
 
   private includeCash(bar: PendingBar, { timeUs, price, size }: RangeTrade) {

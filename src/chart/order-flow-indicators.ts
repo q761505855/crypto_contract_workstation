@@ -2,7 +2,7 @@ import { registerIndicator, type Indicator, type IndicatorDrawParams, type Indic
 import { paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, rangeEffortTitle, type FootprintType } from './order-flow-preferences'
-import { calculateRangeEffort } from './range-effort'
+import { calculateRangeEffort, type EffortZone } from './range-effort'
 
 export const footprintTitle = '足迹图（Footprint）'
 export const cvdTitle = '累计成交量差（CVD）'
@@ -33,25 +33,59 @@ function effortCashPriceRange(indicator: Indicator<RangeEffortPoint>, visibleRan
   if (min <= max) return { min, max }
 }
 
-function drawRangeEffort({ ctx, indicator, visibleRange, bounding, xAxis, yAxis, barSpace }: IndicatorDrawParams<RangeEffortPoint>): boolean {
+function effortRect({ xAxis, yAxis, barSpace }: IndicatorDrawParams<RangeEffortPoint>, index: number, zone: EffortZone, extendBars: number) {
+  const y = yAxis.convertToPixel(zone.high)
+  return { x: xAxis.convertToPixel(index) - barSpace.bar / 2, y, width: barSpace.bar * (extendBars + 1),
+    height: Math.max(1, yAxis.convertToPixel(zone.low) - y) }
+}
+
+function drawRangeEffort(params: IndicatorDrawParams<RangeEffortPoint>): boolean {
+  const { ctx, indicator, visibleRange, bounding } = params
   const { extendBars } = effortSettings(indicator)
   ctx.save()
   ctx.beginPath()
   ctx.rect(0, 0, bounding.width, bounding.height)
   ctx.clip()
   ctx.lineWidth = 1
-  const width = barSpace.bar * (extendBars + 1)
   for (const { index, zone } of visibleEffortZones(indicator.result, visibleRange, extendBars)) {
-    const x = xAxis.convertToPixel(index) - barSpace.bar / 2
-    const y = yAxis.convertToPixel(zone.high)
-    const height = Math.max(1, yAxis.convertToPixel(zone.low) - y)
-    ctx.fillStyle = zone.direction === 'up' ? '#21af7760' : '#e34a5c60'
+    const { x, y, width, height } = effortRect(params, index, zone, extendBars)
+    const opacity = 0.12 + 0.56 * zone.strength.score / 100
+    ctx.fillStyle = `rgba(${zone.direction === 'up' ? '33, 175, 119' : '227, 74, 92'}, ${opacity})`
     ctx.strokeStyle = zone.direction === 'up' ? '#3ed49b90' : '#f1738290'
     ctx.fillRect(x, y, width, height)
     ctx.strokeRect(x, y, width, height)
   }
   ctx.restore()
   return true
+}
+
+function drawEffortStrength(params: IndicatorDrawParams<RangeEffortPoint>): void {
+  const { ctx, indicator, visibleRange, bounding } = params
+  const { extendBars } = effortSettings(indicator)
+  ctx.save()
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#fff'
+  ctx.strokeStyle = '#101722d9'
+  ctx.lineWidth = 2
+  for (const { index, zone } of visibleEffortZones(indicator.result, visibleRange, extendBars)) {
+    const { x, y, width, height } = effortRect(params, index, zone, extendBars)
+    const left = Math.max(0, x)
+    const right = Math.min(bounding.width, x + width)
+    const top = Math.max(0, y)
+    const bottom = Math.min(bounding.height, y + height)
+    if (bottom <= top || right - left < 4 || bounding.height < 9) continue
+    const fontSize = Math.max(9, Math.min(14, Math.floor(bottom - top) - 2))
+    ctx.font = `700 ${fontSize}px system-ui`
+    const label = String(zone.strength.score)
+    const textWidth = ctx.measureText(label).width
+    const textX = left + Math.min(7, Math.max(1, (right - left - textWidth) / 2))
+    const textY = Math.max(fontSize / 2, Math.min(bounding.height - fontSize / 2, (top + bottom) / 2))
+    const available = right - textX - 1
+    ctx.strokeText(label, textX, textY, available)
+    ctx.fillText(label, textX, textY, available)
+  }
+  ctx.restore()
 }
 
 export interface FootprintDisplay {
@@ -467,7 +501,18 @@ export function registerOrderFlowIndicators(): void {
     getCashPriceRange: effortCashPriceRange,
     calc: (candles, indicator) => calculateRangeEffort(candles, effortSettings(indicator)),
     draw: drawRangeEffort,
-    createTooltipDataSource: ({ indicator, defaultStyles }) => flowTooltip(rangeEffortTitle, defaultStyles, indicator.visible, [], true),
+    drawForeground: drawEffortStrength,
+    createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) => {
+      const strength = (indicator.result[crosshair.dataIndex ?? -1] as RangeEffortPoint | undefined)?.zone?.strength
+      const values: IndicatorTooltipData['values'] = strength ? [
+        { title: '强度 ', value: String(strength.score) },
+        { title: '触发柱 ', value: String(strength.formation) },
+        { title: '同价区加分 ', value: `+${strength.historical}` },
+        { title: '历史同区成交 ', value: `${formatFlowAmount(strength.historicalVolume)} 张` },
+        { title: '单柱最大绝对 Delta ', value: `${strength.strongestDelta > 0 ? '+' : ''}${formatFlowAmount(strength.strongestDelta)}` },
+      ] : []
+      return flowTooltip(rangeEffortTitle, defaultStyles, indicator.visible, values, true)
+    },
   })
   registerIndicator<Partial<VwapPoint>>({
     name: VWAP, shortName: VWAP, calcParams: [], figures: [{ key: 'price' }],

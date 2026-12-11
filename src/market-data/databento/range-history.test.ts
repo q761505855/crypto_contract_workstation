@@ -44,7 +44,8 @@ describe('Databento Range history', () => {
       ['26010', '5', true], ['26010.25', '5', false],
     ])
     expect(afterBreak[0].effort).toEqual({ buy: { volume: 3, poc: 26010 }, sell: { volume: 0, poc: 26010 },
-      highDelta: 3, lowDelta: 0, highBuyPoc: 26010, lowSellPoc: 26000 })
+      highDelta: 3, lowDelta: 0, highBuyPoc: 26010, lowSellPoc: 26000,
+      priceTotals: new Float64Array([104000, 2, 0, 104040, 5, 3]) })
     expect(afterBreak[1].effort).toBeUndefined()
     const afterGap = (await read(2)).candles
     expect(afterGap.map(bar => [bar.open, bar.close, bar.volume])).toEqual([

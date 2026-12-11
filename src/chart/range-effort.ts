@@ -1,5 +1,5 @@
 import type { RangeChartCandle } from '../market-data/chart-candle'
-import { NQ_TICK_SIZE } from '../market-data/candle-effort'
+import { effortBandTotals, NQ_TICK_SIZE } from '../market-data/candle-effort'
 import { nextOpenTime } from '../market-data/intervals'
 import { isRangePeriod, RANGE_PERIODS } from '../market-data/range-bars'
 import type { orderFlowSettings } from './order-flow-preferences'
@@ -19,6 +19,16 @@ export interface EffortZone {
   high: number
   poc: number
   delta: number
+  strength: EffortStrength
+}
+
+export interface EffortStrength {
+  score: number
+  formation: number
+  historical: number
+  historicalVolume: number
+  strongestDelta: number
+  priceVisits: number
 }
 
 interface EffortSample {
@@ -40,6 +50,7 @@ interface ReactionCandidate {
   direction: EffortZone['direction']
   momentum?: 'continuation' | 'sequence'
   absorptionPoc?: number
+  prior: readonly EffortSample[]
 }
 
 interface ZoneOrigin {
@@ -114,7 +125,81 @@ function priceReaction(index: number, sample: EffortSample, history: EffortSampl
   } else if (continuesSequence(sample, swing, sign)) {
     momentum = 'sequence'
   }
-  if (absorptionPoc !== undefined || momentum) return { index, sample, direction, momentum, absorptionPoc }
+  if (absorptionPoc !== undefined || momentum) return { index, sample, direction, momentum, absorptionPoc, prior: history.slice() }
+}
+
+function rank(prior: readonly EffortSample[], value: number, read: (sample: EffortSample) => number): number {
+  let lower = 0
+  for (const sample of prior) {
+    const historical = read(sample)
+    lower += historical < value ? 1 : historical === value ? .5 : 0
+  }
+  return lower / Math.max(prior.length, 1)
+}
+
+function formationStrength(sample: EffortSample, prior: readonly EffortSample[], direction: EffortZone['direction'],
+  kind: EffortZone['kind']): number {
+  const up = direction === 'up'
+  const sign = up ? 1 : -1
+  const read = (bar: EffortSample) => kind === 'absorption' ? (up ? bar.lowSelling : bar.highBuying)
+    : kind === 'pressure' || kind === 'sequence' ? Math.max(0, sign * bar.delta)
+      : Math.max(sign * bar.delta, up ? bar.highBuying : bar.lowSelling)
+  const flow = read(sample)
+  const previous = kind === 'sequence' ? prior.at(-1) : undefined
+  const imbalance = previous ? (flow + read(previous)) / (sample.volume + previous.volume) : flow / sample.volume
+  return Math.round(18 + 22 * rank(prior, flow, read) + 12 * rank(prior, sample.volume, bar => bar.volume) +
+    20 * Math.min(1, imbalance * 2))
+}
+
+function percentile(values: number[], fraction: number): number {
+  values.sort((a, b) => a - b)
+  return Math.max(1, values[Math.ceil(values.length * fraction) - 1] ?? 0)
+}
+
+function historicalStrength(candles: readonly RangeChartCandle[], index: number, low: number, high: number):
+  Pick<EffortStrength, 'historical' | 'historicalVolume' | 'strongestDelta' | 'priceVisits'> {
+  const timeframe = candles[index].effortTimeframe
+  const lowTick = Math.round(low / NQ_TICK_SIZE)
+  const highTick = Math.round(high / NQ_TICK_SIZE)
+  const width = highTick - lowTick
+  const referenceVolume: number[] = []
+  const referenceDelta: number[] = []
+  const visits: { volume: number; delta: number; weight: number }[] = []
+  let historicalVolume = 0
+  let strongestDelta = 0
+  for (let j = Math.max(0, index - lookback); j < index; j++) {
+    const bar = candles[j]
+    const rows = bar.candleEffort?.priceTotals
+    if (!rows?.length || bar.effortTimeframe !== timeframe || bar.databentoClosed === false) continue
+    const bottom = Math.round(bar.low / NQ_TICK_SIZE)
+    const top = Math.round(bar.high / NQ_TICK_SIZE)
+    const centerLow = Math.max(bottom, Math.floor((bottom + top - width) / 2))
+    const reference = effortBandTotals(rows, centerLow, centerLow + width)
+    referenceVolume.push(reference.volume)
+    referenceDelta.push(Math.abs(reference.delta))
+    if (top < lowTick || bottom > highTick) continue
+    const result = effortBandTotals(rows, lowTick, highTick)
+    if (!result.volume) continue
+    historicalVolume += result.volume
+    if (Math.abs(result.delta) >= Math.abs(strongestDelta)) strongestDelta = result.delta
+    visits.push({ ...result, weight: 2 ** (-(index - j - 1) / 100) })
+  }
+  let historical = 0
+  if (visits.length && referenceVolume.length >= warmup) {
+    const typicalVolume = percentile(referenceVolume, .65)
+    const abnormalDelta = percentile(referenceDelta, .82)
+    let volumeEvidence = 0
+    let deltaEvidence = 0
+    for (const { volume, delta, weight } of visits) {
+      volumeEvidence = Math.max(volumeEvidence, weight * (volume - typicalVolume) / (volume + typicalVolume))
+      const absoluteDelta = Math.abs(delta)
+      if (absoluteDelta > abnormalDelta && absoluteDelta >= volume * .12) {
+        deltaEvidence = Math.max(deltaEvidence, weight * (absoluteDelta - abnormalDelta) / (absoluteDelta + abnormalDelta))
+      }
+    }
+    historical = Math.round(8 * volumeEvidence) + (deltaEvidence ? Math.max(1, Math.round(20 * deltaEvidence)) : 0)
+  }
+  return { historical, historicalVolume, strongestDelta, priceVisits: visits.length }
 }
 
 export function calculateRangeEffort(candles: readonly RangeChartCandle[], settings: EffortSettings): { zone?: EffortZone }[] {
@@ -124,7 +209,8 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
   let activeZones: { index: number; zone: EffortZone }[] = []
   let pending: ReactionCandidate | undefined
 
-  function mark(index: number, sample: EffortSample, direction: EffortZone['direction'], kind: EffortZone['kind'], poc: number) {
+  function mark(index: number, sample: EffortSample, direction: EffortZone['direction'], kind: EffortZone['kind'], poc: number,
+    prior: readonly EffortSample[]) {
     const { candle: { low, high }, span, delta } = sample
     while (recentZones.length && index - recentZones[0].index > overlapBars) recentZones.shift()
     const repeats = (previous: ZoneOrigin) => previous.direction === direction &&
@@ -135,9 +221,12 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
     if (kind === 'pressure' ? comparable && repeats(comparable) : recentZones.some(repeats)) return
     recentZones.push({ index, direction, low, high })
     const radius = Math.max(NQ_TICK_SIZE, Math.round(span / (4 * NQ_TICK_SIZE)) * NQ_TICK_SIZE)
-    const zone: EffortZone = { direction, kind, delta, poc,
-      low: settings.bounds === 'poc' ? Math.max(low, poc - radius) : low,
-      high: settings.bounds === 'poc' ? Math.min(high, poc + radius) : high }
+    const zoneLow = settings.bounds === 'poc' ? Math.max(low, poc - radius) : low
+    const zoneHigh = settings.bounds === 'poc' ? Math.min(high, poc + radius) : high
+    const formation = formationStrength(sample, prior, direction, kind)
+    const previous = historicalStrength(candles, index, zoneLow, zoneHigh)
+    const zone: EffortZone = { direction, kind, delta, poc, low: zoneLow, high: zoneHigh,
+      strength: { ...previous, formation, score: formation + previous.historical } }
     results[index] = { zone }
     if (settings.extendBars) activeZones.push({ index, zone })
   }
@@ -155,13 +244,13 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
       recentZones = recentZones.filter(({ index: origin }) => results[origin].zone)
     }
     if (pending && withEffort && adjacent(pending.sample.candle, candle)) {
-      const { sample, direction } = pending
+      const { sample, direction, prior } = pending
       const advance = (candle.close - sample.candle.close) * (direction === 'up' ? 1 : -1)
       if (pending.absorptionPoc !== undefined && advance >= sample.span * 0.8) {
-        mark(pending.index, sample, direction, 'absorption', pending.absorptionPoc)
+        mark(pending.index, sample, direction, 'absorption', pending.absorptionPoc, prior)
       } else if (pending.momentum && advance >= sample.span * 0.4) {
         const effort = sample.candle.candleEffort
-        mark(pending.index, sample, direction, pending.momentum, direction === 'up' ? effort.buy.poc : effort.sell.poc)
+        mark(pending.index, sample, direction, pending.momentum, direction === 'up' ? effort.buy.poc : effort.sell.poc, prior)
       }
     }
     pending = undefined
@@ -177,7 +266,7 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
     const strongPressure = (sample.abnormalDelta || isUnusual(history, sample, 'volume', settings.percentile)) &&
       meetsPressureShare(history, sample, 'absoluteDelta', settings.percentile)
     if (settings.mode === 'pressure') {
-      if (strongPressure) mark(index, sample, delta > 0 ? 'up' : 'down', 'pressure', delta > 0 ? effort.buy.poc : effort.sell.poc)
+      if (strongPressure) mark(index, sample, delta > 0 ? 'up' : 'down', 'pressure', delta > 0 ? effort.buy.poc : effort.sell.poc, history)
     } else if (history.length >= warmup) {
       pending = priceReaction(index, sample, history, strongPressure, settings.percentile)
     }

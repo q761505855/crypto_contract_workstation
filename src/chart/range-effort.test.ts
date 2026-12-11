@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RangeChartCandle } from '../market-data/chart-candle'
+import { EffortLevels } from '../market-data/candle-effort'
 import { nextOpenTime } from '../market-data/intervals'
 import { orderFlowSettings } from './order-flow-preferences'
 import { calculateRangeEffort } from './range-effort'
@@ -13,6 +14,7 @@ const quiet = (index: number): RangeChartCandle => ({
     highDelta: 0, lowDelta: 0, highBuyPoc: 110, lowSellPoc: 100 },
 })
 const baseline = Array.from({ length: 40 }, (_, index) => quiet(index))
+const strength = (score: number) => ({ score, formation: score, historical: 0, historicalVolume: 0, strongestDelta: 0, priceVisits: 0 })
 
 describe('NQ Range effort zones', () => {
   it('identifies high-price absorption even when the full bar delta says buy', () => {
@@ -25,10 +27,10 @@ describe('NQ Range effort zones', () => {
     expect(calculateRangeEffort([...candles, { ...next, candleEffort: undefined }], settings)[40].zone).toBeUndefined()
     expect(calculateRangeEffort([...candles, { ...next, close: 93 }], settings)[40].zone).toBeUndefined()
     expect(calculateRangeEffort([...candles, next], settings)[40].zone).toEqual({
-      direction: 'down', kind: 'absorption', low: 100, high: 110, poc: 109, delta: 60,
+      direction: 'down', kind: 'absorption', low: 100, high: 110, poc: 109, delta: 60, strength: strength(72),
     })
     expect(calculateRangeEffort(candles, { ...settings, mode: 'pressure', bounds: 'poc' }).at(-1)?.zone).toEqual({
-      direction: 'up', kind: 'pressure', low: 106.5, high: 110, poc: 109, delta: 60,
+      direction: 'up', kind: 'pressure', low: 106.5, high: 110, poc: 109, delta: 60, strength: strength(72),
     })
   })
 
@@ -42,12 +44,44 @@ describe('NQ Range effort zones', () => {
     const later = { ...quiet(42), open: 120.5, high: 130.5, low: 120.5, close: 130.5 }
     const candles = [...baseline, push, next, later]
     expect(calculateRangeEffort(candles, settings).slice(40)).toEqual([
-      { zone: { direction: 'up', kind: 'continuation', low: 100, high: 110, poc: 101, delta: 60 } },
+      { zone: { direction: 'up', kind: 'continuation', low: 100, high: 110, poc: 101, delta: 60, strength: strength(72) } },
       {},
       {},
     ])
     const gap = { ...next, range: { ...next.range!, startId: 55 } }
     expect(calculateRangeEffort([...baseline, push, gap], settings)[40].zone).toBeUndefined()
+  })
+
+  it('adds historical weight only for trades within the drawn box, using known history at formation', () => {
+    const history = baseline.map(bar => {
+      const levels = new EffortLevels()
+      levels.add(105, 9, 'buy')
+      levels.add(105, 8, 'sell')
+      levels.add(105, 3)
+      return { ...bar, candleEffort: { ...bar.candleEffort!, priceTotals: levels.summarize(100, 110).priceTotals } }
+    })
+    const signalLevels = new EffortLevels()
+    signalLevels.add(108, 80, 'buy')
+    signalLevels.add(101, 20, 'sell')
+    const signal = { ...quiet(40), volume: 100, candleEffort: signalLevels.summarize(100, 110) }
+    const pressure = { ...settings, mode: 'pressure' as const, bounds: 'poc' as const }
+    function score(price?: number, side: 'buy' | 'sell' = 'buy') {
+      const candles = history.slice()
+      if (price !== undefined) {
+        const levels = new EffortLevels()
+        levels.add(price, 90, side)
+        levels.add(price, 10)
+        candles[39] = { ...candles[39], candleEffort: { ...candles[39].candleEffort!, priceTotals: levels.summarize(100, 110).priceTotals } }
+      }
+      return calculateRangeEffort([...candles, signal], pressure)[40].zone!.strength
+    }
+    expect(score()).toEqual(strength(72))
+    expect(score(105)).toEqual(score())
+    expect(score(108)).toMatchObject({ historicalVolume: 100, strongestDelta: 90, priceVisits: 1 })
+    expect(score(108).score).toBeGreaterThan(score().score)
+    expect(score(108, 'sell')).toEqual({ ...score(108), strongestDelta: -90 })
+    const future = { ...quiet(41), candleEffort: signalLevels.summarize(100, 110) }
+    expect(calculateRangeEffort([...history, signal, future], pressure)[40].zone?.strength).toEqual(score())
   })
 
   it.each(['up', 'down'] as const)('retires an active %s zone only after a completed bar closes through its far edge', direction => {
@@ -123,7 +157,7 @@ describe('NQ Range effort zones', () => {
     const candles = [...liquidBaseline, first, second, next]
     expect(calculateRangeEffort(candles.slice(0, -1), settings).at(-1)).toEqual({})
     expect(calculateRangeEffort(candles, settings)[41].zone).toEqual({
-      direction: 'up', kind: 'sequence', low: 106.75, high: 116.75, poc: 112, delta: 26,
+      direction: 'up', kind: 'sequence', low: 106.75, high: 116.75, poc: 112, delta: 26, strength: strength(51),
     })
   })
 })
