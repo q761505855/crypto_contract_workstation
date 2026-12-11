@@ -94,6 +94,7 @@ function backup(): BackupEnvelope {
       cmeFeeOverrides: [{ symbol: 'CB.FUT', value: '0' }],
     },
     showTradeOverlays: false,
+    fixedRiskOrder: { takeProfitEnabled: false, takeProfitRatio: '1.75' },
     tradeMarkerStyle: {
       entryColor: '#96a2bf', profitColor: '#61d18080', lossColor: '#e6737d',
       transparency: 0, showNumber: false, showAmount: false,
@@ -662,6 +663,7 @@ describe('GitHubSyncService', () => {
     delete legacy.showCandleHoverDetails
     delete legacy.replayStepPeriod
     delete legacy.replayTradingDefaults
+    delete legacy.fixedRiskOrder
     delete legacy.showTradeOverlays
     delete legacy.tradeMarkerStyle
     delete legacy.riskReward
@@ -679,6 +681,7 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('chart.showCandleHoverDetails.v1')).toBe('false')
     expect(targetStorage.getItem('replay.stepPeriod.v1')).toBe('"1M"')
     expect((await targetBackups.exportPreferences()).data.preferences?.replayTradingDefaults).toEqual(complete.replayTradingDefaults)
+    expect((await targetBackups.exportPreferences()).data.preferences?.fixedRiskOrder).toEqual(complete.fixedRiskOrder)
     expect(targetStorage.getItem('chart.showTradeOverlays.v1')).toBe('false')
     expect(targetStorage.getItem(TRADE_MARKER_STYLE_KEY)).toBe(JSON.stringify(complete.tradeMarkerStyle))
     expect((await targetBackups.exportPreferences()).data.preferences?.riskReward).toEqual(complete.riskReward)
@@ -687,6 +690,13 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
     const before = (await targetBackups.exportAll()).data
+    for (const fixedRiskOrder of [null, '', {}, { ...complete.fixedRiskOrder, takeProfitRatio: '0' },
+      { ...complete.fixedRiskOrder, takeProfitEnabled: 'false' }]) {
+      await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', fixedRiskOrder })
+      await expect(target.readConfig(client(remote))).rejects.toThrow('fixedRiskOrder')
+      await expect(target.pull(client(remote))).rejects.toThrow('fixedRiskOrder')
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
     for (const tradeMarkerStyle of [null, [], {}, { ...complete.tradeMarkerStyle, lossColor: '' },
       { ...complete.tradeMarkerStyle, transparency: -1 }, { ...complete.tradeMarkerStyle, showAmount: 'false' }]) {
       await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', tradeMarkerStyle })

@@ -8,6 +8,8 @@ import Decimal from 'decimal.js'
 import type { MarketDataRuntime } from '../market-data/runtime'
 import type { ReplayOrderSettings } from '../replay/models'
 import type {
+  FixedRiskOrderPreview,
+  FixedRiskOrderSettings,
   OrderPreview,
   OrderSizeInput,
   PositionSide,
@@ -28,6 +30,8 @@ export interface SimulationController {
     size: OrderSizeInput,
   ): Promise<OrderPreview | null>
   open(side: PositionSide, size: OrderSizeInput): Promise<void>
+  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number): FixedRiskOrderPreview
+  openFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number): void
   setOrderSettings(settings: ReplayOrderSettings): Promise<boolean>
   setWalletBalance(value: string): Promise<boolean>
   reduce(side: PositionSide, quantity: string): Promise<void>
@@ -210,6 +214,22 @@ export function useSimulationController(
     [currentCandle, publish],
   )
 
+  const previewFixedRiskOrder = useCallback((settings: FixedRiskOrderSettings, stopLoss: number) => {
+    const engine = engineRef.current
+    const candle = replay.getCurrentCandle()
+    if (!engine || !candle) throw new Error('模拟账户或当前回放价格尚未准备完成')
+    return engine.previewFixedRiskOrder(settings, stopLoss, candle.close)
+  }, [replay.getCurrentCandle])
+
+  const openFixedRiskOrder = useCallback((settings: FixedRiskOrderSettings, stopLoss: number) => {
+    const engine = engineRef.current
+    const candle = replay.getCurrentCandle()
+    if (!engine || !candle) throw new Error('模拟账户或当前回放价格尚未准备完成')
+    engine.openFixedRiskOrder(settings, stopLoss, candle)
+    setError('')
+    void publish(engine)
+  }, [publish, replay.getCurrentCandle])
+
   const setOrderSettings = useCallback(async (settings: ReplayOrderSettings): Promise<boolean> => {
     const engine = engineRef.current
     if (engine === null) return false
@@ -332,6 +352,8 @@ export function useSimulationController(
     error,
     preview,
     open,
+    previewFixedRiskOrder,
+    openFixedRiskOrder,
     setOrderSettings,
     setWalletBalance,
     reduce,

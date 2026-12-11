@@ -52,6 +52,7 @@ import {
   SIMULATION_PRICE_LINE, SIMULATION_TRADE_LABEL, type SimulationTradeLabel,
 } from './simulation-price-line'
 import { SimulationPriceLabels, type PriceLabel, type PriceLabelText } from './simulation-price-labels'
+import { placeFixedRiskOrder, type FixedRiskOrderPlacement } from './fixed-risk-order-picker'
 import { DrawingOverlays, type DrawingChange, type DrawingDraft, type DrawingSelection } from './drawing-overlays'
 import { registerRiskRewardOverlays, type RiskRewardSide } from './risk-reward'
 import type { RiskRewardSizing } from './risk-reward-sizing'
@@ -153,6 +154,7 @@ export interface ChartAdapterPort {
   loadLocalArchives?(market: LocalArchiveMarket, ticker: string, days: readonly string[], append: boolean): Promise<LoadedArchiveRange | null | undefined>
   stepViewport?(direction: -1 | 1): number | null
   setSimulationOverlays(state: SimulationOverlayState, markerStyle?: TradeMarkerStyle): void
+  setFixedRiskOrderPlacement?(placement: FixedRiskOrderPlacement): () => void
   setDrawingScope?(store: DrawingStore, scope: string | null, onSelection: (selection: DrawingSelection | null) => void,
     onDraftChange?: (draft: DrawingDraft | null) => void): void
   changeSelectedDrawing?(id: string, change: DrawingChange): void
@@ -223,6 +225,7 @@ export class ProChartAdapter implements ChartAdapterPort {
   private historyAbort = new AbortController()
   private readonly candleOwners = new WeakMap<object, string>()
   private priceLabels?: SimulationPriceLabels
+  private stopFixedRiskOrder?: () => void
   private simulationOverlayIds = new Set<string>()
   private simulationOverlaySession?: string
   private candleReadout?: CandleReadout
@@ -257,6 +260,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.stopArchivePan = undefined
     this.cancelHistoryWork()
     this.clearPosition()
+    this.stopFixedRiskOrder?.()
     this.priceLabels?.dispose()
     this.priceLabels = undefined
     this.simulationOverlayIds.clear()
@@ -330,7 +334,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     if (candlePane && this.datafeed.allowOlderArchives) {
       let pointer: { id: number; x: number; y: number } | undefined
       const start = (event: PointerEvent) => {
-        if (event.button === 0 && this.datafeed?.isShowingLatestArchive?.()) {
+        if (!this.stopFixedRiskOrder && event.button === 0 && this.datafeed?.isShowingLatestArchive?.()) {
           pointer = { id: event.pointerId, x: event.clientX, y: event.clientY }
         }
       }
@@ -1075,6 +1079,22 @@ export class ProChartAdapter implements ChartAdapterPort {
   setOrderFlowPreferences(preferences: OrderFlowPreferences): void {
     this.orderFlow?.setPreferences(preferences)
     this.orderFlow?.applyBubblePreferences()
+  }
+
+  setFixedRiskOrderPlacement(placement: FixedRiskOrderPlacement): () => void {
+    this.stopFixedRiskOrder?.()
+    const chart = this.coreChart
+    const pane = chart?.getDom('candle_pane', DomPosition.Main)
+    if (!chart || !pane) return () => {}
+    this.cancelRiskReward()
+    const dispose = placeFixedRiskOrder(chart, pane, placement)
+    const stop = () => {
+      if (this.stopFixedRiskOrder !== stop) return
+      this.stopFixedRiskOrder = undefined
+      dispose()
+    }
+    this.stopFixedRiskOrder = stop
+    return stop
   }
 
   setSimulationOverlays(state: SimulationOverlayState, markerStyle: TradeMarkerStyle = DEFAULT_TRADE_MARKER_STYLE): void {

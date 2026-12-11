@@ -26,6 +26,8 @@ function Harness({ closePrice = candle.close }: { closePrice?: string }) {
     state, busy: false, error: '', clearError() {},
     async preview(side, size) { return engine.previewOpen(side, size, candle.close) },
     async open(side, size) { engine.open(side, size, candle); publish() },
+    previewFixedRiskOrder(settings, stop) { return engine.previewFixedRiskOrder(settings, stop, candle.close) },
+    openFixedRiskOrder(settings, stop) { engine.openFixedRiskOrder(settings, stop, candle); publish() },
     async setOrderSettings(settings) { engine.setOrderSettings(settings); publish(); return true },
     async setWalletBalance(value) { engine.setWalletBalance(value, 0); publish(); return true },
     async reduce(side, quantity) { engine.reduce(side, quantity, candle); publish() },
@@ -37,7 +39,8 @@ function Harness({ closePrice = candle.close }: { closePrice?: string }) {
     setTakeProfit(side, price) { engine.setTakeProfit(side, price, 0); publish() },
     setStopLoss(side, price) { engine.setStopLoss(side, price, 0); publish() },
   }
-  return <><SimulationOrder session={session} simulation={simulation} onClose={() => undefined} /><SimulationDock simulation={simulation} pricePrecision={session.symbol.pricePrecision} tab={tab} onTabChange={setTab} onClose={() => undefined} /></>
+  return <><SimulationOrder session={session} simulation={simulation} onClose={() => undefined}
+    onFixedRiskStart={() => undefined} onFixedRiskCancel={() => undefined} /><SimulationDock simulation={simulation} pricePrecision={session.symbol.pricePrecision} tab={tab} onTabChange={setTab} onClose={() => undefined} /></>
 }
 
 describe('simulation position cards', () => {

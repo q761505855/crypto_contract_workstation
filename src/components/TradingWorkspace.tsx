@@ -4,9 +4,11 @@ import { formatDisplayTime } from '../format-display-time'
 import { displayAmount, displayRate as rate } from '../format-amount'
 import type { ReplaySession } from '../replay/models'
 import { cmeContractMultiplier } from '../simulation/cme-fees'
-import type { PositionSide, OrderPreview, SimulationPosition, SimulationState } from '../simulation/models'
+import type { FixedRiskOrderSettings, PositionSide, OrderPreview, SimulationPosition, SimulationState } from '../simulation/models'
+import { isPositiveOrderAmount, loadFixedRiskOrderPreferences, saveFixedRiskOrderPreferences, type FixedRiskOrderPreferences } from '../simulation/fixed-risk-preferences'
 import { estimateRiskPnl, riskPricePercent, riskTriggerPrice, type RiskInputMode, type RiskPnlConfig, type RiskPriceTarget } from '../simulation/risk-price'
 import type { SimulationController } from '../simulation/useSimulationController'
+import { PREFERENCES_RESTORED } from '../storage/preference-events'
 import { WorkspaceDialog } from './WorkspaceDialog'
 import { PanelToggle } from './PanelToggle'
 import { ReviewStatistics } from './ReviewStatistics'
@@ -39,10 +41,71 @@ export function AccountStrip({ state, currency = 'USDT', onClose }: { state: Sim
   </>
 }
 
-export function SimulationOrder({ session, simulation, requestedSide, onClose }: {
+function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }: {
+  currency: string
+  disabled: boolean
+  active: boolean
+  onStart(settings: FixedRiskOrderSettings): void
+  onCancel(): void
+}) {
+  const [maxLoss, setMaxLoss] = useState('')
+  const [preferences, setPreferences] = useState(loadFixedRiskOrderPreferences)
+  const [ratio, setRatio] = useState(preferences.takeProfitRatio)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const restore = () => {
+      const restored = loadFixedRiskOrderPreferences()
+      setPreferences(restored)
+      setRatio(restored.takeProfitRatio)
+      setError('')
+    }
+    window.addEventListener(PREFERENCES_RESTORED, restore)
+    return () => window.removeEventListener(PREFERENCES_RESTORED, restore)
+  }, [])
+
+  function save(next: FixedRiskOrderPreferences) {
+    try {
+      saveFixedRiskOrderPreferences(next)
+      setPreferences(next)
+      setError('')
+    } catch {
+      setError('无法保存固定止盈设置，请检查浏览器存储。')
+    }
+  }
+
+  return <div className="fixed-risk-order-fields">
+    <label className="panel-field">最大风险金额{currency ? `（${currency}）` : ''}
+      <input aria-label="最大风险金额" type="number" inputMode="decimal" min="0" step="any" value={maxLoss}
+        disabled={active} onChange={event => setMaxLoss(event.target.value)} />
+    </label>
+    <label className="fixed-risk-order-toggle">
+      <input type="checkbox" checked={preferences.takeProfitEnabled} disabled={active}
+        onChange={event => save({ ...preferences, takeProfitEnabled: event.target.checked })} />
+      固定止盈
+    </label>
+    {preferences.takeProfitEnabled && <label className="panel-field">止盈比例（止损价差倍数）
+      <input aria-label="固定止盈比例" type="number" inputMode="decimal" min="0" step="any" value={ratio}
+        disabled={active} onChange={event => {
+          const value = event.target.value
+          setRatio(value)
+          if (isPositiveOrderAmount(value)) save({ ...preferences, takeProfitRatio: value })
+        }} />
+    </label>}
+    {active ? <button type="button" onClick={onCancel}>取消固定风险开仓</button> :
+      <button type="button" disabled={disabled || !isPositiveOrderAmount(maxLoss) ||
+        (preferences.takeProfitEnabled && !isPositiveOrderAmount(ratio))}
+        onClick={() => onStart({ maxLoss, takeProfitRatio: preferences.takeProfitEnabled ? ratio : null })}>固定风险开仓</button>}
+    {error && <p className="panel-error" role="alert">{error}</p>}
+  </div>
+}
+
+export function SimulationOrder({ session, simulation, requestedSide, fixedRiskActive = false, onFixedRiskStart, onFixedRiskCancel, onClose }: {
   session: ReplaySession | null
   simulation: SimulationController
   requestedSide?: PositionSide
+  fixedRiskActive?: boolean
+  onFixedRiskStart(settings: FixedRiskOrderSettings): void
+  onFixedRiskCancel(): void
   onClose(): void
 }) {
   const [direction, setDirection] = useState<PositionSide>('long')
@@ -87,7 +150,7 @@ export function SimulationOrder({ session, simulation, requestedSide, onClose }:
       <label className="panel-field">{mode === 'margin' ? `保证金${currency ? `（${currency}）` : ''}` : sizeLabel}<input aria-label={mode === 'margin' ? '保证金金额' : sizeLabel} inputMode="decimal" type="number" min={mode === 'quantity' ? minimumLots ?? '0' : '0'} step={mode === 'quantity' ? okx?.contractStep ?? (cme ? '1' : 'any') : 'any'} value={value} onChange={event => { setValue(event.target.value); setPreview(null) }} /></label>
       {mode === 'margin' && <div className="compact-actions">{[25, 50, 75, 100].map(percent => <button type="button" key={percent} onClick={() => { setValue(new Decimal(state.account.availableBalance).mul(percent).div(100).toDecimalPlaces(4).toString()); setPreview(null) }}>{percent}%</button>)}</div>}
       <p className="order-available">可用 {displayAmount(state.account.availableBalance)} {currency}</p>
-      <div className="button-row"><button type="button" disabled={simulation.busy || !canOpen} onClick={() => void simulation.preview(direction, size).then(setPreview)}>计算预估</button><button type="button" className={direction === 'long' ? 'long-button' : 'short-button'} disabled={simulation.busy || !canOpen} onClick={() => void simulation.open(direction, size)}>{state.positions.some(position => position.side === direction) ? '同向加仓' : direction === 'long' ? '开多' : '开空'}</button></div>
+      <div className="button-row"><button type="button" disabled={simulation.busy || fixedRiskActive || !canOpen} onClick={() => void simulation.preview(direction, size).then(setPreview)}>计算预估</button><button type="button" className={direction === 'long' ? 'long-button' : 'short-button'} disabled={simulation.busy || fixedRiskActive || !canOpen} onClick={() => void simulation.open(direction, size)}>{state.positions.some(position => position.side === direction) ? '同向加仓' : direction === 'long' ? '开多' : '开空'}</button></div>
       {!canOpen && <p className="muted-text">{cmeFee === null ? '新建回放时填写单边手续费即可下单。' : '当前品种规格限制此方向开仓。'}</p>}
       {preview && <dl className="order-preview detail-list">{[
         okx ? ['预计张数', new Decimal(preview.quantity).div(okx.contractValue).toString()]
@@ -97,7 +160,9 @@ export function SimulationOrder({ session, simulation, requestedSide, onClose }:
         cme ? ['手续费', `${preview.fee} USD`] : ['佣金', preview.fee],
         ...(terms ? [] : [['预估强平价', preview.estimatedLiquidationPrice]]),
       ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>}
-      <p className="muted-text">在对应仓位设置止盈止损、减仓或平仓。</p>
+      <FixedRiskOrderFields key={session.id} currency={currency} active={fixedRiskActive}
+        disabled={simulation.busy || state.sessionId !== session.id || cmeFee === null || (terms !== undefined && terms.tradingMode !== 0)}
+        onStart={onFixedRiskStart} onCancel={onFixedRiskCancel} />
     </>}
     {simulation.error && <p className="panel-error" role="alert">{simulation.error}</p>}
   </aside>

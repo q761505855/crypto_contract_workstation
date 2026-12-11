@@ -100,6 +100,16 @@ describe('automatic configuration sync', () => {
       conflicts: ['tradeMarkerStyle.transparency'],
     })
   })
+  it('merges independent fixed take-profit edits from a legacy baseline and reports competing ratios', () => {
+    const local = { ...base, fixedRiskOrder: { takeProfitEnabled: true, takeProfitRatio: '2' } }
+    const remote = { ...base, fixedRiskOrder: { takeProfitEnabled: false, takeProfitRatio: '1.5' } }
+    expect(mergeConfig(base, local, remote)).toEqual({
+      preferences: { ...base, fixedRiskOrder: { takeProfitEnabled: true, takeProfitRatio: '1.5' } },
+      conflicts: [],
+    })
+    local.fixedRiskOrder.takeProfitRatio = '3'
+    expect(mergeConfig(base, local, remote).conflicts).toEqual(['fixedRiskOrder.takeProfitRatio'])
+  })
   it('keeps each captured window size together when both devices edit it', () => {
     const before = { ...base, chartWindowSize: { width: 1100, height: 760 } }
     const local = { ...base, chartWindowSize: { width: 900, height: 760 } }

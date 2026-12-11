@@ -14,6 +14,115 @@ import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../src/replay/trading-defaults'
 
 const minute = 60_000
 
+test('sizes fixed-risk orders from the main chart, moves the stop on adds, and restores protection', async ({ page }) => {
+  const start = Date.UTC(2026, 10, 20, 14, 50)
+  await page.clock.setFixedTime(new Date(start + 10 * minute))
+  await connectFixture(page)
+  await installViewportProbe(page)
+  await page.goto('./')
+  const controls = page.getByTestId('replay-controls')
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await expect(controls.getByRole('button', { name: '创建回放', exact: true })).toBeEnabled()
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const inputTime = await page.evaluate(time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), start)
+  const locate = page.getByRole('dialog', { name: '图表时间定位' })
+  await locate.getByLabel('图表跳转时间').fill(inputTime)
+  await locate.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect(controls.locator('.replay-start-time')).toContainText(inputTime.replace('T', ' '))
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+
+  const order = page.getByRole('complementary', { name: '模拟下单面板' })
+  const startPicking = order.getByRole('button', { name: '固定风险开仓', exact: true })
+  const maxLoss = order.getByLabel('最大风险金额')
+  const fixedProfit = order.getByRole('checkbox', { name: '固定止盈', exact: true })
+  const picker = page.getByTestId('fixed-risk-order-picker')
+  const status = picker.locator('.fixed-risk-order-status')
+  const coordinatesAt = async (price: number) => {
+    const offset = await page.evaluate(value => {
+      const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+      const point = coreChart.convertToPixel([{ value }], { paneId: 'candle_pane' })
+      return (Array.isArray(point) ? point[0] : point).y!
+    }, price)
+    const box = (await picker.boundingBox())!
+    return { x: box.x + box.width / 3, y: box.y + offset }
+  }
+  const selectPrice = async (price: number, click = false) => {
+    const { x, y } = await coordinatesAt(price)
+    await page.mouse.move(x, y)
+    if (click) await page.mouse.click(x, y)
+  }
+  await expect(startPicking).toBeDisabled()
+  await maxLoss.fill('0')
+  await expect(startPicking).toBeDisabled()
+  await maxLoss.fill('1')
+  await startPicking.click()
+  await selectPrice(1.10010, true)
+  await expect(status).toContainText('最大风险金额不足以开 1 手')
+  await expect(page.getByTestId('position-long')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(picker).toHaveCount(0)
+
+  await maxLoss.fill('150')
+  await fixedProfit.check()
+  await order.getByLabel('固定止盈比例').fill('0')
+  await expect(startPicking).toBeDisabled()
+  await order.getByLabel('固定止盈比例').fill('0.25')
+  await startPicking.click()
+  await selectPrice(1.10062)
+  await expect(status).toContainText('做空')
+  await selectPrice(1.10010)
+  await expect(status).toContainText('做多 3 手')
+  await expect(status).toContainText('本单预计亏损')
+  await expect(status).toContainText('止盈 1.1006')
+  await expect(picker.getByRole('button', { name: '取消选点' })).toBeVisible()
+  await picker.getByRole('button', { name: '取消选点' }).click()
+  await expect(picker).toHaveCount(0)
+  await startPicking.click()
+  await selectPrice(1.10010, true)
+  const position = page.getByTestId('position-long')
+  await expect(position).toContainText('1.1006 / 1.1001')
+  await expect(picker).toHaveCount(0)
+
+  await fixedProfit.uncheck()
+  await startPicking.click()
+  await selectPrice(1.10020, true)
+  await expect(position).toContainText('1.1006 / 1.1002')
+  await position.getByRole('button', { name: '详情', exact: true }).click()
+  const details = page.getByRole('dialog', { name: '多仓 · 仓位详情' })
+  await expect(details.getByText('手数', { exact: true }).locator('..')).toContainText('7')
+  await details.getByRole('button', { name: '完成' }).click()
+
+  await page.reload()
+  await expect(position).toContainText('1.1006 / 1.1002')
+  await expect(fixedProfit).not.toBeChecked()
+  await expect(maxLoss).toHaveValue('')
+  await fixedProfit.check()
+  await expect(order.getByLabel('固定止盈比例')).toHaveValue('0.25')
+
+  await page.setViewportSize({ width: 430, height: 860 })
+  await page.getByRole('button', { name: /^下单/ }).click()
+  await maxLoss.fill('100')
+  await startPicking.click()
+  await expect(order).toBeHidden()
+  const touch = await page.context().newCDPSession(page)
+  try {
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await coordinatesAt(1.10062)] })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    const confirm = picker.getByRole('button', { name: '确认开仓' })
+    await expect(confirm).toBeEnabled()
+    await expect(status).toContainText('做空')
+    await expect(page.getByTestId('position-short')).toHaveCount(0)
+    await confirm.click()
+    await expect(picker).toHaveCount(0)
+    await page.getByRole('button', { name: /持仓 \(2\)/ }).click()
+    await expect(page.getByTestId('position-short')).toContainText('1.10047 / 1.10062')
+  } finally {
+    await touch.detach()
+  }
+})
+
 test('compares replay sessions with equal capital after restoring legacy records', async ({ page }) => {
   const start = Date.UTC(2026, 10, 19, 14)
   const currentTime = start + 86_400_000
@@ -183,6 +292,13 @@ test('backs up replay trades on exit and catches up after reopening before cross
     return file && JSON.parse(file.toString()).replayTradingDefaults?.sources.ctrader
   }).toEqual({ initialBalance: '25000.50', slippageRate: '0.001', leverageOverrides: [{ symbol: 'EURUSD', value: 150 }] })
   await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  const order = page.getByRole('complementary', { name: '模拟下单面板' })
+  await order.getByRole('checkbox', { name: '固定止盈', exact: true }).check()
+  await order.getByLabel('固定止盈比例').fill('1.5')
+  await expect.poll(() => {
+    const file = currentFiles().get(`${root}/config/preferences.json`)
+    return file && JSON.parse(file.toString()).fixedRiskOrder
+  }).toEqual({ takeProfitEnabled: true, takeProfitRatio: '1.5' })
   await openManager(page)
   const manager = page.getByRole('dialog', { name: '会话管理' })
   await manager.getByLabel('会话名称').fill('跨设备模拟记录')
@@ -238,6 +354,8 @@ test('backs up replay trades on exit and catches up after reopening before cross
     await expect(restored.getByLabel('备注', { exact: true })).toHaveValue('关页后补传的备注')
     await restored.getByRole('button', { name: '加载会话' }).click()
     await expect(other.getByTestId('position-long')).toBeVisible()
+    await expect(other.getByRole('checkbox', { name: '固定止盈', exact: true })).toBeChecked()
+    await expect(other.getByLabel('固定止盈比例')).toHaveValue('1.5')
   } finally {
     await fresh.close().catch(() => undefined)
   }

@@ -2,6 +2,7 @@ import { WorkstationBackupService, type BackupPreferences, validateBackupEnvelop
 import { browserStorageKey } from '../storage/ctrader-storage'
 import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../replay/trading-defaults'
 import { DEFAULT_TRADE_MARKER_STYLE } from '../chart/trade-overlay-preferences'
+import { DEFAULT_FIXED_RISK_ORDER_PREFERENCES } from '../simulation/fixed-risk-preferences'
 import { CONFIG_PENDING_KEY, PREFERENCES_CHANGED, PREFERENCES_RESTORED } from '../storage/preference-events'
 import { GitHubConflictError, type GitHubContentsClient } from './github-client'
 import { configurationEnvelope, type GitHubSyncService } from './sync-service'
@@ -38,6 +39,10 @@ export function mergeConfig(base: BackupPreferences | undefined, local: BackupPr
     if (path === 'tradeMarkerStyle' && object(here) && object(there)) {
       beforeHere ??= DEFAULT_TRADE_MARKER_STYLE
       beforeThere ??= DEFAULT_TRADE_MARKER_STYLE
+    }
+    if (path === 'fixedRiskOrder' && object(here) && object(there)) {
+      beforeHere ??= DEFAULT_FIXED_RISK_ORDER_PREFERENCES
+      beforeThere ??= DEFAULT_FIXED_RISK_ORDER_PREFERENCES
     }
     if (!atomicFields.has(path) && object(here) && object(there) && (beforeHere === undefined || object(beforeHere)) && (beforeThere === undefined || object(beforeThere))) {
       const entries = [...new Set([...Object.keys(here), ...Object.keys(there)])].map(key => [

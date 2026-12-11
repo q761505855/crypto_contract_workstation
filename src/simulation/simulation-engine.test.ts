@@ -87,6 +87,67 @@ const icMarketsTerms: CTraderTradingTerms = {
 }
 const IC_MARKETS_CONFIG = { ...ZERO_FEE_CONFIG, maintenanceMarginRate: '0', leverage: 100, ctrader: icMarketsTerms }
 
+describe('fixed-risk orders', () => {
+  it('rounds NQ contracts down after accounting for the multiplier, slippage and both trade fees', () => {
+    const terms = { ...ZERO_FEE_CONFIG, slippageRate: '0.01', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 }
+    const replay: ReplaySession = { ...session(terms), marketSource: 'databento-cme',
+      symbol: { ticker: 'NQ.FUT', exchange: 'CME', type: 'FUTURES', pricePrecision: 2, volumePrecision: 0 } }
+    const engine = SimulationEngine.create(replay)
+    const settings = { maxLoss: '100', takeProfitRatio: '1.5' }
+    expect(engine.previewFixedRiskOrder(settings, 99, '100')).toMatchObject({
+      side: 'long', count: '2', unit: '张', quantity: '2', maxCount: '48', stopLossPrice: '99',
+      estimatedLoss: '91.48', takeProfitPrice: '104', estimatedProfit: '108.52', unavailable: null,
+    })
+    engine.openFixedRiskOrder(settings, 99, candle(0))
+    expect(engine.snapshot().positions[0]).toMatchObject({
+      quantity: '2', entryPrice: '101', stopLossPrice: '99', stopLossActiveAfterTime: 0,
+      takeProfitPrice: '104', takeProfitActiveAfterTime: 0,
+    })
+    const restored = SimulationEngine.restore(engine.snapshot(), replay)
+    expect(restored.processCandle(candle(60_000, { open: '100', close: '99' })).exitAction).toBe('stop_loss')
+    expect(restored.snapshot().account.walletBalance).toBe('9908.52')
+  })
+
+  it('adds to an OKX short within its remaining tier and replaces the stop while retaining the existing take-profit', () => {
+    const engine = SimulationEngine.create(session({ ...ZERO_FEE_CONFIG, okx: {
+      accountCurrency: 'USDT', contractValue: '0.1', contractStep: '0.25', minContracts: '0.25',
+      maxOrderContracts: '4', tickSize: '0.1', maxLeverage: 10,
+      tiers: [{ maxContracts: '6', maxLeverage: 10, maintenanceMarginRate: '0.01' }],
+    } }))
+    const settings = { maxLoss: '100', takeProfitRatio: '2' }
+    engine.openFixedRiskOrder(settings, 101.03, candle(0))
+    expect(engine.snapshot().positions[0]).toMatchObject({ side: 'short', quantity: '0.4', takeProfitPrice: '98', stopLossPrice: '101' })
+    const add = { ...settings, takeProfitRatio: null }
+    expect(engine.previewFixedRiskOrder(add, 101.54, '100')).toMatchObject({
+      side: 'short', count: '2', maxCount: '2', estimatedLoss: '0.3', stopLossPrice: '101.5',
+    })
+    expect(engine.openFixedRiskOrder(add, 101.54, candle(60_000))).toMatchObject({ action: 'add', quantity: '0.2' })
+    expect(engine.snapshot().positions[0]).toMatchObject({
+      quantity: '0.6', takeProfitPrice: '98', takeProfitActiveAfterTime: 0,
+      stopLossPrice: '101.5', stopLossActiveAfterTime: 60_000,
+    })
+    expect(engine.previewFixedRiskOrder(add, 101.54, '100')).toMatchObject({
+      count: '0', maxCount: '0', unavailable: '无法成交，余额或品种限额不足以开 1 张',
+    })
+  })
+
+  it('keeps whole lots on the cTrader step grid and rejects an unaffordable order before changing state', () => {
+    const engine = SimulationEngine.create(session({ ...IC_MARKETS_CONFIG,
+      ctrader: { ...icMarketsTerms, minQuantity: '3', quantityStep: '3' },
+    }))
+    const settings = { maxLoss: '950', takeProfitRatio: '2' }
+    expect(engine.previewFixedRiskOrder(settings, 99, '100')).toMatchObject({ count: '9', maxCount: '9', unit: '手', quantity: '900' })
+    const belowMinimum = { ...settings, maxLoss: '299' }
+    const before = engine.snapshot()
+    expect(engine.previewFixedRiskOrder(belowMinimum, 99, '100')).toMatchObject({
+      count: '0', takeProfitPrice: '102', unavailable: '无法成交，最大风险金额不足以开 3 手',
+    })
+    expect(() => engine.openFixedRiskOrder(belowMinimum, 99, candle(0))).toThrow('最大风险金额不足')
+    expect(() => engine.openFixedRiskOrder({ ...settings, takeProfitRatio: '200' }, 101, candle(0))).toThrow('止盈价格')
+    expect(engine.snapshot()).toEqual(before)
+  })
+})
+
 describe('Databento-CME trading fees', () => {
   const config = { ...ZERO_FEE_CONFIG, maintenanceMarginRate: '0', cmeFeePerContractSide: '2.87' }
   const replay: ReplaySession = { ...session(config), marketSource: 'databento-cme',

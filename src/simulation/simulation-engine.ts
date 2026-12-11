@@ -4,10 +4,13 @@ import type { ReplayOrderSettings, ReplaySession, ReplayTradingConfig } from '..
 import { cTraderLeverage, cTraderMargin, cTraderSwap, cTraderTotalMargin, quoteToAccount, sameCTraderTradingTerms, validateCTraderTradingTerms } from './ctrader-trading'
 import { validateCmeContractMultiplier, validateCmeFeePerContractSide } from './cme-fees'
 import { tradingCommission } from './trading-commission'
+import { estimateRiskPnl } from './risk-price'
 import { okxMaximumLeverage, okxRiskTier, sameOkxTradingTerms, validateOkxTradingTerms, type OkxReplayRisk } from './okx-trading'
 import { isAdjustableLeverage, MAX_ADJUSTABLE_LEVERAGE, minimumContractLeverage, normalizeSimulationStatePrices } from './models'
 import type {
   CandleProcessResult,
+  FixedRiskOrderPreview,
+  FixedRiskOrderSettings,
   LedgerEntryType,
   OrderPreview,
   OrderSizeInput,
@@ -24,6 +27,29 @@ import type {
 } from './models'
 
 const ZERO = new Decimal(0)
+
+/** Find the largest affordable multiple, including when a single multiple is unaffordable. */
+function affordableMultiples(minimum: bigint, maximum: bigint, accepts: (multiples: bigint) => boolean): bigint {
+  let low = minimum - 1n
+  let high = maximum
+  while (low < high) {
+    const middle = (low + high + 1n) / 2n
+    if (accepts(middle)) low = middle
+    else high = middle - 1n
+  }
+  return low < minimum ? 0n : low
+}
+
+/** Reduce quantity step / lot size exactly, even when the decimal quotient repeats. */
+function wholeLotStep(quantityStep: Decimal, lotSize: Decimal): Decimal {
+  const [stepNumerator, stepDenominator] = quantityStep.toFraction()
+  const [lotNumerator, lotDenominator] = lotSize.toFraction()
+  const numerator = BigInt(stepNumerator.toFixed(0)) * BigInt(lotDenominator.toFixed(0))
+  let a = numerator
+  let b = BigInt(lotNumerator.toFixed(0)) * BigInt(stepDenominator.toFixed(0))
+  while (b !== 0n) [a, b] = [b, a % b]
+  return new Decimal((numerator / a).toString())
+}
 
 function decimal(value: Decimal.Value, field: string): Decimal {
   let result: Decimal
@@ -329,10 +355,81 @@ export class SimulationEngine {
     }
   }
 
-  open(
+  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLossValue: number, referencePrice: string): FixedRiskOrderPreview {
+    const maxLoss = positive(settings.maxLoss, '最大风险金额')
+    const current = positive(referencePrice, '当前价格')
+    const reference = positive(this.roundPrice(current), '当前价格')
+    const stop = positive(this.roundPrice(positive(stopLossValue, '止损价格')), '止损价格')
+    if (stop.eq(reference)) throw new Error('止损位不能与当前价格相同')
+    const side: PositionSide = stop.lt(reference) ? 'long' : 'short'
+    this.requireProtectionDistance('stopLoss', stop, reference)
+
+    const fill = positive(this.marketFillPrice(current, side === 'long' ? 'buy' : 'sell'), '预计成交价')
+    const distance = fill.minus(stop)
+    const takeProfit = settings.takeProfitRatio === null ? null
+      : positive(this.roundPrice(fill.plus(distance.mul(positive(settings.takeProfitRatio, '固定止盈比例')))), '止盈价格')
+    if (takeProfit !== null) {
+      if (side === 'long' ? takeProfit.lte(fill) : takeProfit.gte(fill)) {
+        throw new Error('止盈距离太小，请提高固定止盈比例或拉远止损位')
+      }
+      this.requireProtectionDistance('takeProfit', takeProfit, reference)
+    }
+    const { ctrader, okx, leverage, cmeFeePerContractSide } = this.state.config
+    const available = new Decimal(this.state.account.availableBalance)
+    if (ctrader && (ctrader.tradingMode !== 0 || (side === 'short' && !ctrader.canShort))) {
+      throw new Error('IC Markets 当前品种规格不允许此方向开仓')
+    }
+    if (cmeFeePerContractSide === null) throw new Error('此品种缺少手续费，无法开仓')
+
+    const unitSize = new Decimal(ctrader?.lotSize ?? okx?.contractValue ?? 1)
+    const wholeStep = ctrader ? wholeLotStep(new Decimal(ctrader.quantityStep), unitSize)
+      : wholeLotStep(new Decimal(okx?.contractStep ?? 1), new Decimal(1))
+    const minimum = ctrader ? new Decimal(ctrader.minQuantity).div(unitSize) : new Decimal(okx?.minContracts ?? 1)
+    const maximum = ctrader ? new Decimal(ctrader.maxQuantity).div(unitSize)
+      : okx ? this.okxOrderLimit(side) : available.mul(leverage).div(this.settlement(fill, fill))
+    const first = BigInt(minimum.div(wholeStep).ceil().toFixed(0))
+    const last = BigInt(maximum.div(wholeStep).floor().toFixed(0))
+    const orderQuantity = (multiples: bigint) => wholeStep.mul(multiples.toString()).mul(unitSize)
+    const maxMultiples = affordableMultiples(first, last, multiples => {
+      const { quantity, margin } = this.resolveOrderSize(side, { quantity: text(orderQuantity(multiples)) }, fill)
+      return this.orderMargin(side, margin).plus(this.commission(quantity, fill)).lte(available)
+    })
+    const unit = ctrader ? '手' : '张'
+    const minimumText = `${wholeStep.mul(first.toString())} ${unit}`
+
+    const pnlAt = (multiples: bigint, price: Decimal) => {
+      const quantity = orderQuantity(multiples)
+      return estimateRiskPnl({ side, quantity: text(quantity), entryPrice: text(fill) }, price, this.state.config)
+        .minus(this.commission(quantity, fill))
+    }
+    const multiples = affordableMultiples(first, maxMultiples, count => pnlAt(count, stop).negated().lte(maxLoss))
+    const unavailable = maxMultiples === 0n ? `无法成交，余额或品种限额不足以开 ${minimumText}`
+      : multiples === 0n ? `无法成交，最大风险金额不足以开 ${minimumText}` : null
+    return {
+      side, unit, count: text(wholeStep.mul(multiples.toString())), maxCount: text(wholeStep.mul(maxMultiples.toString())),
+      quantity: text(orderQuantity(multiples)), stopLossPrice: text(stop),
+      estimatedLoss: multiples === 0n ? '0' : text(pnlAt(multiples, stop).negated()),
+      takeProfitPrice: takeProfit === null ? null : text(takeProfit),
+      estimatedProfit: takeProfit === null || multiples === 0n ? null : text(pnlAt(multiples, takeProfit)),
+      unavailable,
+    }
+  }
+
+  openFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number, candle: MarketCandle): SimulationTrade {
+    const order = this.previewFixedRiskOrder(settings, stopLoss, candle.close)
+    if (order.unavailable) throw new Error(order.unavailable)
+    return this.executeOpen(order.side, { quantity: order.quantity }, candle, order)
+  }
+
+  open(side: PositionSide, size: OrderSizeInput, candle: MarketCandle): SimulationTrade {
+    return this.executeOpen(side, size, candle)
+  }
+
+  private executeOpen(
     side: PositionSide,
     size: OrderSizeInput,
     candle: MarketCandle,
+    protection?: Pick<FixedRiskOrderPreview, 'stopLossPrice' | 'takeProfitPrice'>,
   ): SimulationTrade {
     const reference = positive(candle.close, '当前 K 线收盘价')
     const tradeSide: TradeSide = side === 'long' ? 'buy' : 'sell'
@@ -391,6 +488,14 @@ export class SimulationEngine {
         ),
         updatedAt: candle.openTime,
         riskActiveAfterTime: candle.openTime,
+      }
+    }
+    if (protection) {
+      position.stopLossPrice = protection.stopLossPrice
+      position.stopLossActiveAfterTime = candle.openTime
+      if (protection.takeProfitPrice !== null) {
+        position.takeProfitPrice = protection.takeProfitPrice
+        position.takeProfitActiveAfterTime = candle.openTime
       }
     }
     position.liquidationPrice = text(
@@ -761,6 +866,13 @@ export class SimulationEngine {
     return null
   }
 
+  private okxOrderLimit(side: PositionSide): Decimal {
+    const okx = this.state.config.okx!
+    const current = new Decimal(this.findPosition(side)?.quantity ?? 0).div(okx.contractValue)
+    const eligible = okx.tiers.filter(tier => tier.maxLeverage >= this.state.config.leverage).at(-1)
+    return Decimal.min(okx.maxOrderContracts, new Decimal(eligible?.maxContracts ?? 0).minus(current))
+  }
+
   private resolveOrderSize(
     side: PositionSide,
     size: OrderSizeInput,
@@ -810,13 +922,11 @@ export class SimulationEngine {
       const { leverage } = this.state.config
       const value = new Decimal(okx.contractValue)
       const step = new Decimal(okx.contractStep)
-      const current = new Decimal(this.findPosition(side)?.quantity ?? 0)
       const margin = size.margin?.trim()
       const contracts = size.lots?.trim()
       const quantityInput = size.quantity?.trim()
       if ([margin, contracts, quantityInput].filter(Boolean).length !== 1) throw new Error('请填写保证金金额或合约张数')
-      const eligible = okx.tiers.filter(tier => tier.maxLeverage >= leverage).at(-1)
-      const limit = Decimal.min(okx.maxOrderContracts, new Decimal(eligible?.maxContracts ?? 0).minus(current.div(value)))
+      const limit = this.okxOrderLimit(side)
       let count: Decimal
       if (margin) {
         const maximum = Decimal.min(positive(margin, '保证金金额').mul(leverage).div(fillPrice).div(value), limit)

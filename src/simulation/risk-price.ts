@@ -28,7 +28,7 @@ export function riskPricePercent(price: Decimal, position: SimulationPosition, t
   return price.div(position.entryPrice).minus(1).mul(100 * riskDirection(position.side, target)).toString()
 }
 
-export function estimateRiskPnl(position: SimulationPosition, price: Decimal, config: RiskPnlConfig): Decimal {
+export function estimateRiskPnl(position: Pick<SimulationPosition, 'side' | 'quantity' | 'entryPrice'>, price: Decimal, config: RiskPnlConfig): Decimal {
   const direction = position.side === 'long' ? 1 : -1
   const quantity = new Decimal(position.quantity)
   const pnl = price.minus(position.entryPrice).mul(direction).mul(quantity).mul(config.cmeContractMultiplier ?? 1)

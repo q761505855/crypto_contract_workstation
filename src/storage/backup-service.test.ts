@@ -19,6 +19,7 @@ import { PRICE_SOURCE_KEY, readPriceSource } from '../market-data/price-source-p
 import type { ReplaySession } from '../replay/models'
 import { readReplayTradingDefaults, saveReplayTradingDefaults } from '../replay/trading-defaults'
 import { SimulationEngine } from '../simulation/simulation-engine'
+import { FIXED_RISK_ORDER_KEY, readFixedRiskOrderPreferences, saveFixedRiskOrderPreferences } from '../simulation/fixed-risk-preferences'
 import { OKX_SIMULATION_TAKER_FEE, type OkxTradingTerms } from '../simulation/okx-trading'
 import { IndexedDbMarketDataStore, openWorkstationDatabase } from './market-data-store'
 import { IndexedDbReplaySessionStore } from './replay-session-store'
@@ -41,6 +42,38 @@ class MemoryPreferences implements Pick<Storage, 'getItem' | 'setItem'> {
     this.values.set(key, value)
   }
 }
+
+it('restores fixed take-profit settings from both JSON archives and preserves them on legacy imports', async () => {
+  const local = new MemoryPreferences()
+  const targetStorage = new MemoryPreferences()
+  const source = new WorkstationBackupService(`fixed-risk-${crypto.randomUUID()}`, local)
+  const target = new WorkstationBackupService(`fixed-risk-${crypto.randomUUID()}`, targetStorage)
+  const legacy = await source.exportPreferences()
+  expect(legacy.data.preferences?.fixedRiskOrder).toBeUndefined()
+  const saved = { takeProfitEnabled: false, takeProfitRatio: '1.25' }
+  saveFixedRiskOrderPreferences(saved, local)
+  for (const archive of [await source.exportPreferences(), await source.exportAll()]) {
+    saveFixedRiskOrderPreferences({ takeProfitEnabled: true, takeProfitRatio: '2' }, targetStorage)
+    expect(archive.data.preferences?.fixedRiskOrder).toEqual(saved)
+    await target.import(archive)
+    expect(readFixedRiskOrderPreferences(targetStorage)).toEqual(saved)
+  }
+  await target.import(legacy)
+  expect(readFixedRiskOrderPreferences(targetStorage)).toEqual(saved)
+
+  const before = (await target.exportAll()).data
+  for (const fixedRiskOrder of [null, '', [], {}, { ...saved, takeProfitEnabled: 'false' },
+    ...[null, '', '0', '-1', 'NaN', 'Infinity', 2].map(takeProfitRatio => ({ ...saved, takeProfitRatio }))]) {
+    const invalid = await source.exportAll()
+    invalid.data.symbols = [symbol()]
+    Object.assign(invalid.data.preferences!, { fixedRiskOrder, binanceRestBaseUrl: 'https://changed.test' })
+    await expect(target.import(invalid)).rejects.toThrow('fixedRiskOrder')
+    expect((await target.exportAll()).data).toEqual(before)
+  }
+
+  targetStorage.setItem(FIXED_RISK_ORDER_KEY, '{"takeProfitEnabled":true,"takeProfitRatio":"0"}')
+  expect(readFixedRiskOrderPreferences(targetStorage)).toBeUndefined()
+})
 
 it('round-trips replay trading defaults in both JSON archives and preserves them when legacy archives omit the group', async () => {
   const local = new MemoryPreferences()

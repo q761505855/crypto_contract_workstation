@@ -56,6 +56,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | cTrader 账户环境和 ID | `marketData.ctraderAccount.v1`；`market-data/ctrader-account-preferences.ts` | `ctraderAccount` | `config/preferences.json` |
 | K 线步进（含 1s、5s、15s，兼容旧 Tick 值） | `replay.stepPeriod.v1`；`replay/step-preferences.ts` | `replayStepPeriod` | `config/preferences.json` |
 | 新建回放的初始资金、额外滑点率、杠杆和手填 CME 单边手续费 | `replay.tradingDefaults.v1`；`replay/trading-defaults.ts` | `replayTradingDefaults` | `config/preferences.json` |
+| 固定风险开仓的固定止盈开关和止损价差倍数 | `simulation.fixedRiskOrder.v1`；`simulation/fixed-risk-preferences.ts` | `fixedRiskOrder` | `config/preferences.json` |
 | 回放主图交易标记显隐 | `chart.showTradeOverlays.v1`；`chart/trade-overlay-preferences.ts` | `showTradeOverlays` | `config/preferences.json` |
 | 模拟成交箭头透明度、编号与盈亏金额的配色和显隐 | `chart.tradeMarkerStyle.v1`；`chart/trade-overlay-preferences.ts` | `tradeMarkerStyle` | `config/preferences.json` |
 | 独立副图窗口的默认大小 | `chart.windowSize.v1`；`chart/chart-window-preferences.ts` | `chartWindowSize` | `config/preferences.json` |
@@ -156,6 +157,8 @@ NQ 成交力度区的选择和显隐保存在 `chartIndicators.main` 的 `RANGE_
 会话 Schema 2 的可选 `visibleUntil` 保存分钟切片后的已揭示时间边界，随本地会话、会话／全部数据 JSON 和 GitHub“会话与交易”恢复。旧会话缺少该字段时沿用当前原始 K 线的收盘边界。导入时在写入前拒绝非分钟边界或越过有效会话进度的值。任一图表拖动确认止盈止损后，触发价和生效时间保存到同一会话的对应仓位。止盈止损输入方式属于弹窗临时状态，按百分比提交后同样保存触发价和生效时间。手动恢复后按提示刷新。
 
 历史模拟双向持仓使用模拟状态 Schema 2 的 `positions` 列表，同方向最多一个仓位；止盈止损价格及各自的生效时间保存在对应仓位中。它们属于会话业务数据，不新增 `BackupPreferences` 或 localStorage 配置键。JSON 会话／全部数据与 GitHub“会话与交易”均包含完整双仓；旧 Schema 1 的 `position` 迁移为对应方向的一项，`position: null` 迁移为空列表，Schema 2 的显式 `positions: []` 保持空仓。缺失或非法列表、重复方向和不匹配的止盈止损生效时间均在导入写入前拒绝。刷新恢复会话直接生效；手动导入／云端恢复后需按提示刷新，避免活动界面的旧状态继续操作。详见 [模拟双向持仓](simulation-positions.md)。
+
+固定风险开仓的止盈开关和倍数随本地设置、应用配置／完整 JSON 和 GitHub「应用配置」往返。缺省为关闭、`"2"` 倍。旧档缺少 `fixedRiskOrder` 时保留本机值，显式 `false` 原样恢复。提供字段时，开关必须为布尔值，倍数必须为有限且大于零的数字字符串。空对象、空值、零倍数和非法值会在写入前拒绝。自动云端恢复会更新表单并退出选点，手动恢复后按提示刷新。风险金额和选点过程仅用于当前下单面板，成交及保护价沿用会话存档。
 
 Token 等凭据不得进入用户配置存档。手动 Token 只保留在页面内存。默认连接凭据由本地和线上页面从 Pages 发布的 `cloud-connection.json` 读取，仅在当前页面内存使用，无需增加 `BackupPreferences` 字段。行情缓存、待上传设备队列、请求额度、冷却状态和跨页面锁也不是可迁移用户偏好，不应混入配置文件。工作区账户、下单、持仓三个显示开关属于持久化配置；旧回放／状态显隐字段仅用于存档兼容，新版这两块始终显示；手机抽屉当前打开状态、临时展开／收起和弹窗打开等状态仍不属于存档，之后若改为可记住的用户设置，必须同时接通存档。
 

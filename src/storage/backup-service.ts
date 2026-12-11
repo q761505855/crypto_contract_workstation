@@ -54,6 +54,7 @@ import { isTickSpeed, replaySourceTimeframe, validateReplayDetails, type ReplayS
 import { bybitDayStart } from '../market-data/bybit/trades'
 import { REPLAY_STEP_PERIOD_KEY, readReplayStepPeriod, validateReplayStepPeriod } from '../replay/step-preferences'
 import { REPLAY_TRADING_DEFAULTS_KEY, readReplayTradingDefaults, validateReplayTradingDefaults, type ReplayTradingDefaults } from '../replay/trading-defaults'
+import { FIXED_RISK_ORDER_KEY, readFixedRiskOrderPreferences, validateFixedRiskOrderPreferences, type FixedRiskOrderPreferences } from '../simulation/fixed-risk-preferences'
 import { isCTraderReplayStepPeriod, isFineStepPeriod, SECOND_STEP_MS, type ReplayStepPeriod } from '../replay/step-periods'
 import { validateSimulationConfig } from '../simulation/simulation-engine'
 import { sameCTraderTradingTerms, validateCTraderTradingTerms } from '../simulation/ctrader-trading'
@@ -102,6 +103,7 @@ export interface BackupPreferences {
   pinnedPeriods?: string[]
   replayStepPeriod?: ReplayStepPeriod
   replayTradingDefaults?: ReplayTradingDefaults
+  fixedRiskOrder?: FixedRiskOrderPreferences
   showTradeOverlays?: boolean
   tradeMarkerStyle?: TradeMarkerStyle
   chartWindowSize?: ChartWindowSize
@@ -245,6 +247,7 @@ function validatePreferences(value: unknown, currentIndicators?: ChartIndicatorP
     ...(item.pinnedPeriods === undefined ? {} : { pinnedPeriods: validatePinnedPeriods(item.pinnedPeriods) }),
     ...(item.replayStepPeriod === undefined ? {} : { replayStepPeriod: validateReplayStepPeriod(item.replayStepPeriod) }),
     ...(item.replayTradingDefaults === undefined ? {} : { replayTradingDefaults: validateReplayTradingDefaults(item.replayTradingDefaults) }),
+    ...(item.fixedRiskOrder === undefined ? {} : { fixedRiskOrder: validateFixedRiskOrderPreferences(item.fixedRiskOrder) }),
     ...(item.showTradeOverlays === undefined ? {} : { showTradeOverlays: validateShowTradeOverlays(item.showTradeOverlays) }),
     ...(item.tradeMarkerStyle === undefined ? {} : { tradeMarkerStyle: validateTradeMarkerStyle(item.tradeMarkerStyle) }),
     ...(item.riskReward === undefined ? {} : { riskReward: validateRiskRewardPreferences(item.riskReward) }),
@@ -993,6 +996,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
   const okxSelectedSymbol = readSelectedOkxSymbol(storage)
   const databentoSelectedSymbol = readSelectedDatabentoSymbol(storage)
   const replayTradingDefaults = readReplayTradingDefaults(storage)
+  const fixedRiskOrder = readFixedRiskOrderPreferences(storage)
   return {
     binanceRestBaseUrl:
       storage.getItem(BASE_URL_PREFERENCE) ?? 'https://fapi.binance.com',
@@ -1000,6 +1004,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
     pinnedPeriods: readPinnedPeriods(storage),
     replayStepPeriod: readReplayStepPeriod(storage),
     ...(replayTradingDefaults === undefined ? {} : { replayTradingDefaults }),
+    ...(fixedRiskOrder === undefined ? {} : { fixedRiskOrder }),
     showTradeOverlays: readShowTradeOverlays(storage),
     tradeMarkerStyle: readTradeMarkerStyle(storage),
     riskReward: readRiskRewardPreferences(storage),
@@ -1223,6 +1228,7 @@ export class WorkstationBackupService {
       pinnedPeriods: PINNED_PERIODS_KEY,
       replayStepPeriod: REPLAY_STEP_PERIOD_KEY,
       replayTradingDefaults: REPLAY_TRADING_DEFAULTS_KEY,
+      fixedRiskOrder: FIXED_RISK_ORDER_KEY,
       showTradeOverlays: SHOW_TRADE_OVERLAYS_KEY,
       tradeMarkerStyle: TRADE_MARKER_STYLE_KEY,
       chartWindowSize: CHART_WINDOW_SIZE_KEY,

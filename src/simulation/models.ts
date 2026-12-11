@@ -157,6 +157,24 @@ export interface OrderSizeInput {
   lots?: string
 }
 
+export interface FixedRiskOrderSettings {
+  maxLoss: string
+  takeProfitRatio: string | null
+}
+
+export interface FixedRiskOrderPreview {
+  side: PositionSide
+  quantity: string
+  count: string
+  maxCount: string
+  unit: '手' | '张'
+  stopLossPrice: string
+  estimatedLoss: string
+  takeProfitPrice: string | null
+  estimatedProfit: string | null
+  unavailable: string | null
+}
+
 export const MAX_ADJUSTABLE_LEVERAGE = 125
 
 export function isAdjustableLeverage(leverage: number): boolean {

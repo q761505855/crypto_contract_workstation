@@ -563,6 +563,35 @@ button:disabled {
   pointer-events: none;
 }
 
+.fixed-risk-order-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  cursor: crosshair;
+  touch-action: none;
+}
+.fixed-risk-order-toolbar {
+  position: absolute;
+  inset: 8px 8px auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.fixed-risk-order-status {
+  margin-right: auto;
+  background: #141d29;
+  border: 1px solid #36485e;
+  border-radius: 5px;
+  padding: 6px 8px;
+  color: #dbe8f5;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.fixed-risk-order-picker[data-unavailable] .fixed-risk-order-status { color: #ff9c98; }
+.fixed-risk-order-toolbar button { pointer-events: auto; flex-shrink: 0; font-size: 12px; padding: 5px 8px; }
+
 .chart-host .simulation-price-label {
   position: absolute;
   display: flex;
@@ -1522,6 +1551,9 @@ button:disabled {
 .order-panel .button-row button { flex: 1; }
 .order-panel .long-button { background: #1f795b; color: #e7fff5; }
 .order-panel .short-button { background: #a94050; color: #fff3f4; }
+.fixed-risk-order-fields { display: grid; gap: 6px; border-top: 1px solid #28374a; margin-top: 14px; padding-top: 12px; }
+.fixed-risk-order-fields .panel-field { margin: 0; }
+.fixed-risk-order-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .dock-region { grid-area: dock; position: relative; min-width: 0; height: min(220px, 28dvh); border-top: 1px solid #29364a; background: #101824; }
 .dock-region[data-review] { height: min(380px, 48dvh); }
 .simulation-dock { display: flex; flex-direction: column; height: 100%; min-height: 0; }
