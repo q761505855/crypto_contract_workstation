@@ -272,6 +272,76 @@ test('NQ Range effort draws premarket green and red zones even with cash candles
   await expect(settings.getByLabel('向右延伸（根）')).toHaveValue('0')
 })
 
+test('NQ IVB activates only the first breakout, updates the range and restores settings', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const fillText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (text.startsWith('收盘未达（失败） · ')) document.documentElement.dataset.ivbExpired = text
+      if (maxWidth === undefined) fillText.call(this, text, x, y)
+      else fillText.call(this, text, x, y, maxWidth)
+    }
+  })
+  const day = '2026-11-24'
+  const open = Date.parse(day + 'T14:30Z')
+  const orders: Parameters<typeof tradeDbn>[0] = []
+  for (let i = 0; i < 390; i++) {
+    const price = 26000 + (i < 15 ? i % 11 : i < 20 ? 12 : 16 + Math.round(5 * Math.sin(i / 11)))
+    orders.push(['NQZ6', open + i * 60000, price, 12, 'B'], ['NQZ6', open + i * 60000 + 5000, price + 1, 4, 'A'])
+  }
+  const { dialog, chart } = await connectDirectory(page, { [filename(day)]: zstdCompressSync(tradeDbn(orders)) })
+  await expect(dialog.getByRole('heading', { name: 'ES.FUT 日档' })).toBeVisible()
+  await dialog.getByRole('button', { name: '关闭Databento-CME 本地数据' }).click()
+  const host = page.getByTestId('chart-host')
+  await host.getByText('ES.FUT', { exact: true }).first().click()
+  await page.getByRole('dialog', { name: '选择交易对' }).getByText('NQ.FUT', { exact: true }).first().click()
+  await page.getByRole('button', { name: '本地数据管理', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: day }).check()
+  await dialog.getByRole('button', { name: '加载所选日期' }).click()
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await expect.poll(async () => (await chart()).period).toBe('1m')
+  // A page of minutes may start after the open. Load the first page, then return to the close.
+  await page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    coreChart.scrollToDataIndex(0, 0)
+  })
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(390)
+  await page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    coreChart.scrollToRealTime(0)
+  })
+  const menu = page.locator('.klinecharts-pro-indicator-modal-list')
+  const toggle = menu.getByRole('button', { name: 'NQ 开盘突破（IVB）', exact: true })
+  const gear = menu.getByRole('button', { name: 'NQ 开盘突破（IVB）设置', exact: true })
+  const settings = page.getByRole('dialog', { name: 'NQ 开盘突破（IVB）设置' })
+  await host.getByText('指标', { exact: true }).click()
+  await toggle.click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const signalAt = (index: number) => page.evaluate(i => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'IVB') as import('klinecharts').Indicator
+    return indicator?.result[i]?.breakout ?? null
+  }, index)
+  const signal = () => signalAt(19)
+  await expect.poll(() => signalAt(18)).toBeNull()
+  await expect.poll(signal).toMatchObject({ direction: 1, price: 26013, targets: [26015.25, 26022.25, 26032.75] })
+  await expect(page.locator('html')).toHaveAttribute('data-ivb-expired', '收盘未达（失败） · T2 / T3')
+  await testInfo.attach('IVB 开盘区间与目标', { body: await host.screenshot(), contentType: 'image/png' })
+  await host.getByText('指标', { exact: true }).click()
+  await gear.click()
+  await expect(settings.getByLabel('预测模型')).toHaveCount(0)
+  await settings.getByLabel('开盘区间').selectOption('30')
+  await settings.getByLabel('显示目标附近区域', { exact: false }).uncheck()
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(signal).toBeNull()
+  await page.reload()
+  await host.getByText('指标', { exact: true }).click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await gear.click()
+  await expect(settings.getByLabel('显示目标附近区域', { exact: false })).not.toBeChecked()
+  await expect(settings.getByLabel('开盘区间')).toHaveValue('30')
+})
+
 test('NQ time candles show effort zones and both Range periods show elapsed market sessions', async ({ page }) => {
   await page.addInitScript(() => {
     const fillText = CanvasRenderingContext2D.prototype.fillText

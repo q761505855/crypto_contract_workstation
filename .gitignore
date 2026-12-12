@@ -4,6 +4,7 @@ dist/
 .env.local
 .env.*.local
 test-results/
+ivb-results/
 .superpowers/sdd/task-*-brief.md
 .superpowers/sdd/task-*-report.md
 .superpowers/sdd/review-*.diff

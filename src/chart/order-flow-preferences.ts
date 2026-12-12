@@ -6,6 +6,8 @@ export const CVD = 'CVD'
 export const VWAP = 'VWAP'
 export const VISIBLE_VOLUME_PROFILE = 'VISIBLE_VOLUME_PROFILE'
 export const CANDLE_VOLUME_PROFILE = 'CANDLE_VOLUME_PROFILE'
+export const IVB = 'IVB'
+export const ivbTitle = 'NQ 开盘突破（IVB）'
 export const RANGE_EFFORT = 'RANGE_EFFORT'
 export const rangeEffortTitle = 'NQ 成交力度区'
 export const PROFILE = 'VOLUME_PROFILE_SETTINGS'
@@ -158,6 +160,11 @@ export const orderFlowFields = {
     band3UpColor: color('第三组上轨颜色', '#9daeeeaa'),
     band3DownColor: color('第三组下轨颜色', '#9daeeeaa'),
   },
+  ivb: {
+    minutes: select('开盘区间', '15', { '15': '15 分钟', '30': '30 分钟', '60': '60 分钟' }),
+    showLevels: toggle('显示目标位 T1–T3', true),
+    showZone: toggle('显示目标附近区域（±0.1 倍区间宽度）', true),
+  },
   effort: {
     mode: select('定色方式', 'confirmed', { confirmed: '成交力度与价格反应', pressure: '仅主动成交方向' }),
     percentile: number('异常力度分位（%）', 82, 70, 99),
@@ -242,6 +249,11 @@ export function validateOrderFlowPreferences(value: unknown, previous?: OrderFlo
     const fields: Record<string, Field> = orderFlowFields[key]
     const next: Record<string, unknown> = { ...result[key] }
     for (const [name, input] of Object.entries(record(patch, `orderFlow.${group}`))) {
+      // Validate retired selectors before discarding them from local and archived settings.
+      if (key === 'ivb' && name === 'model') {
+        if (input !== 'classic' && input !== 'edge' && input !== 'locations') throw new Error('orderFlow.ivb.model 无效')
+        continue
+      }
       if (key === 'profile' && name === 'rowSizePercent') {
         // Validate older archives before discarding their retired row size.
         if (typeof input !== 'number' || !Number.isFinite(input) || input < 0.000001 || input > 100) {

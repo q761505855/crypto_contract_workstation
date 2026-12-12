@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
-import { VWAP, bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, rangeEffortTitle, validateOrderFlowPreferences, volumeProfileColorFields, vwapBands, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
+import { VWAP, bubbleThresholdFields, isVolumeProfileGroup, orderFlowFieldEntries, orderFlowFields, orderFlowSettings, ivbTitle, rangeEffortTitle, validateOrderFlowPreferences, volumeProfileColorFields, vwapBands, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { VOLUME_PROFILE_ROW_SIZE_PERCENT, volumeProfileDisplayType, type BigTradeThresholdUnit } from './order-flow'
 import { candleProfileTitle, cvdTitle, footprintTitle, visibleProfileTitle } from './order-flow-indicators'
 import { bigTradesTitle } from './order-flow-renderers'
@@ -9,7 +9,7 @@ import './order-flow-settings.css'
 
 const titles: Record<OrderFlowGroup, string> = {
   footprint: footprintTitle, bubbles: bigTradesTitle, cvd: cvdTitle, profile: '框选成交分布（Profile）',
-  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle, effort: rangeEffortTitle, vwap: VWAP,
+  visibleProfile: visibleProfileTitle, candleProfile: candleProfileTitle, ivb: ivbTitle, effort: rangeEffortTitle, vwap: VWAP,
 }
 
 type Draft = Record<string, string | number | boolean>
@@ -56,6 +56,9 @@ const sections = {
   vwap: [
     { title: '计算与样式', open: true, fields: ['bandMode', 'lineColor', 'lineWidth', 'bandStyle', 'bandWidth'] },
     ...vwapBands.map(({ title, enabled, distance, upColor, downColor }) => ({ title, fields: [enabled, distance, upColor, downColor] })),
+  ],
+  ivb: [
+    { title: '纽约现金时段', open: true, fields: ['minutes', 'showLevels', 'showZone'] },
   ],
   effort: [
     { title: '力度区规则', open: true, fields: ['mode', 'percentile', 'bounds', 'extendBars'] },
@@ -110,6 +113,7 @@ const visibility: Record<OrderFlowGroup, Readonly<Record<string, (values: Draft)
     zeroColor: values => !!values.showZero,
   },
   vwap: {},
+  ivb: {},
   effort: {},
 }
 
@@ -207,6 +211,7 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
         : group === 'visibleProfile' ? '当前可见 K 线高低价差' : '框选区间成交高低价差'}的 {VOLUME_PROFILE_ROW_SIZE_PERCENT}%。三种成交分布共用价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
       {group === 'vwap' && <p className="order-flow-hint">按逐笔成交量加权，每个 UTC 自然日重新累计。各组上下轨的距离和配色可单独调整。</p>}
+      {group === 'ivb' && <p className="order-flow-hint">NQ 美盘 15 秒、1 分钟或 5 分钟图。纽约 09:30 起的开盘区间结束后锁定上下目标。首次 5 分钟收盘突破只激活该侧 T1–T3，从下一根柱开始统计到现金收盘。回中线不失效，反向突破不换边。</p>}
       {group === 'effort' && <p className="order-flow-hint">适用于 Databento-CME 的 NQ 所有图表周期，覆盖全部已加载时段。至少需要 40 根有效历史柱，默认等下一根收柱确认后画在触发柱。</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]

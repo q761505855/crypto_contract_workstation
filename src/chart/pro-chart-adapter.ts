@@ -59,7 +59,7 @@ import type { RiskRewardSizing } from './risk-reward-sizing'
 import type { DrawingStore } from './drawings'
 import { CandleReadout } from './candle-readout'
 import { formatDisplayTime } from '../format-display-time'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { BIG_TRADES } from './order-flow'
 import { CashCandleHistory } from './cash-candle-history'
 import { candleIntersectsCash, isCashChart } from './new-york-cash'
@@ -294,7 +294,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     })
     const combinedOptions = {
       ...options, datafeed, orderFlowEnabled: !!orderFlowCloud,
-      mainIndicators: orderFlowCloud ? options.mainIndicators : options.mainIndicators?.filter(name => ![FOOTPRINT, BIG_TRADES, VWAP, VISIBLE_VOLUME_PROFILE, CANDLE_VOLUME_PROFILE, RANGE_EFFORT].includes(name)),
+      mainIndicators: orderFlowCloud ? options.mainIndicators : options.mainIndicators?.filter(name => ![FOOTPRINT, BIG_TRADES, VWAP, VISIBLE_VOLUME_PROFILE, CANDLE_VOLUME_PROFILE, IVB, RANGE_EFFORT].includes(name)),
       subIndicators: orderFlowCloud ? options.subIndicators : options.subIndicators?.filter(name => name !== CVD),
     }
     this.chart = this.factory(combinedOptions)

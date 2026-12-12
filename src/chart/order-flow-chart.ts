@@ -14,7 +14,7 @@ import { OrderFlowBars, sliceRangeTradeBar, tradeBubblePrice, type TradeBar } fr
 import { ReplayOrderFlow } from './order-flow-replay'
 import type { DrawingPoint } from './drawings'
 import { drawingIndexAt } from './drawing-coordinates'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
 import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, tradeDay, visibleVolumeProfile, type FootprintRow } from './order-flow-metrics'
 import { BubbleWorkerResults, CandleWorkerResults, orderFlowWorkers, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
 import { runOrderFlowTask, type TradeColumns } from './order-flow-worker-tasks'
@@ -121,7 +121,7 @@ export class OrderFlowChart {
       const result = this.createIndicator.apply(chart, args)
       const name = typeof args[0] === 'string' ? args[0] : args[0].name
       if (result && name === BIG_TRADES) this.applyBubblePreferences()
-      if (result && name === RANGE_EFFORT) this.applyEffortPreferences()
+      if (result && (name === RANGE_EFFORT || name === IVB)) this.applyCandlePreferences()
       this.schedule()
       return result
     }
@@ -207,7 +207,7 @@ export class OrderFlowChart {
     this.bubbleSettings = orderFlowSettings('bubbles', preferences)
     this.cvdSettings = orderFlowSettings('cvd', preferences)
     this.vwapSettings = orderFlowSettings('vwap', preferences)
-    this.applyEffortPreferences()
+    this.applyCandlePreferences()
     this.footprintRows = new WeakMap()
     this.footprintWorkers.clear()
     this.bubbleWorkers.clear()
@@ -216,10 +216,13 @@ export class OrderFlowChart {
     this.schedule()
   }
 
-  private applyEffortPreferences(): void {
-    const indicator = this.mainIndicator(RANGE_EFFORT)
-    if (!indicator) return
-    this.overrideIndicator.call(this.chart, { name: RANGE_EFFORT, extendData: orderFlowSettings('effort', this.settings) }, CANDLE_PANE)
+  private applyCandlePreferences(): void {
+    for (const [name, group] of [[RANGE_EFFORT, 'effort'], [IVB, 'ivb']] as const) {
+      if (this.mainIndicator(name)) {
+        const extendData = { ...orderFlowSettings(group, this.settings), ...(name === IVB && { axisInset: this.profileAxisInset }) }
+        this.overrideIndicator.call(this.chart, { name, extendData }, CANDLE_PANE)
+      }
+    }
   }
 
   refresh(reset = false, affected?: TradeRange): void {

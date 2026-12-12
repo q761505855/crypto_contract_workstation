@@ -125,6 +125,7 @@ function backup(): BackupEnvelope {
           showBand1: false, band1Distance: 0.75, band1UpColor: '#12345600', band1DownColor: '#546789',
           showBand2: true, band2Distance: 2.5, band2UpColor: '#71dfce', band2DownColor: '#6da7bc',
           showBand3: true, band3Distance: 4, band3UpColor: '#b49bf2', band3DownColor: '#8ca9ef' },
+        ivb: { minutes: '60', showLevels: false, showZone: false },
         effort: { mode: 'pressure', percentile: 94, bounds: 'poc', extendBars: 0 },
       },
       main: [
@@ -133,6 +134,7 @@ function backup(): BackupEnvelope {
         { name: 'VWAP', calcParams: [], visible: true, styles: null },
         { name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
         { name: 'CANDLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
+        { name: 'IVB', calcParams: [], visible: false, styles: null },
         { name: 'RANGE_EFFORT', calcParams: [], visible: false, styles: null },
         { name: 'BIG_TRADES', calcParams: [0], visible: false, styles: {
           bubbleMode: 'aggregate',
@@ -1123,6 +1125,16 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     expect((await targetBackups.exportPreferences()).data.preferences).toEqual((await sourceBackups.exportPreferences()).data.preferences)
 
+    const ivbChanged = structuredClone(indicators)
+    ivbChanged.orderFlow!.ivb!.minutes = '30'
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(ivbChanged))
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(ivbChanged)
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicators))
+    await source.upload(client(remote), 'stop', selection)
+
     const middayDisabled = structuredClone(indicators)
     const session = middayDisabled.main.find(i => i.name === 'MARKET_SESSIONS')!
     session.styles = { ...(session.styles as Record<string, JsonValue>), showMidday: false }
@@ -1287,9 +1299,18 @@ describe('GitHubSyncService', () => {
     targetStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicators))
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicators)
+    const legacyIvb = structuredClone(indicators)
+    Object.assign(legacyIvb.orderFlow!.ivb!, { model: 'edge', minutes: '15' })
+    await rewrite({ ...remotePreferences, chartIndicators: legacyIvb })
+    await target.pull(client(remote))
+    expect((await targetBackups.exportPreferences()).data.preferences!.chartIndicators!.orderFlow!.ivb)
+      .toEqual({ minutes: '15', showZone: false, showLevels: false })
+    await rewrite({ ...remotePreferences, chartIndicators: indicators })
+    await target.pull(client(remote))
     const legacyDefaults = structuredClone(indicators)
-    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
+    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
+    delete legacyDefaults.orderFlow!.ivb
     delete legacyDefaults.orderFlow!.effort
     delete legacyDefaults.orderFlow!.vwap
     delete legacyDefaults.orderFlow!.bubbles!.maxRadius
@@ -1340,12 +1361,13 @@ describe('GitHubSyncService', () => {
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
     for (const [group, value] of [['profile', { showDelta: 0 }], ['visibleProfile', { showDelta: null }], ['candleProfile', { width: 101 }],
+      ['ivb', null], ['ivb', { model: 'bad' }], ['ivb', { model: false }], ['ivb', { minutes: 30 }], ['ivb', { minutes: '1' }], ['ivb', { showZone: 0 }], ['ivb', { showLevels: null }],
       ['effort', null], ['effort', { mode: '' }], ['effort', { percentile: 100 }], ['effort', { bounds: null }], ['effort', { extendBars: -1 }]] as const) {
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { [group]: value } } })
       await expect(target.pull(client(remote))).rejects.toThrow(`orderFlow.${group}`)
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
-    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT', retired.name]) {
+    for (const name of ['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', retired.name]) {
       const invalidTradeIndicator = structuredClone(indicators)
       if (name === retired.name) invalidTradeIndicator.main.push({ ...retired })
       invalidTradeIndicator.main.find(i => i.name === name)!.calcParams = [null]

@@ -1,7 +1,9 @@
 import { registerIndicator, type Indicator, type IndicatorDrawParams, type IndicatorTooltipData, type VisibleRange } from 'klinecharts'
 import { paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, ivbTitle, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
+import { calculateIvb, type IvbPoint } from './ivb'
+import { drawIvb, ivbSettings, ivbTooltip } from './ivb-display'
 import { calculateRangeEffort, type EffortZone } from './range-effort'
 
 export const footprintTitle = '足迹图（Footprint）'
@@ -515,6 +517,13 @@ function flowTooltip(name: string, defaultStyles: IndicatorDrawParams['defaultSt
 }
 
 export function registerOrderFlowIndicators(): void {
+  registerIndicator<Partial<IvbPoint>>({
+    name: IVB, shortName: ivbTitle, calcParams: [], figures: [], zLevel: -1, useSourceData: true,
+    calc: (candles, indicator) => calculateIvb(candles, ivbSettings(indicator).minutes),
+    draw: drawIvb,
+    createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) =>
+      flowTooltip(ivbTitle, defaultStyles, indicator.visible, ivbTooltip(indicator, crosshair.dataIndex ?? indicator.result.length - 1), true),
+  })
   registerIndicator<RangeEffortPoint>({
     name: RANGE_EFFORT, shortName: rangeEffortTitle, calcParams: [], figures: [], zLevel: -2,
     useSourceData: true,

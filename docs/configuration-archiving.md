@@ -96,6 +96,8 @@ Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或�
 
 足迹图的数值内容沿用 `chartIndicators.orderFlow.footprint.type`，图形内容使用可选的同组字段 `plotType`。图形可选 `bidAsk`、`volume`、`delta`、`volumeDelta` 或 `matchText`。旧档缺少 `plotType` 时保留本机值，本机无值时图形跟随数值，延续旧版显示组合。显式 `matchText` 恢复跟随模式，空字符串、`null` 和未知值在写入前拒绝。两项沿用足迹图设置组进行本地、应用配置／完整 JSON 和 GitHub 应用配置往返。
 
+NQ 开盘突破（IVB）的选择与显隐保存在 `chartIndicators.main` 的 `IVB` 条目，只允许一个，`calcParams` 为空数组，`styles` 为 null。设置仅含 `chartIndicators.orderFlow.ivb` 下的 `minutes`（字符串 `15`、`30` 或 `60`，默认 `15`）、`showLevels`（目标线）和 `showZone`（目标附近阴影），两个开关默认开启。首次突破只激活一侧，规则固定。Schema 1 本机读写、配置与完整 JSON、GitHub 应用配置上传、比较和拉取均走统一校验。旧档的 `model` 只接受历史值 `classic`、`edge`、`locations`，校验后丢弃，不再导出。其余设置保留，缺组或缺字段沿用本机值，无本机值时取默认。显式 false 不变，主图空列表会清空，旧列表不会自动添加 IVB。非法值、重复项和副图条目在任何写入前拒绝。手动恢复后按提示刷新，自动恢复会重建界面。行情、激活与触及状态、回测明细和显示尺寸不写入配置。
+
 NQ 成交力度区的选择和显隐保存在 `chartIndicators.main` 的 `RANGE_EFFORT` 条目。主图只允许一个条目，`calcParams` 为空数组，`visible: false` 原样恢复。设置保存在 `chartIndicators.orderFlow.effort`。`mode` 接受 `confirmed`（默认）或 `pressure`，`bounds` 接受 `candle`（默认）或 `poc`，`percentile` 接受 70–99 的整数（默认 82），`extendBars` 接受 0–80 的整数（默认 20），0 表示仅覆盖触发柱。旧档缺少设置组或某个字段时保留本机对应值，本机无值时使用默认值。恢复已有指标列表时按列表应用，显式空列表清空，旧列表缺少该指标时不主动添加。缺少整个 `chartIndicators` 时保留本机配置。空值或非法值在写入前拒绝。
 
 已移除的多级别行情背景在旧配置中的标识为 `MARKET_REGIME`。读取本机配置、导入 JSON 或从 GitHub 恢复配置时，先按原格式校验，再移除该条目。新的配置／完整 JSON 导出和 GitHub 配置上传使用校验后的指标列表。旧配置保留其余指标，非法条目在导入或恢复写入前拒绝。

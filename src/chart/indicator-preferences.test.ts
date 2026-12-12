@@ -140,7 +140,7 @@ describe('chart indicator preferences', () => {
     }
   })
 
-  it.each(['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE'])('saves %s visibility locally and validates its main-pane configuration', name => {
+  it.each(['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB'])('saves %s visibility locally and validates its main-pane configuration', name => {
     const indicator = { name, calcParams: [], visible: false, styles: null }
     const value = { ...preferences, main: [indicator] }
     const storage = new MemoryStorage()
@@ -152,6 +152,26 @@ describe('chart indicator preferences', () => {
     for (const invalid of [{ calcParams: null }, { calcParams: [0] }, { visible: null }, { styles: [] }, { styles: { rows: 0 } }]) {
       expect(() => validateChartIndicatorPreferences({ ...value, main: [{ ...indicator, ...invalid }] })).toThrow()
     }
+  })
+
+  it('restores IVB settings independently of visibility and preserves omitted fields', () => {
+    const storage = new MemoryStorage()
+    const ivb = { minutes: '30' as const, showLevels: false, showZone: false }
+    const value = { ...preferences, orderFlow: { ivb } }
+    saveChartIndicatorPreferences(value, storage)
+    expect(loadChartIndicatorPreferences(storage)).toEqual(value)
+    expect(orderFlowSettings('ivb')).toEqual({ minutes: '15', showLevels: true, showZone: true })
+    expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: {} } }, value)).toEqual(value)
+    expect(validateChartIndicatorPreferences({ ...preferences, main: [] }, value).main).toEqual([])
+    expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: { minutes: '30' } } }, value)).toEqual(value)
+    for (const model of ['classic', 'edge', 'locations']) {
+      const legacy = { ...preferences, orderFlow: { ivb: { ...ivb, model } } }
+      expect(validateChartIndicatorPreferences(legacy)).toEqual(value)
+      storage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(legacy))
+      expect(loadChartIndicatorPreferences(storage)).toEqual(value)
+    }
+    expect(() => validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: { model: '' } } })).toThrow()
+    expect(() => validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: { minutes: 0 } } })).toThrow()
   })
 
   it('saves VWAP bands independently of the indicator and preserves omitted fields', () => {

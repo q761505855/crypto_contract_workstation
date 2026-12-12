@@ -628,6 +628,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         showBand1: false, band1Distance: 0.5, band1UpColor: '#12345600', band1DownColor: '#345678',
         showBand2: true, band2Distance: 1.75, band2UpColor: '#7ef6ec', band2DownColor: '#68adc0',
         showBand3: true, band3Distance: 2.5, band3UpColor: '#be9de2', band3DownColor: '#8972e8' },
+      ivb: { minutes: '60', showLevels: false, showZone: false },
       effort: { mode: 'pressure', percentile: 92, bounds: 'poc', extendBars: 0 },
     },
     main: [
@@ -641,6 +642,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
       { name: 'VWAP', calcParams: [], visible: true, styles: null },
       { name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
       { name: 'CANDLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null },
+      { name: 'IVB', calcParams: [], visible: false, styles: null },
       { name: 'RANGE_EFFORT', calcParams: [], visible: false, styles: null },
       { name: 'BIG_TRADES', calcParams: [0], visible: false, styles: {
         bubbleMode: 'aggregate',
@@ -1073,9 +1075,15 @@ describe('WorkstationBackupService', () => {
     delete archive.data.preferences!.chartIndicators
     await target.import(archive)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicatorPreferences())
+    const legacyIvb = indicatorPreferences()
+    Object.assign(legacyIvb.orderFlow!.ivb!, { model: 'classic' })
+    archive.data.preferences!.chartIndicators = legacyIvb
+    await target.import(archive)
+    expect((await target.exportPreferences()).data.preferences!.chartIndicators).toEqual(indicatorPreferences())
     const legacyIndicators = indicatorPreferences()
-    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'RANGE_EFFORT'].includes(name))
+    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
+    delete legacyIndicators.orderFlow!.ivb
     delete legacyIndicators.orderFlow!.effort
     delete legacyIndicators.orderFlow!.vwap
     delete legacyIndicators.orderFlow!.bubbles!.maxRadius
@@ -1131,6 +1139,11 @@ describe('WorkstationBackupService', () => {
       await expect(target.import(archive)).rejects.toThrow(`orderFlow.${group}`)
       expect((await target.exportAll()).data).toEqual(before)
     }
+    for (const ivb of [null, [], { model: '' }, { model: 0 }, { minutes: '20' }, { minutes: 30 }, { showZone: null }, { showLevels: 0 }]) {
+      archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { ivb } } as unknown as ChartIndicatorPreferences
+      await expect(target.import(archive)).rejects.toThrow(/orderFlow.ivb/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
     for (const effort of [null, { mode: '' }, { percentile: 69 }, { bounds: null }, { extendBars: 1.5 }]) {
       archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { effort } } as ChartIndicatorPreferences
       await expect(target.import(archive)).rejects.toThrow(/orderFlow.effort/)
@@ -1173,7 +1186,7 @@ describe('WorkstationBackupService', () => {
     }
   })
 
-  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE', 'RANGE_EFFORT', 'MARKET_REGIME'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
+  it.each(['KC', 'TTM_SQUEEZE', 'TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C', 'PIVOTS', 'MARKET_SESSIONS', 'BIG_TRADES', 'VWAP', 'VISIBLE_VOLUME_PROFILE', 'RANGE_EFFORT', 'IVB', 'MARKET_REGIME'])('rejects illegal %s configuration before writing any preferences or market data', async name => {
     const storage = new MemoryPreferences()
     storage.setItem('marketData.binanceBaseUrl', 'https://original.test')
     const databaseName = `bad-indicator-${crypto.randomUUID()}`

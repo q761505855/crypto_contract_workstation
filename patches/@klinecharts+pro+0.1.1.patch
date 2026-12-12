@@ -156,7 +156,7 @@ index 6f78d0e..ecb3857 100644
      key: "singleLine",
      icon: t(),
      list: sl(e.locale),
-@@ -2813,10 +2876,56 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
+@@ -2813,10 +2876,57 @@ const L9 = /* @__PURE__ */ g('<li class="title"></li>'), $9 = /* @__PURE__ */ g(
      return d(n0, {
        class: "klinecharts-pro-indicator-modal-list",
        get children() {
@@ -172,6 +172,7 @@ index 6f78d0e..ecb3857 100644
 +            ["profile", "框选成交分布（Profile）", "", false],
 +            ["cvd", "累计成交量差（CVD）", "CVD", true],
 +            ["vwap", "VWAP", "VWAP", false],
++            ["ivb", "NQ 开盘突破（IVB）", "IVB", false],
 +            ["effort", "NQ 成交力度区", "RANGE_EFFORT", false],
 +            ["visibleProfile", "可见范围成交分布（Volume Profile）", "VISIBLE_VOLUME_PROFILE", false]
 +          ].map(([group, label, name, sub]) => {
@@ -850,7 +851,7 @@ index 6f78d0e..ecb3857 100644
      ...r
    }), (e == null ? void 0 : e.createIndicator({
      name: t,
-+    ...(["PIVOTS", "SUPERTREND", "TTM_SQUEEZE", "MARKET_SESSIONS", "BIG_TRADES", "FOOTPRINT", "CVD", "VWAP", "VISIBLE_VOLUME_PROFILE", "CANDLE_VOLUME_PROFILE", "RANGE_EFFORT"].includes(t) ? {} : {
++    ...(["PIVOTS", "SUPERTREND", "TTM_SQUEEZE", "MARKET_SESSIONS", "BIG_TRADES", "FOOTPRINT", "CVD", "VWAP", "VISIBLE_VOLUME_PROFILE", "CANDLE_VOLUME_PROFILE", "RANGE_EFFORT", "IVB"].includes(t) ? {} : {
      // @ts-expect-error
      createTooltipDataSource: ({
        indicator: a,
@@ -972,7 +973,7 @@ index 6f78d0e..ecb3857 100644
              break;
            }
            case "setting": {
-+            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", VWAP: "vwap", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile", RANGE_EFFORT: "effort" }[f.indicatorName];
++            const flowGroup = { FOOTPRINT: "footprint", CVD: "cvd", VWAP: "vwap", BIG_TRADES: "bubbles", VISIBLE_VOLUME_PROFILE: "visibleProfile", CANDLE_VOLUME_PROFILE: "candleProfile", RANGE_EFFORT: "effort", IVB: "ivb" }[f.indicatorName];
 +            if (e.onOrderFlowSettings && flowGroup) {
 +              e.onOrderFlowSettings(flowGroup);
 +              break;
