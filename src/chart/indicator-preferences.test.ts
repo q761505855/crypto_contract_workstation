@@ -83,6 +83,23 @@ describe('chart indicator preferences', () => {
     }
   })
 
+  it('preserves each candle summary switch when restoring older profile settings', () => {
+    const legacy = { ...preferences, orderFlow: { candleProfile: { showDelta: false } } }
+    const candleProfile = { showDelta: false, showDeltaPercent: false, showDeltaAmount: true, showTotalVolume: false }
+    const value = { ...legacy, orderFlow: { candleProfile } }
+    const storage = new MemoryStorage()
+    saveChartIndicatorPreferences(value, storage)
+    expect(loadChartIndicatorPreferences(storage)).toEqual(value)
+    expect(validateChartIndicatorPreferences(legacy, value)).toEqual(value)
+    for (const key of ['showDeltaPercent', 'showDeltaAmount', 'showTotalVolume'] as const) {
+      expect(orderFlowSettings('candleProfile', legacy.orderFlow)[key]).toBe(true)
+      for (const invalid of [null, 0, '', 'false']) {
+        expect(() => validateChartIndicatorPreferences({ ...legacy, orderFlow: { candleProfile: { [key]: invalid } } }))
+          .toThrow(`orderFlow.candleProfile.${key}`)
+      }
+    }
+  })
+
   it('persists independent visible Profile settings and preserves missing fields from legacy archives', () => {
     const legacy = { ...preferences, main: [{ name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: false, styles: null }],
       orderFlow: { profile: { rows: 35 } } }

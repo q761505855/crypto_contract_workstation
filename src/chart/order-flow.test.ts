@@ -316,6 +316,58 @@ describe('Bybit 成交指标', () => {
     expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(['成交量'])
   })
 
+  it('逐根汇总全部价位，按 Delta 方向着色，独立开关收拢顶部统计', () => {
+    const labels: { text: string; x: number; y: number; color: string }[] = []
+    const ctx = {
+      fillStyle: '', save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(),
+      setLineDash: vi.fn(), strokeText: vi.fn(),
+      fillText(text: string, x: number, y: number) { labels.push({ text, x, y, color: this.fillStyle }) },
+    }
+    const settings = orderFlowSettings('candleProfile', { candleProfile: {
+      showDelta: false, showPoc: false, showValueArea: false, width: 100,
+    } })
+    const profiles = new Map([
+      [100, { rows: [{ high: 1, buy: 900, sell: 500 }, { high: 2, buy: 50, sell: 250 }] }],
+      [200, { rows: [{ high: 3, buy: 6, sell: 10 }] }],
+      [300, { rows: [{ high: 4, buy: 0.1 + 0.2, sell: 0.3 }] }],
+      [400, { rows: [{ high: 4, buy: 0, sell: 0 }] }],
+    ])
+    const visibleRange = { from: 0, to: 4 }
+    const params = { ctx, bounding: { width: 400, height: 200 }, barSpace: { bar: 100 }, visibleRange,
+      kLineDataList: [...profiles.keys()].map(timestamp => ({ timestamp, high: 3 })),
+      xAxis: { convertToPixel: (index: number) => 90 + index * 100 },
+      yAxis: { convertToPixel: (price: number) => 150 - price * 20 },
+      indicator: { extendData: { profiles, settings } },
+    } as unknown as IndicatorDrawParams
+    drawCandleVolumeProfileLevels(params)
+    const green = '#49d4ae'
+    const red = '#ff827e'
+    const neutral = '#e7eef8'
+    expect(labels.map(({ text, color }) => [text, color])).toEqual([
+      ['12%', green], ['200', green], ['1.7K', neutral],
+      ['-25%', red], ['-4', red], ['16', neutral],
+      ['0%', neutral], ['0', neutral], ['0.6', neutral],
+    ])
+    expect(labels.slice(0, 3).every(({ x, y }) => x === 62 && y < 90)).toBe(true)
+    const [percent, amount, total] = labels
+    expect(percent.y).toBeLessThan(amount.y)
+    expect(amount.y).toBeLessThan(total.y)
+    visibleRange.to = 1
+    settings.showDeltaAmount = false
+    labels.length = 0
+    drawCandleVolumeProfileLevels(params)
+    expect(labels).toEqual([{ ...percent, y: amount.y }, total])
+    settings.showDeltaPercent = false
+    labels.length = 0
+    drawCandleVolumeProfileLevels(params)
+    expect(labels).toEqual([total])
+    settings.showTotalVolume = false
+    settings.showDeltaAmount = true
+    labels.length = 0
+    drawCandleVolumeProfileLevels(params)
+    expect(labels).toEqual([{ ...amount, y: total.y }])
+  })
+
   it('逐根分布沿用框选的柱条方向和配色，关闭文字仍显示价值区、VAH、POC 和 VAL', () => {
     const rects: { x: number; y: number; width: number; height: number; color: string }[] = []
     const lineLayers: string[] = []
@@ -328,7 +380,8 @@ describe('Bybit 成交指标', () => {
     }
     const settings = orderFlowSettings('candleProfile', {
       profile: { volumeColor: '#403322', valueAreaColor: '#ffbe52', askColor: '#609da9' },
-      candleProfile: { bidColor: '#ef8c89', showLabels: false, width: 100 },
+      candleProfile: { bidColor: '#ef8c89', showLabels: false, width: 100,
+        showDeltaPercent: false, showDeltaAmount: false, showTotalVolume: false },
     })
     const profiles = new Map([
       [100, { rows: [{ low: 1, high: 2, buy: 9, sell: 1 }, { low: 2, high: 3, buy: 0, sell: 2 }],

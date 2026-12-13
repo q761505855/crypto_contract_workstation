@@ -1,5 +1,5 @@
 import { registerIndicator, type Indicator, type IndicatorDrawParams, type IndicatorTooltipData, type VisibleRange } from 'klinecharts'
-import { paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
+import { CANDLE_PROFILE_LINE_HEIGHT, paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, volumeProfileTotals, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, ivbTitle, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
 import { calculateIvb, type IvbPoint } from './ivb'
@@ -329,11 +329,45 @@ function drawVwap({ ctx, indicator, visibleRange, xAxis, yAxis, barSpace }: Indi
   return true
 }
 
+const summaryAmount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 })
+const summaryPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumSignificantDigits: 2 })
+
+function paintCandleProfileSummary(ctx: CanvasRenderingContext2D, profile: VolumeProfile, settings: CandleProfileDisplay['settings'],
+  x: number, top: number, width: number, paneHeight: number) {
+  if (top < 0 || top >= paneHeight) return
+  const { delta, volume } = volumeProfileTotals(profile)
+  if (!(volume > 0)) return
+  const neutral = '#e7eef8'
+  const color = delta > 0 ? '#49d4ae' : delta < 0 ? '#ff827e' : neutral
+  const lines = []
+  if (settings.showDeltaPercent) lines.push({ text: summaryPercent.format(delta / volume), color })
+  if (settings.showDeltaAmount) lines.push({ text: summaryAmount.format(delta), color })
+  if (settings.showTotalVolume) lines.push({ text: summaryAmount.format(volume), color: neutral })
+
+  const lineHeight = width < 32 ? 12 : CANDLE_PROFILE_LINE_HEIGHT
+  let y = Math.max(2, top - 12 - lines.length * lineHeight)
+  ctx.save()
+  ctx.font = `600 ${lineHeight - 3}px system-ui`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.strokeStyle = '#101722d9'
+  ctx.lineWidth = 2
+  ctx.setLineDash([])
+  for (const line of lines) {
+    ctx.fillStyle = line.color
+    ctx.strokeText(line.text, x, y + lineHeight / 2, width)
+    ctx.fillText(line.text, x, y + lineHeight / 2, width)
+    y += lineHeight
+  }
+  ctx.restore()
+}
+
 function paintCandleVolumeProfile({ ctx, barSpace, bounding, indicator, kLineDataList, visibleRange, xAxis, yAxis }: IndicatorDrawParams, foreground: boolean): void {
   const display = indicator.extendData as CandleProfileDisplay | undefined
   if (!display?.profiles?.size) return
   const { profiles, settings, precision } = display
-  if (foreground && !settings.showPoc && !settings.showValueArea) return
+  const showSummary = settings.showDeltaPercent || settings.showDeltaAmount || settings.showTotalVolume
+  if (foreground && !settings.showPoc && !settings.showValueArea && !showSummary) return
   const type = volumeProfileDisplayType(settings.type, settings.showDelta)
   const split = type !== 'volume'
   const availableWidth = barSpace.bar / 2 - 6
@@ -356,8 +390,9 @@ function paintCandleVolumeProfile({ ctx, barSpace, bounding, indicator, kLineDat
     ctx.fillRect(x, top, size, height)
   }
   for (let index = Math.max(0, visibleRange.from); index < Math.min(visibleRange.to, kLineDataList.length); index++) {
-    const profile = profiles.get(kLineDataList[index].timestamp)
-    if (!profile) continue
+    const candle = kLineDataList[index]
+    const profile = profiles.get(candle.timestamp)
+    if (!profile?.rows.length) continue
     const candleX = xAxis.convertToPixel(index)
     const right = candleX - 6
     const axisX = right - barWidth
@@ -404,6 +439,11 @@ function paintCandleVolumeProfile({ ctx, barSpace, bounding, indicator, kLineDat
         ctx.fillStyle = color
         ctx.fillText(label, axisX + 2, lastLabel, labelWidth - 2)
       }
+    }
+    if (showSummary) {
+      const textWidth = Math.min(availableWidth, Math.max(36, width))
+      const top = Math.min(pixelAt(candle.high), pixelAt(profile.rows.at(-1)!.high))
+      paintCandleProfileSummary(ctx, profile, settings, right - textWidth / 2, top, textWidth, bounding.height)
     }
   }
   ctx.restore()

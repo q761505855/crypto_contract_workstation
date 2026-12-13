@@ -96,6 +96,20 @@ test('Databento builds and pins 40 and 80 Range from individual trades', async (
     const profiles = (indicator?.extendData as import('../src/chart/order-flow-indicators').CandleProfileDisplay | undefined)?.profiles
     return coreChart.getDataList().map(row => profiles?.get(row.timestamp)?.rows.reduce((sum, level) => sum + level.buy + level.sell, 0) ?? null)
   })).toEqual([5, 12, 24, 17])
+  const spaceAboveHigh = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    return (coreChart.convertToPixel({ value: 26030.75 }, { paneId: 'candle_pane' }) as { y: number }).y
+  })
+  await expect.poll(spaceAboveHigh).toBeGreaterThanOrEqual(57)
+  await host.getByText('指标', { exact: true }).click()
+  await page.getByRole('button', { name: 'K线成交量分布图设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'K线成交量分布图设置' })
+  for (const label of ['显示 Delta 百分比', '显示 Delta 数量', '显示总成交量']) {
+    await settings.getByLabel(label, { exact: true }).uncheck()
+  }
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(spaceAboveHigh).toBeLessThan(30)
 
   const eighty = page.getByRole('button', { name: '快捷周期 80 Range', exact: true })
   await eighty.click()

@@ -78,6 +78,7 @@ export type VolumeProfileBounds = Pick<VolumeProfileRow, 'low' | 'high'>
 export type VolumeProfilePrices = Pick<VolumeProfile, 'poc' | 'vah' | 'val'>
 export type VolumeProfileCalculation = { valueArea: number }
 export const VOLUME_PROFILE_ROW_SIZE_PERCENT = 0.001
+export const CANDLE_PROFILE_LINE_HEIGHT = 15
 
 export function volumeProfileDisplayType<T extends string>(type: T, showDelta: boolean): T | 'volume' {
   return !showDelta && (type === 'delta' || type === 'volumeDelta') ? 'volume' : type
@@ -87,6 +88,23 @@ export function volumeProfileDisplayType<T extends string>(type: T, showDelta: b
 function compareProfileVolume(a: number, b: number): number {
   const difference = a - b
   return Math.abs(difference) <= Math.max(a, b) * 1e-12 ? 0 : difference
+}
+
+// A profile is a snapshot. Reuse its totals across repaints until the next trade update.
+const profileTotals = new WeakMap<VolumeProfile, { delta: number; volume: number }>()
+
+export function volumeProfileTotals(profile: VolumeProfile) {
+  const cached = profileTotals.get(profile)
+  if (cached) return cached
+  let buy = 0
+  let sell = 0
+  for (const row of profile.rows) {
+    buy += row.buy
+    sell += row.sell
+  }
+  const totals = { delta: compareProfileVolume(buy, sell), volume: buy + sell }
+  profileTotals.set(profile, totals)
+  return totals
 }
 
 function volumeProfileRange(rows: readonly VolumeProfileRow[], valueArea: number) {

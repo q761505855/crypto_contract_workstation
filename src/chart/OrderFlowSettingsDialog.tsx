@@ -42,6 +42,7 @@ const sections = {
   ],
   candleProfile: [
     { title: '分布显示', open: true, fields: ['type', 'showDelta', 'width', 'columnWidth', 'showValues'] },
+    { title: '顶部统计', open: true, fields: ['showDeltaPercent', 'showDeltaAmount', 'showTotalVolume'] },
     ...profileSections,
   ],
   visibleProfile: [

@@ -6,7 +6,7 @@ import { DATABENTO_CHART_PRICE_PRECISION, DATABENTO_PRICE_PRECISION } from '../m
 import { chartCandleBounds, type RangeChartCandle } from '../market-data/chart-candle'
 import { isRangePeriod } from '../market-data/range-bars'
 import type { CombinedBybitSource, TradeRange } from '../market-data/bybit/combined-source'
-import { BIG_TRADES, DEFAULT_BIG_TRADE_NOTIONAL, VolumeProfileLevels, bigTradeMode, bigTradeThresholdUnits,
+import { BIG_TRADES, CANDLE_PROFILE_LINE_HEIGHT, DEFAULT_BIG_TRADE_NOTIONAL, VolumeProfileLevels, bigTradeMode, bigTradeThresholdUnits,
   volumeProfileBounds, volumeProfileCenter, type BigTradeMode, type VolumeProfile, type VolumeProfileBounds } from './order-flow'
 import { CANDLE_PANE, tradeBubbleOffset, tradeBubbleRadius, type BubbleDisplay, type ProfileDisplay } from './order-flow-renderers'
 import { selectVisibleTradeBubbles, type DisplayedTradeBubble } from './order-flow-bubbles'
@@ -25,6 +25,7 @@ const dataReady = 'onDataReady' as ActionType
 const visibleRangeChange = 'onVisibleRangeChange' as ActionType
 const volumeIndicators = new Set(['VOL', 'AVP', 'OBV', 'PVT', 'VR', 'EMV'])
 const profileDragPauseMs = 120
+export const DEFAULT_CANDLE_GAP = 0.08
 
 interface ProfileRequest {
   range: TradeRange
@@ -108,6 +109,7 @@ export class OrderFlowChart {
   private readonly bubbleWorkers = new BubbleWorkerResults(() => this.schedule())
   private previousBarSpace?: number
   private orderFlowBarSpace?: number
+  private candleTopGap = DEFAULT_CANDLE_GAP
   private reserveOrderFlowSpaceOnRight = false
   private cashOnly = false
 
@@ -714,6 +716,21 @@ export class OrderFlowChart {
     this.overrideIndicator.call(this.chart, { name: VWAP, extendData: display }, CANDLE_PANE)
   }
 
+  private syncCandleProfileGap(visible: boolean): void {
+    const { showDeltaPercent, showDeltaAmount, showTotalVolume } = this.candleProfileSettings
+    const lines = visible ? Number(showDeltaPercent) + Number(showDeltaAmount) + Number(showTotalVolume) : 0
+    const height = lines ? this.chart.getSize(CANDLE_PANE, DomPosition.Main)?.height : undefined
+    let top = DEFAULT_CANDLE_GAP
+    if (height) {
+      // The chart adds both gaps as fractions of the price range before scaling it to the pane.
+      const space = lines * CANDLE_PROFILE_LINE_HEIGHT + 16
+      top = Math.max(top, Math.min(0.8, space * (1 + DEFAULT_CANDLE_GAP) / Math.max(1, height - space)))
+    }
+    if (top === this.candleTopGap) return
+    this.candleTopGap = top
+    this.chart.setPaneOptions({ id: CANDLE_PANE, gap: { top, bottom: DEFAULT_CANDLE_GAP } })
+  }
+
   private syncOrderFlowSpacing(width: number | undefined, reserveRight: boolean): void {
     if (width === this.orderFlowBarSpace && reserveRight === this.reserveOrderFlowSpaceOnRight) return
     this.orderFlowBarSpace = width
@@ -949,6 +966,7 @@ export class OrderFlowChart {
     const vwap = this.mainIndicator(VWAP)?.visible
     const profileSpacing = Math.max(footprint ? this.footprintSettings.columnWidth : 0, candleProfile ? this.candleProfileSettings.columnWidth : 0)
     this.syncOrderFlowSpacing(this.supported && profileSpacing ? profileSpacing : undefined, this.supported && !!footprint && !candleProfile)
+    this.syncCandleProfileGap(this.supported && !!candleProfile)
     if (!indicator?.visible) this.bubbleWorkers.retain()
     if (!footprint) this.footprintWorkers.retain(new Set())
     if (!this.supported) {

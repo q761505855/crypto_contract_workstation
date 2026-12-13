@@ -38,7 +38,7 @@ import { BYBIT_DAY_MS, bybitDay } from '../market-data/bybit/trades'
 import { toChartCandle, type RangeChartCandle } from '../market-data/chart-candle'
 import { isRangePeriod } from '../market-data/range-bars'
 import type { GitHubContentsClient } from '../github-sync/github-client'
-import { OrderFlowChart } from './order-flow-chart'
+import { DEFAULT_CANDLE_GAP, OrderFlowChart } from './order-flow-chart'
 import { registerOrderFlow } from './order-flow-renderers'
 import { MARKET_SESSIONS, isMarketSessionTimeframe, marketSessionForecast, marketSessionReference, newYorkCashWindows } from './market-session-times'
 import { marketSessionStyles } from './market-session-styles'
@@ -208,7 +208,7 @@ const createProChart: ChartProFactory = (options) => {
   chart.getChart().setXAxisAfterCandle()
   chart.getChart().setPaneOptions({
     id: 'candle_pane',
-    gap: { top: 0.08, bottom: 0.08 },
+    gap: { top: DEFAULT_CANDLE_GAP, bottom: DEFAULT_CANDLE_GAP },
   })
   pivotHistoryReset.set(chart, resetPivotHistory)
   return chart

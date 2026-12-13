@@ -115,6 +115,7 @@ function backup(): BackupEnvelope {
           sizeByVolume: false, opacityByVolume: true, fixedRadius: 11, maxBubbles: 320 },
         profile: { type: 'bidAsk', rows: 26, valueArea: 82, showPoc: false, pocColor: '#ffcc7000', showDelta: false },
         candleProfile: { type: 'volumeDelta', showDelta: false, rows: 18, columnWidth: 140, width: 85,
+          showDeltaPercent: true, showDeltaAmount: false, showTotalVolume: false,
           showValues: true, showPoc: true, showValueArea: true, showLabels: false, valueArea: 76,
           volumeColor: '#12345600', valueAreaColor: '#abcded80', bidColor: '#ed1234', askColor: '#12ed34', pocColor: '#ffee88', levelColor: '#cabbde' },
         visibleProfile: { placement: 'left', offset: 0, width: 30, rows: 56, type: 'volumeDelta', showHeaders: false, showDelta: false,
@@ -1361,6 +1362,7 @@ describe('GitHubSyncService', () => {
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
     for (const [group, value] of [['profile', { showDelta: 0 }], ['visibleProfile', { showDelta: null }], ['candleProfile', { width: 101 }],
+      ['candleProfile', { showDeltaPercent: 0 }], ['candleProfile', { showDeltaAmount: null }], ['candleProfile', { showTotalVolume: 'false' }],
       ['ivb', null], ['ivb', { model: 'bad' }], ['ivb', { model: false }], ['ivb', { minutes: 30 }], ['ivb', { minutes: '1' }], ['ivb', { showZone: 0 }], ['ivb', { showLevels: null }],
       ['effort', null], ['effort', { mode: '' }], ['effort', { percentile: 100 }], ['effort', { bounds: null }], ['effort', { extendBars: -1 }]] as const) {
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { [group]: value } } })

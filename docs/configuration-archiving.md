@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、VWAP 的轨道计算和样式、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -81,6 +81,8 @@ VWAP 的轨道设置位于 `chartIndicators.orderFlow.vwap`，在指标关闭时
 可见范围 Profile 的独立显示参数以 `chartIndicators.orderFlow.visibleProfile` 保存。位置接受 `left` 或 `right`，偏移 0–40% 和宽度 5–50% 为整数。内容接受 `volumeDelta`、`volume` 或 `delta`。默认靠右、偏移 0%、宽度 26%、双列且显示标题。`showPoc`、`showValueArea` 和 `showLabels` 默认开启。`valueAreaColor`、`pocColor` 和 `levelColor` 分别保存价值区成交量、POC 线和 VAH／VAL 线的颜色。旧档缺字段时保留本机值，本机无值时使用默认值。显式偏移 0、`false` 和透明色原样恢复，空值和非法值在任何写入前拒绝。关闭指标后仍保留设置。本地、配置／完整 JSON 和 GitHub「应用配置」沿用现有流程。框选 Profile 的独立显示设置位于 `chartIndicators.orderFlow.profile`。
 
 K线成交量分布图以 `CANDLE_VOLUME_PROFILE` 保存在 `chartIndicators.main`，默认为关闭，仅允许在主图添加一次，使用空 `calcParams` 和 `styles: null`。独立显示设置保存在 `chartIndicators.orderFlow.candleProfile`，与框选分布共用内容、关键价位、各档数字和配色的校验。`width` 接受 5–100 的整数百分比，默认 95，按每根 K 线左侧的可用宽度计算。`columnWidth` 接受 48–240 的整数像素，默认 120。旧档有主图清单但没有该指标时按清单恢复。整个 `chartIndicators` 缺失时保留本地指标选择，缺少的设置字段保留本地值，本地无值时使用默认值。显式 `visible: false`、空指标列表和透明色原样恢复。每根 K 线的逐笔成交及分布计算结果属于运行状态。
+
+「顶部统计」在 `chartIndicators.orderFlow.candleProfile` 下用 `showDeltaPercent`、`showDeltaAmount` 和 `showTotalVolume` 分别保存 Delta 百分比、Delta 数量和总成交量的显隐。三项均为可选布尔值，默认开启，独立于各档的 `showDelta` 和 `showValues`。旧档缺少任一字段时保留本地对应值，本地无值时使用默认值。显式 `false` 原样恢复，空值或非布尔值在任何写入前拒绝。三个开关沿用 Schema 1，随本地、应用配置／完整 JSON 和 GitHub「应用配置」往返，参与差异比较、校验和及逐字段冲突处理。保存设置立即生效，自动恢复会重建图表，手动导入或拉取后按界面提示刷新。
 
 三种 Profile 共用 `chartIndicators.orderFlow.profile.valueArea`，接受 1–100 的整数百分比，默认 70。任一设置窗口修改价值区比例都会保存到该字段，并随本机、应用配置／完整 JSON 和 GitHub「应用配置」比较、上传和恢复。未保存共享比例时依次采用旧版逐根、可见范围的 `valueArea`，最后使用默认值。旧字段仍按原范围严格校验并原样往返。`rows` 仅用于兼容 Schema 1 中的历史档数，接受 4–200 的整数并原样往返。
 

@@ -313,6 +313,11 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await expectFixedProfilePrecision(candleProfileDialog)
   await expect(candleProfileDialog.getByLabel('显示 Delta', { exact: true })).toBeChecked()
   await candleProfileDialog.getByLabel('显示 Delta', { exact: true }).uncheck()
+  for (const label of ['显示 Delta 百分比', '显示 Delta 数量', '显示总成交量']) {
+    await expect(candleProfileDialog.getByLabel(label, { exact: true })).toBeChecked()
+  }
+  await candleProfileDialog.getByLabel('显示 Delta 数量').uncheck()
+  await candleProfileDialog.getByLabel('显示总成交量').uncheck()
   await candleProfileDialog.getByLabel('显示各档成交量').check()
   await section(candleProfileDialog, '关键价位').click()
   await expect(candleProfileDialog.getByLabel('显示价格线标签', { exact: true })).not.toBeChecked()
@@ -471,6 +476,9 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   const restoredCandleProfile = await settings(candleProfile)
   await expectFixedProfilePrecision(restoredCandleProfile)
   await expect(restoredCandleProfile.getByLabel('显示 Delta', { exact: true })).not.toBeChecked()
+  await expect(restoredCandleProfile.getByLabel('显示 Delta 百分比')).toBeChecked()
+  await expect(restoredCandleProfile.getByLabel('显示 Delta 数量')).not.toBeChecked()
+  await expect(restoredCandleProfile.getByLabel('显示总成交量')).not.toBeChecked()
   await section(restoredCandleProfile, '关键价位').click()
   await expect(restoredCandleProfile.getByLabel('价值区（%）', { exact: true })).toHaveValue('77')
   await section(restoredCandleProfile, '配色').click()
@@ -499,7 +507,8 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   Object.assign(orderFlow.vwap, { showBand3: false, bandMode: 'deviation', bandWidth: 3 })
   expect(orderFlow.profile).toMatchObject({ valueArea: 77, showPoc: false, showDelta: false })
   expect(orderFlow.profile).not.toHaveProperty('rowSizePercent')
-  expect(orderFlow.candleProfile).toMatchObject({ showPoc: false, showDelta: false, showValues: true })
+  expect(orderFlow.candleProfile).toMatchObject({ showPoc: false, showDelta: false, showValues: true,
+    showDeltaPercent: true, showDeltaAmount: false, showTotalVolume: false })
   expect(orderFlow.candleProfile).not.toHaveProperty('valueArea')
   expect(orderFlow.candleProfile.volumeColor).toMatch(/^#456789/)
   expect(orderFlow.candleProfile).not.toHaveProperty('valueAreaColor')
@@ -514,7 +523,8 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   orderFlow.profile.rowSizePercent = 0.025
   orderFlow.profile.valueArea = 74
   orderFlow.profile.valueAreaColor = '#be8b3c'
-  Object.assign(orderFlow.candleProfile, { rows: 36, showDelta: true, showValueArea: false, showPoc: true })
+  Object.assign(orderFlow.candleProfile, { rows: 36, showDelta: true, showValueArea: false, showPoc: true,
+    showDeltaPercent: false, showDeltaAmount: true, showTotalVolume: true })
   Object.assign(orderFlow.visibleProfile, { placement: 'right', offset: 0, type: 'volume', rows: 60,
     showPoc: true, valueArea: 84, valueAreaColor: '#135680' })
   orderFlow.footprint.plotType = 'volume'
@@ -566,6 +576,9 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   const importedCandleProfile = await settings(candleProfile)
   await expectFixedProfilePrecision(importedCandleProfile)
   await expect(importedCandleProfile.getByLabel('显示 Delta', { exact: true })).toBeChecked()
+  await expect(importedCandleProfile.getByLabel('显示 Delta 百分比')).not.toBeChecked()
+  await expect(importedCandleProfile.getByLabel('显示 Delta 数量')).toBeChecked()
+  await expect(importedCandleProfile.getByLabel('显示总成交量')).toBeChecked()
   await section(importedCandleProfile, '关键价位').click()
   await expect(importedCandleProfile.getByLabel('显示 POC', { exact: true })).toBeChecked()
   await expect(importedCandleProfile.getByLabel('显示 VAH / VAL', { exact: true })).not.toBeChecked()
@@ -595,7 +608,13 @@ test('IC 主图叠加 Bybit 成交量和气泡，按回放进度揭示成交', a
   const inspect = await installViewportProbe(page)
   await page.addInitScript(() => {
     const modes = new Set<GlobalCompositeOperation>()
-    Object.assign(window, { candleProfileLevelModes: modes })
+    const summaries = new Set<string>()
+    Object.assign(window, { candleProfileLevelModes: modes, candleProfileSummaries: summaries })
+    const fillText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args: Parameters<typeof fillText>) {
+      if (args[0].endsWith('%')) summaries.add(`${this.fillStyle} ${args[0]}`)
+      return Reflect.apply(fillText, this, args)
+    }
     const stroke = CanvasRenderingContext2D.prototype.stroke
     CanvasRenderingContext2D.prototype.stroke = function (...args: Parameters<typeof stroke>) {
       if (this.strokeStyle === '#37c7ef') modes.add(this.globalCompositeOperation)
@@ -731,6 +750,9 @@ test('IC 主图叠加 Bybit 成交量和气泡，按回放进度揭示成交', a
   await expect.poll(combined).toMatchObject({ volumeName: 'OKX / Bybit 成交量', volume: 40, points: [['first', 710, 1.1002]] })
   await expect.poll(combined).toMatchObject({ profileSell: 0, profileSettings: { placement: 'left', valueArea: 74 } })
   await expect.poll(perCandleProfiles).toEqual([{ poc: 1.1002, val: 1.1002, vah: 1.1002, buy: 40, sell: 0 }, null])
+  const summaries = () => page.evaluate(() => [...(window as unknown as { candleProfileSummaries: Set<string> }).candleProfileSummaries])
+  await expect.poll(summaries).toContain('#49d4ae 100%')
+  expect(await summaries()).not.toContain('#ff827e -100%')
   await expect.poll(() => page.evaluate(() =>
     Array.from((window as unknown as { candleProfileLevelModes: Set<GlobalCompositeOperation> }).candleProfileLevelModes),
   )).toEqual(['source-over'])
@@ -770,6 +792,7 @@ test('IC 主图叠加 Bybit 成交量和气泡，按回放进度揭示成交', a
     { poc: 1.1002, val: 1.1002, vah: 1.1002, buy: 40, sell: 0 },
     { poc: 1.1002, val: 1.1002, vah: 1.1002, buy: 0, sell: 50 },
   ])
+  await expect.poll(summaries).toContain('#ff827e -100%')
   await chart.getByText('指标', { exact: true }).click()
   await candleProfileToggle.click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })

@@ -619,6 +619,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         minContracts: 10, maxContracts: 80, minLots: 0.01, maxLots: 0, sizeByVolume: false, opacityByVolume: true, fixedRadius: 11, maxBubbles: 280 },
       profile: { rows: 16, valueArea: 85, showLabels: false, showDelta: false },
       candleProfile: { type: 'volumeDelta', rows: 22, width: 85, columnWidth: 100, valueArea: 80,
+        showDeltaPercent: false, showDeltaAmount: true, showTotalVolume: false,
         showDelta: false, showPoc: false, showLabels: false, showValueArea: true, showValues: true, volumeColor: '#aabbcc00' },
       visibleProfile: { placement: 'left', offset: 0, width: 18, rows: 52, type: 'delta', showHeaders: false, showDelta: false,
         showPoc: true, showValueArea: false, valueArea: 86, showLabels: false, pocColor: '#ff8321', levelColor: '#abcdef',
@@ -1130,6 +1131,11 @@ describe('WorkstationBackupService', () => {
       { showLabels: 0 }, { showValueArea: null }, { valueArea: 0 }, { pocColor: null }, { valueAreaColor: 'invalid' }]) {
       archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { visibleProfile } } as unknown as ChartIndicatorPreferences
       await expect(target.import(archive)).rejects.toThrow(/orderFlow.visibleProfile/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
+    for (const candleProfile of [{ showDeltaPercent: null }, { showDeltaAmount: 'true' }, { showTotalVolume: 0 }]) {
+      archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { candleProfile } } as unknown as ChartIndicatorPreferences
+      await expect(target.import(archive)).rejects.toThrow(/orderFlow.candleProfile/)
       expect((await target.exportAll()).data).toEqual(before)
     }
     for (const [group, value] of Object.entries({
