@@ -14,11 +14,11 @@ import { OrderFlowBars, sliceRangeTradeBar, tradeBubblePrice, type TradeBar } fr
 import { ReplayOrderFlow } from './order-flow-replay'
 import type { DrawingPoint } from './drawings'
 import { drawingIndexAt } from './drawing-coordinates'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
-import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, tradeDay, visibleVolumeProfile, type FootprintRow } from './order-flow-metrics'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
+import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, tradeDay, visibleVolumeProfile, volumeDelta, type FootprintRow } from './order-flow-metrics'
 import { BubbleWorkerResults, CandleWorkerResults, orderFlowWorkers, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
 import { runOrderFlowTask, type TradeColumns } from './order-flow-worker-tasks'
-import type { CandleProfileDisplay, CvdDisplay, FootprintDisplay, VisibleProfileDisplay, VwapDisplay } from './order-flow-indicators'
+import type { CandleProfileDisplay, CvdDisplay, FootprintDisplay, VisibleProfileDisplay, VolumeDeltaDisplay, VwapDisplay } from './order-flow-indicators'
 import { cashTradeEnd, cashTradeRanges, displayCandles, isCashChart, readCashTradeBar } from './new-york-cash'
 
 const dataReady = 'onDataReady' as ActionType
@@ -258,6 +258,7 @@ export class OrderFlowChart {
         this.showVolume()
         this.showFootprint()
         this.showCvd()
+        this.showVolumeDelta()
         this.showCandleProfile()
         this.showVisibleProfile()
         this.showVwap()
@@ -637,11 +638,11 @@ export class OrderFlowChart {
     return this.mainIndicator(FOOTPRINT)
   }
 
-  private cvd(): [string, Indicator] | undefined {
+  private flowSubIndicator(name: string): [string, Indicator] | undefined {
     const panes = this.chart.getIndicatorByPaneId()
     if (!(panes instanceof Map)) return
     for (const [pane, indicators] of panes) {
-      const indicator = (indicators as Map<string, Indicator>).get(CVD)
+      const indicator = (indicators as Map<string, Indicator>).get(name)
       if (indicator) return [pane, indicator]
     }
   }
@@ -657,8 +658,18 @@ export class OrderFlowChart {
     this.overrideIndicator.call(this.chart, { name: FOOTPRINT, extendData: display }, CANDLE_PANE)
   }
 
+  private showVolumeDelta(values?: VolumeDeltaDisplay['values'], message?: string): void {
+    const item = this.flowSubIndicator(VOLUME_DELTA)
+    if (!item?.[1].visible) return
+    const [pane, indicator] = item
+    const previous = indicator.extendData as VolumeDeltaDisplay | undefined
+    if (previous?.message === message && sameValues(previous?.values, values)) return
+    const display: VolumeDeltaDisplay = { values, message }
+    this.overrideIndicator.call(this.chart, { name: VOLUME_DELTA, extendData: display }, pane)
+  }
+
   private showCvd(values?: CvdDisplay['values'], message?: string): void {
-    const item = this.cvd()
+    const item = this.flowSubIndicator(CVD)
     if (!item?.[1].visible) return
     const [pane, indicator] = item
     const previous = indicator.extendData as CvdDisplay | undefined
@@ -841,6 +852,7 @@ export class OrderFlowChart {
     const cursor = this.feed.tradeCursorUs
     const bars = new Map<number, TradeBar>()
     const volumes = new Map<number, number>()
+    const deltas = allTrades && this.flowSubIndicator(VOLUME_DELTA)?.[1].visible ? new Map<number, number>() : undefined
     const footprints = new Map<number, FootprintRow[]>()
     const candleProfiles = new Map<number, VolumeProfile>()
     const footprintEnabled = this.footprint()?.visible
@@ -866,6 +878,10 @@ export class OrderFlowChart {
       bars.set(timestamp, bar)
       if (bar.firstPrice !== undefined) volumes.set(timestamp, candle.range ? candle.volume ?? bar.volume : bar.volume)
       partial ||= !bar.complete
+      if (deltas) {
+        const delta = volumeDelta(bar)
+        if (delta !== undefined) deltas.set(timestamp, delta)
+      }
       if (candleProfileEnabled && bar.firstPrice !== undefined) {
         const levels = tradeBarProfileLevels(bar, open, projected)
         let cached = this.candleProfiles.get(levels)
@@ -913,6 +929,7 @@ export class OrderFlowChart {
         : unit === 'lots' && projected && !contractValue ? 'ETF 代理成交无法换算为当前品种手数' : undefined
     this.showBubbles({ bars: unit === 'notional' || allTrades ? bars : undefined, timeframe, mode,
       updating: this.updating, projectToCandle: projected, contractValue, lotSize, message: unitMessage ?? status, settings: this.bubbleSettings })
+    if (deltas) this.showVolumeDelta(deltas, status)
     if (footprintEnabled) this.showFootprint(footprints, status ?? (footprintPending ? '正在计算足迹…' : undefined))
     if (candleProfileEnabled) {
       this.showCandleProfile(candleProfiles, status ?? (candleProfiles.size ? undefined : '可见 K 线暂无成交'))
@@ -933,7 +950,7 @@ export class OrderFlowChart {
         this.cashOnly, isRangePeriod(timeframe) ? readCurrent : undefined)
       this.showVwap(values, message ?? (this.updating ? '正在计算逐笔成交…' : incompleteVwap ? missingHistory : undefined))
     }
-    if (this.cvd()?.[1].visible) {
+    if (this.flowSubIndicator(CVD)?.[1].visible) {
       const until = (timestamp: number) => Math.min(cursor, nextOpenTime(timestamp, timeframe) * 1000)
       const dayOf = this.cvdDay(timeframe, cursor)
       let missingPrefix = false
@@ -961,7 +978,8 @@ export class OrderFlowChart {
     const indicator = this.bubbleIndicator()
     const footprint = this.footprint()?.visible
     const candleProfile = this.mainIndicator(CANDLE_VOLUME_PROFILE)?.visible
-    const cvd = this.cvd()?.[1].visible
+    const cvd = this.flowSubIndicator(CVD)?.[1].visible
+    const delta = this.flowSubIndicator(VOLUME_DELTA)?.[1].visible
     const profile = this.mainIndicator(VISIBLE_VOLUME_PROFILE)?.visible
     const vwap = this.mainIndicator(VWAP)?.visible
     const profileSpacing = Math.max(footprint ? this.footprintSettings.columnWidth : 0, candleProfile ? this.candleProfileSettings.columnWidth : 0)
@@ -974,6 +992,7 @@ export class OrderFlowChart {
       if (indicator?.visible) this.showBubbles({ message: '此品种暂无成交量' })
       this.showFootprint(undefined, unavailable)
       this.showCvd(undefined, unavailable)
+      this.showVolumeDelta(undefined, unavailable)
       this.showCandleProfile(undefined, unavailable)
       this.showVisibleProfile(undefined, unavailable)
       this.showVwap(undefined, unavailable)
@@ -987,18 +1006,19 @@ export class OrderFlowChart {
       this.showBubbles({})
       this.showFootprint()
       this.showCvd()
+      this.showVolumeDelta()
       this.showVolume()
       this.showCandleProfile()
       this.showVisibleProfile()
       this.showVwap()
       return
     }
-    if (!indicator?.visible && !showVolume && !footprint && !cvd && !profile && !candleProfile && !vwap) return
+    if (!indicator?.visible && !showVolume && !footprint && !cvd && !delta && !profile && !candleProfile && !vwap) return
     const timeframe = this.timeframe()
     const mode = bigTradeMode(indicator?.styles)
     const minimum = Number(indicator?.calcParams[0] ?? DEFAULT_BIG_TRADE_NOTIONAL)
     const quantityThreshold = indicator?.visible && this.bubbleSettings.thresholdUnit !== 'notional'
-    const sampleMinimum = mode === 'aggregate' || footprint || cvd || profile || candleProfile || vwap || quantityThreshold ? 0 : minimum
+    const sampleMinimum = mode === 'aggregate' || footprint || cvd || delta || profile || candleProfile || vwap || quantityThreshold ? 0 : minimum
     const source = this.feed.archiveCacheKey
     const key = JSON.stringify([source, sampleMinimum])
     const replaying = this.feed.replaying && !this.feed.localArchive

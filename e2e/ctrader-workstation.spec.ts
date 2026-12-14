@@ -1137,7 +1137,9 @@ test('restores chart and replay settings from GitHub on startup and while the wo
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
         riskReward, pinnedPeriods, replayTradingDefaults, tradeMarkerStyle,
-        chartIndicators: { schemaVersion: 1, main: [{ name: 'VWAP', calcParams: [], visible: true, styles: null }], sub: [], orderFlow: { vwap, candleProfile } },
+        chartIndicators: { schemaVersion: 1, main: [{ name: 'VWAP', calcParams: [], visible: true, styles: null }],
+          sub: [{ height: 110, indicators: [{ name: 'VOLUME_DELTA', calcParams: [], visible: true, styles: null }] }],
+          orderFlow: { vwap, candleProfile } },
       }))],
       ['config/favorites.json', Buffer.from(JSON.stringify({ schemaVersion: 1, favoriteSymbols: [] }))],
     ])
@@ -1191,6 +1193,7 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   }
   const verifyIndicators = async (mode: string, width: string, secondBand: RegExp, showPercent: boolean) => {
     await page.getByText('指标', { exact: true }).click()
+    await expect(page.getByRole('button', { name: '成交量 Delta', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'VWAP设置', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'VWAP设置' })
     await expect(dialog.getByLabel('轨道计算方式')).toHaveValue(mode)

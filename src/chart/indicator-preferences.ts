@@ -7,7 +7,7 @@ import { validateRsiLevels } from './rsi'
 import { writePreference } from '../storage/preference-events'
 import { ctraderStorage } from '../storage/ctrader-storage'
 import { BIG_TRADES, bigTradeMinimum, validateBigTradeStyles } from './order-flow'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, validateOrderFlowPreferences, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, validateOrderFlowPreferences, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
 
 const retiredMarketRegime = 'MARKET_REGIME'
 const fixedMainIndicators = [VWAP, VISIBLE_VOLUME_PROFILE, CANDLE_VOLUME_PROFILE, IVB, RANGE_EFFORT, retiredMarketRegime]
@@ -89,7 +89,7 @@ function indicator(
   }
   let calcParams = item.calcParams
   const fixedMainIndicator = fixedMainIndicators.includes(item.name)
-  if ((item.name === FOOTPRINT || item.name === CVD || fixedMainIndicator) && calcParams.length !== 0) {
+  if ((item.name === FOOTPRINT || item.name === CVD || item.name === VOLUME_DELTA || fixedMainIndicator) && calcParams.length !== 0) {
     throw new Error(`${field}.calcParams 必须为空数组`)
   }
   if (item.name === MARKET_SESSIONS) calcParams = normalizeMarketSessionParams(calcParams)
@@ -125,7 +125,7 @@ function indicator(
     throw new Error(`${field}.visible 必须是布尔值`)
   }
   let validatedStyles = jsonValue(item.styles ?? null, `${field}.styles`)
-  if (fixedMainIndicator && validatedStyles !== null) {
+  if ((fixedMainIndicator || item.name === VOLUME_DELTA) && validatedStyles !== null) {
     if (Object.keys(record(validatedStyles, `${field}.styles`)).length) throw new Error(`${field}.styles 必须为空`)
     validatedStyles = null
   }
@@ -225,6 +225,10 @@ export function validateChartIndicatorPreferences(
   })
   if (main.some(setting => setting.name === CVD) || sub.some(pane => pane.indicators.some(setting => setting.name === FOOTPRINT))) {
     throw new Error('足迹图须在主图，CVD 须在副图')
+  }
+  const deltaPanes = sub.filter(pane => pane.indicators.some(setting => setting.name === VOLUME_DELTA))
+  if (main.some(setting => setting.name === VOLUME_DELTA) || deltaPanes.length > 1 || deltaPanes.some(pane => pane.indicators.length !== 1)) {
+    throw new Error('成交量 Delta 只能添加一次，且须使用独立副图')
   }
   for (const name of fixedMainIndicators) {
     if (sub.some(pane => pane.indicators.some(setting => setting.name === name)) || main.filter(setting => setting.name === name).length > 1) {

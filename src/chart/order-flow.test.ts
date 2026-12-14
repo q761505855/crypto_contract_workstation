@@ -7,9 +7,9 @@ import { AccumulatedHour, displayedTradeBubbles, includeHour, type TradeBar } fr
 import { drawTradeBubbleLabel, drawVolumeProfile, tradeBubbleOpacity, tradeBubbleRadius } from './order-flow-renderers'
 import { filteredTradeBubbles, selectVisibleTradeBubbles } from './order-flow-bubbles'
 import type { BybitTrade } from '../market-data/bybit/trades'
-import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, visibleVolumeProfile } from './order-flow-metrics'
+import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, visibleVolumeProfile, volumeDelta } from './order-flow-metrics'
 import { orderFlowSettings, validateOrderFlowPreferences } from './order-flow-preferences'
-import { drawCandleVolumeProfile, drawCandleVolumeProfileLevels, drawFootprint, drawFootprintText, drawVisibleVolumeProfile } from './order-flow-indicators'
+import { drawCandleVolumeProfile, drawCandleVolumeProfileLevels, drawFootprint, drawFootprintText, drawVisibleVolumeProfile, volumeDeltaDiverges } from './order-flow-indicators'
 
 const trade = (price: number, size: number, side: BybitTrade['side']): BybitTrade =>
   ({ price, size, side, timeUs: 1000, id: 'fixture' })
@@ -489,6 +489,29 @@ describe('Bybit 成交指标', () => {
     const later: TradeBar = { cursor: 5000, volume: 0, pointRanges: [], complete: true }
     includeHour(later, samples, 0, 0, later.cursor)
     expect(calculateFootprint(later, { ...settings, input: 'count' }, 0, prices).find(row => row.poc)?.low).toBe(100.5)
+  })
+
+  it('仅在阳线负 Delta 或阴线正 Delta 时标记背离', () => {
+    expect(volumeDeltaDiverges(100, 101, -2)).toBe(true)
+    expect(volumeDeltaDiverges(100, 99, 2)).toBe(true)
+    expect(volumeDeltaDiverges(100, 101, 2)).toBe(false)
+    expect(volumeDeltaDiverges(100, 99, -2)).toBe(false)
+    expect(volumeDeltaDiverges(100, 100, 2)).toBe(false)
+    expect(volumeDeltaDiverges(100, 100, -2)).toBe(false)
+    expect(volumeDeltaDiverges(100, 101, 0)).toBe(false)
+    expect(volumeDeltaDiverges(100, 99, undefined)).toBe(false)
+  })
+
+  it('成交量 Delta 每根从零计算，回放只取已揭示成交，缺口和买卖平衡分开处理', () => {
+    const points = [trade(102, 0.1, 'buy'), trade(101, 0.2, 'buy'), trade(100, 0.3, 'sell')].map(trade => ({ trade }))
+    const bar = (from: number, until: number): TradeBar => ({
+      cursor: 2000, volume: 0.6, pointRanges: [{ points, from, until }], complete: true,
+    })
+    expect(volumeDelta(bar(0, 1))).toBe(0.1)
+    expect(volumeDelta(bar(0, 3))).toBe(0)
+    expect(volumeDelta(bar(2, 3))).toBe(-0.3)
+    expect(volumeDelta(bar(0, 2))).toBeCloseTo(0.3)
+    expect(volumeDelta({ ...bar(0, 2), complete: false })).toBeUndefined()
   })
 
   it('CVD 在 UTC 跨日和缺口按设置重新累计', () => {

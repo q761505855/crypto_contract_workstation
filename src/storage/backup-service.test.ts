@@ -681,6 +681,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
           { name: 'TTM_WAVE_C', calcParams: [5, 144, 233], visible: true, styles: null },
         ],
       },
+      { height: 145, indicators: [{ name: 'VOLUME_DELTA', calcParams: [], visible: false, styles: null }] },
     ],
   }
 }
@@ -1131,6 +1132,9 @@ describe('WorkstationBackupService', () => {
     ]
     const before = (await target.exportAll()).data
     archive.data.preferences!.binanceRestBaseUrl = 'https://changed.test'
+    archive.data.preferences!.chartIndicators = { ...invalid, sub: [...invalid.sub, ...invalid.sub] }
+    await expect(target.import(archive)).rejects.toThrow(/成交量 Delta/)
+    expect((await target.exportAll()).data).toEqual(before)
     for (const rowSizePercent of [null, '', '0.01', 0, -0.01, 0.0000001, 101]) {
       archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { profile: { rowSizePercent } } } as ChartIndicatorPreferences
       await expect(target.import(archive)).rejects.toThrow(/orderFlow.profile.rowSizePercent/)

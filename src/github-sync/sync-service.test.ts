@@ -156,6 +156,7 @@ function backup(): BackupEnvelope {
       { height: 180, indicators: [{ name: 'TTM_WAVE_A', calcParams: [5, 21, 34], visible: false, styles: { bars: [{ noChangeColor: '#123456', positiveColor: '#12ab34', negativeColor: '#ed1234', borderSize: 0 }, { positiveColor: '#34ab56', negativeColor: '#ed5678' }] } }] },
       { height: 190, indicators: [{ name: 'TTM_WAVE_B', calcParams: [5, 55, 89], visible: true, styles: null }] },
       { height: 200, indicators: [{ name: 'TTM_WAVE_C', calcParams: [5, 144, 233], visible: true, styles: null }] },
+      { height: 145, indicators: [{ name: 'VOLUME_DELTA', calcParams: [], visible: false, styles: null }] },
       { height: 140, indicators: [{ name: 'CVD', calcParams: [], visible: true, styles: null }] },
       { height: 190, indicators: [{ name: 'RSI', calcParams: [6, 12, 24], visible: false, styles: { rsiLevels: { oversold: 0, overbought: 100 }, rsiLines: [{ color: '#26a69a00', size: 0 }, { color: '#76808f80' }, { color: '#ef5350' }] } }] }],
     },
@@ -1185,7 +1186,15 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(changedVisibility)
 
-    const profileChanged = structuredClone(changedVisibility)
+    const deltaVisible = structuredClone(changedVisibility)
+    deltaVisible.sub.find(pane => pane.indicators[0].name === 'VOLUME_DELTA')!.indicators[0].visible = true
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(deltaVisible))
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(deltaVisible)
+
+    const profileChanged = structuredClone(deltaVisible)
     Object.assign(profileChanged.orderFlow!.visibleProfile!, { width: 19, type: 'delta', showHeaders: true })
     sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(profileChanged))
     await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
@@ -1306,6 +1315,11 @@ describe('GitHubSyncService', () => {
     await rewrite(remotePreferences)
     targetStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicators))
     await target.pull(client(remote))
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicators)
+    const invalidDelta = structuredClone(indicators)
+    invalidDelta.sub.find(pane => pane.indicators[0].name === 'VOLUME_DELTA')!.indicators[0].calcParams = [1]
+    await rewrite({ ...remotePreferences, chartIndicators: invalidDelta })
+    await expect(target.pull(client(remote))).rejects.toThrow(/calcParams/)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicators)
     const legacyIvb = structuredClone(indicators)
     delete legacyIvb.orderFlow!.ivb!.rule

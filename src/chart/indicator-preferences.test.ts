@@ -47,6 +47,23 @@ const preferences = {
 }
 
 describe('chart indicator preferences', () => {
+  it('persists a single independent volume delta pane and rejects unsupported settings', () => {
+    const storage = new MemoryStorage()
+    const delta = { name: 'VOLUME_DELTA', calcParams: [], visible: false, styles: null }
+    const pane = { height: 140, indicators: [delta] }
+    const saved = { ...preferences, sub: [...preferences.sub, pane] }
+    saveChartIndicatorPreferences(saved, storage)
+    expect(loadChartIndicatorPreferences(storage)).toEqual(saved)
+    expect(validateChartIndicatorPreferences(preferences, saved)).toEqual(preferences)
+    expect(validateChartIndicatorPreferences({ ...saved, sub: [] }, saved).sub).toEqual([])
+    for (const invalid of [
+      { ...preferences, main: [delta] }, { ...saved, sub: [pane, pane] },
+      { ...saved, sub: [{ indicators: [delta, ...preferences.sub[0].indicators] }] },
+      ...[{ visible: null }, { calcParams: [0] }, { calcParams: null }, { styles: { color: '#fff' } }]
+        .map(fields => ({ ...saved, sub: [{ indicators: [{ ...delta, ...fields }] }] })),
+    ]) expect(() => validateChartIndicatorPreferences(invalid)).toThrow()
+  })
+
   it('drops the retired market regime from reads and writes after validating its legacy entry', () => {
     const regime = { name: 'MARKET_REGIME', calcParams: [], visible: false, styles: null }
     const configured = { ...preferences, main: [...preferences.main, regime] }

@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、成交量 Delta、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -71,6 +71,8 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 「阳线颜色」和「阴线颜色」分别使用可选字段 `candleUpColor` 和 `candleDownColor`，默认是 `#2dc08e` 和 `#f92855`。颜色选择器使用带可选 Alpha 的十六进制，透明度范围为 0–100%，颜色立即应用到对应 K 线的实体、边框和影线。两项分别参与差异比较与冲突处理，随本地、应用配置／完整 JSON 和 GitHub「应用配置」往返，继续使用 Schema 1。旧档缺少任一字段时保留本机对应颜色，本机缺失或损坏时使用默认值。显式不透明色和全透明色原样恢复，空值、空字符串和非法颜色在任何写入前拒绝。自动恢复或手动应用后主图更新颜色，手动恢复仍按界面提示刷新以应用全部设置。
 
 订单流的足迹图和大单气泡选择保存在 `chartIndicators.main`，CVD 选择保存在 `chartIndicators.sub`。足迹图与 CVD 使用显式空 `calcParams`。新增的足迹图、气泡样式、Profile 和 CVD 参数保存在可选的 `chartIndicators.orderFlow` 中。大单气泡启用时，模式、最低成交额和买卖颜色保存在既有主图指标字段。关闭时移入 `orderFlow.bubbles`，重新开启会应用已保存的值。因为显示半径、成交额上下限成对校验，自动同步以足迹图和大单气泡的各自设置组为单位检测并处理并发冲突。Profile 选区保存在既有绘图存档中，设置属于应用配置。
+
+「成交量 Delta」默认关闭，以 `VOLUME_DELTA` 保存在 `chartIndicators.sub` 的独立副图中。选择、显隐和副图高度随本地、应用配置／完整 JSON 及 GitHub「应用配置」往返，沿用 Schema 1 和已有比较、校验和及冲突处理。参数为 `calcParams: []`，样式为 `styles: null`，零轴居中、正绿负红。整个 `chartIndicators` 缺失时保留本机设置，旧指标清单中没有该项就不启用，空副图列表和 `visible: false` 原样恢复。主图条目、重复添加、混用副图和非法参数在写入前拒绝。自动恢复会重建图表，手动恢复后按提示刷新。逐根 Delta 根据已揭示的逐笔成交计算，计算结果不存档。
 
 CVD 的显示样式保存在 `chartIndicators.orderFlow.cvd.plot`，接受 `candlestick`、`line`、`histogram`。旧档缺字段时保留本机样式，本机缺省使用蜡烛图。显式折线或柱形按存档恢复，`showZero: false` 原样保留。空值、空字符串和未知样式在写入前拒绝。样式随本机、应用配置／完整 JSON 和 GitHub「应用配置」往返，沿用现有校验和冲突处理。自动恢复会重建图表，手动恢复按提示刷新。CVD 蜡烛由已加载且已揭示的逐笔成交重算。
 

@@ -279,6 +279,7 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   const candleProfile = 'K线成交量分布图'
   const vwap = 'VWAP'
   const cvd = '累计成交量差（CVD）'
+  const delta = list.getByRole('button', { name: '成交量 Delta', exact: true })
   const bubbles = '大单气泡（Big Trades）'
   const open = () => chart.getByText('指标', { exact: true }).click()
   const close = () => page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
@@ -369,6 +370,8 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await footprintDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(list.getByRole('button', { name: footprint, exact: true })).toHaveAttribute('aria-pressed', 'false')
   await list.getByRole('button', { name: footprint, exact: true }).click()
+  await expect(delta).toHaveAttribute('aria-pressed', 'false')
+  await delta.click()
   await list.getByRole('button', { name: cvd, exact: true }).click()
   const viewportProfile = await settings(visibleProfile)
   await expectFixedProfilePrecision(viewportProfile)
@@ -455,6 +458,7 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await open()
   await expect(list.getByRole('button', { name: footprint, exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(list.getByRole('button', { name: cvd, exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(delta).toHaveAttribute('aria-pressed', 'true')
   const restored = await settings(footprint)
   await section(restored, '配色').click()
   await expect(restored.getByLabel('失衡色', { exact: true })).toHaveValue('#345678')
@@ -500,6 +504,9 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
     { name: 'VISIBLE_VOLUME_PROFILE', calcParams: [], visible: true, styles: null },
     { name: 'CANDLE_VOLUME_PROFILE', calcParams: [], visible: true, styles: null },
   ]))
+  expect(archive.data.preferences.chartIndicators.sub).toContainEqual(expect.objectContaining({
+    indicators: [{ name: 'VOLUME_DELTA', visible: true, styles: null, calcParams: [] }],
+  }))
   archive.data.preferences.chartIndicators.main = main.filter(({ name }) => name !== 'VWAP')
   const orderFlow = archive.data.preferences.chartIndicators.orderFlow
   expect(orderFlow.vwap).toMatchObject({ bandMode: 'percentage', bandStyle: 'dotted',
@@ -538,6 +545,7 @@ test('订单流分组和设置可独立使用并随配置恢复', async ({ page 
   await open()
   await expect(list.getByRole('button', { name: vwap, exact: true })).toHaveAttribute('aria-pressed', 'false')
   await expect(list.getByRole('button', { name: visibleProfile, exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(delta).toHaveAttribute('aria-pressed', 'true')
   const restoredVwap = await settings(vwap)
   await expect(restoredVwap.getByLabel('轨道计算方式')).toHaveValue('deviation')
   await expect(restoredVwap.getByLabel('轨道线宽')).toHaveValue('3')

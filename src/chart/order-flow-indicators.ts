@@ -1,12 +1,14 @@
 import { registerIndicator, type Indicator, type IndicatorDrawParams, type IndicatorTooltipData, type VisibleRange } from 'klinecharts'
 import { CANDLE_PROFILE_LINE_HEIGHT, paintVolumeProfileRows, volumeProfileBarColor, volumeProfileDisplayType, volumeProfilePriceLines, volumeProfileTotals, type VolumeProfile, type VolumeProfilePrices, type VolumeProfileRow } from './order-flow'
 import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
-import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VWAP, orderFlowSettings, ivbTitle, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
+import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, orderFlowSettings, ivbTitle, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
 import { calculateIvb, type IvbPoint } from './ivb'
 import { drawIvb, ivbSettings, ivbTooltip } from './ivb-display'
 import { calculateRangeEffort, type EffortZone } from './range-effort'
 
 export const footprintTitle = '足迹图（Footprint）'
+const volumeDeltaTitle = '成交量 Delta'
+const divergenceColor = '#ffd54a'
 export const cvdTitle = '累计成交量差（CVD）'
 export const visibleProfileTitle = '可见范围成交分布（Volume Profile）'
 export const candleProfileTitle = 'K线成交量分布图'
@@ -95,6 +97,17 @@ export interface FootprintDisplay {
   settings: ReturnType<typeof orderFlowSettings<'footprint'>>
   message?: string
   shareCandleSpace?: boolean
+}
+
+export interface VolumeDeltaDisplay {
+  values?: ReadonlyMap<number, number>
+  message?: string
+}
+
+interface VolumeDeltaPoint { delta?: number; mirror: number; divergent: boolean }
+
+export function volumeDeltaDiverges(open: number, close: number, delta: number | undefined): boolean {
+  return delta !== undefined && ((close > open && delta < 0) || (close < open && delta > 0))
 }
 
 export interface CvdDisplay {
@@ -243,6 +256,31 @@ export function drawFootprint(params: IndicatorDrawParams): boolean {
 
 export function drawFootprintText(params: IndicatorDrawParams): void {
   paintFootprint(params, true)
+}
+
+function drawVolumeDelta({ ctx, barSpace, indicator, visibleRange, xAxis, yAxis, bounding }: IndicatorDrawParams<VolumeDeltaPoint>): boolean {
+  const zero = yAxis.convertToPixel(0)
+  const width = Math.max(1, barSpace.gapBar)
+  ctx.save()
+  ctx.fillStyle = '#8894a7'
+  ctx.fillRect(0, zero, bounding.width, 1)
+  for (let index = visibleRange.from; index < visibleRange.to; index++) {
+    const { delta, divergent } = indicator.result[index] ?? {}
+    if (delta === undefined || delta === 0) continue
+    const x = xAxis.convertToPixel(index)
+    const direction = delta > 0 ? -1 : 1
+    const height = Math.max(1, Math.abs(yAxis.convertToPixel(delta) - zero))
+    if (divergent) {
+      // Leave the signed bar intact and extend the gold edge at its tip for narrow columns.
+      const highlightWidth = Math.min(barSpace.bar, width + 2)
+      ctx.fillStyle = divergenceColor
+      ctx.fillRect(x - highlightWidth / 2, zero, highlightWidth, direction * (height + 3))
+    }
+    ctx.fillStyle = delta > 0 ? '#22c55e' : '#ef4444'
+    ctx.fillRect(x - width / 2, zero, width, direction * height)
+  }
+  ctx.restore()
+  return true
 }
 
 function drawCvd({ ctx, barSpace, indicator, visibleRange, xAxis, yAxis, bounding }: IndicatorDrawParams<CvdPoint>): boolean {
@@ -652,6 +690,28 @@ export function registerOrderFlowIndicators(): void {
       const message = (indicator.extendData as FootprintDisplay | undefined)?.message
       return { name: footprintTitle, calcParamsText: '', icons: defaultStyles.tooltip.icons.filter(icon => icon.id !== (indicator.visible ? 'visible' : 'invisible')),
         values: message ? [{ title: '', value: message }] : [] }
+    },
+  })
+  registerIndicator<VolumeDeltaPoint>({
+    name: VOLUME_DELTA, shortName: volumeDeltaTitle, precision: 3, calcParams: [],
+    // The unpainted mirror keeps the visible Y range symmetric even with one-sided flow.
+    figures: [{ key: 'delta' }, { key: 'mirror' }],
+    calc: (candles, indicator) => {
+      const values = (indicator.extendData as VolumeDeltaDisplay | undefined)?.values
+      return candles.map(({ timestamp, open, close }) => {
+        const delta = values?.get(timestamp)
+        return { delta, mirror: delta === undefined ? 0 : -delta, divergent: volumeDeltaDiverges(open, close, delta) }
+      })
+    },
+    draw: drawVolumeDelta,
+    createTooltipDataSource: ({ indicator, crosshair, defaultStyles }) => {
+      const message = (indicator.extendData as VolumeDeltaDisplay | undefined)?.message
+      const { delta, divergent } = indicator.result[crosshair.dataIndex ?? indicator.result.length - 1] ?? {}
+      const values: IndicatorTooltipData['values'] = []
+      if (delta !== undefined) values.push({ title: '', value: `${delta > 0 ? '+' : ''}${formatFlowAmount(delta)}` })
+      if (divergent) values.push({ title: '', value: { text: '背离', color: divergenceColor } })
+      if (message) values.push({ title: '', value: message })
+      return flowTooltip(volumeDeltaTitle, defaultStyles, indicator.visible, values)
     },
   })
   registerIndicator({

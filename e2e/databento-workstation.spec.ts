@@ -1188,9 +1188,48 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
   const settings = page.getByRole('dialog', { name: '回放会话设置' })
   await settings.getByLabel('初始资金').fill('150000')
   await settings.getByRole('button', { name: '开始历史回放', exact: true }).click()
+  const heightControl = page.getByRole('separator', { name: '图表高度', exact: true })
+  await expect(heightControl).toBeEnabled()
+  await heightControl.press('Shift+ArrowDown')
+  await heightControl.press('Shift+ArrowDown')
   await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
-  await page.locator('.klinecharts-pro-indicator-modal-list')
-    .getByRole('button', { name: '累计成交量差（CVD）', exact: true }).click()
+  const indicators = page.locator('.klinecharts-pro-indicator-modal-list')
+  await indicators.getByRole('button', { name: '成交量 Delta', exact: true }).click()
+  const deltaBars = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const panes = coreChart.getIndicatorByPaneId() as Map<string, Map<string, import('klinecharts').Indicator>>
+    const paneId = [...panes.keys()].find(id => panes.get(id)?.has('VOLUME_DELTA'))
+    if (!paneId) return
+    const pane = coreChart.getDom(paneId, 'main' as import('klinecharts').DomPosition)!
+    const pixel = (dataIndex: number, value: number) => coreChart.convertToPixel({ dataIndex, value }, { paneId }) as { x: number; y: number }
+    const zero = pixel(0, 0).y
+    const result = panes.get(paneId)!.get('VOLUME_DELTA')!.result as { delta?: number }[]
+    const canvases = [...pane.querySelectorAll('canvas')]
+    return {
+      centered: Math.abs(zero - pane.clientHeight / 2) <= 1,
+      highlighted: result.flatMap(({ delta }, index) => {
+        if (!delta) return []
+        const { x, y } = pixel(index, delta)
+        const tip = y - Math.sign(delta) * 2
+        const gold = canvases.some(canvas => {
+          const [r, g, b] = canvas.getContext('2d')!.getImageData(x * devicePixelRatio, tip * devicePixelRatio, 1, 1).data
+          return r > 240 && g > 190 && b < 100
+        })
+        return gold ? [index] : []
+      }),
+      bars: result.map(({ delta }, index) => {
+        if (!delta) return delta
+        const { x, y } = pixel(index, delta / 2)
+        const painted = canvases.some(canvas => {
+          const [r, g, b] = canvas.getContext('2d')!.getImageData(x * devicePixelRatio, y * devicePixelRatio, 1, 1).data
+          return delta > 0 ? y < zero && g > r && g > b : y > zero && r > g && r > b
+        })
+        return painted ? delta : null
+      }),
+    }
+  })
+  await expect.poll(deltaBars).toEqual({ centered: true, bars: [1], highlighted: [] })
+  await indicators.getByRole('button', { name: '累计成交量差（CVD）', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   const cvdCandles = () => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -1209,6 +1248,7 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
   await controls.getByRole('button', { name: '暂停', exact: true }).click()
   await expect.poll(async () => (await chart()).last).toMatchObject({ timestamp: at, high: 26020, close: 26002, volume: 5 })
   await expect.poll(cvdCandles).toEqual([initialCvd, { open: 1, high: 1, low: -1, close: -1, zero: 0 }])
+  await expect.poll(deltaBars).toEqual({ centered: true, bars: [1, -2], highlighted: [] })
   await expect.poll(() => page.evaluate(() => {
     const { source } = (window as unknown as { __viewportTestAdapter: {
       source: import('../src/market-data/bybit/combined-source').CombinedBybitSource
@@ -1231,6 +1271,7 @@ test('Databento plays each trade with snapped and typed speeds and restores the 
   await controls.getByRole('button', { name: '暂停', exact: true }).click()
   await expect.poll(async () => (await chart()).last).toMatchObject({ timestamp: at, high: 26020, close: 26003, volume: 9 })
   await expect.poll(cvdCandles).toEqual([initialCvd, { open: 1, high: 3, low: -1, close: 3, zero: 0 }])
+  await expect.poll(deltaBars).toEqual({ centered: true, bars: [1, 2], highlighted: [1] })
   await speed.fill('1.25')
   await speed.press('Enter')
   await expect(slider).toHaveAttribute('aria-valuetext', '1.25×')

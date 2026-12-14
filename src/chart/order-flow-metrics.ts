@@ -130,6 +130,13 @@ function tradeDeltaCandle(bar: TradeBar, open: number): CvdCandle {
   return { open, high, low, close }
 }
 
+export function volumeDelta(bar: TradeBar): number | undefined {
+  if (!bar.complete) return
+  const delta = tradeDeltaCandle(bar, 0).close
+  // Avoid a one-pixel directional bar from floating point cancellation.
+  return Math.abs(delta) <= Number.EPSILON * bar.volume * 8 ? 0 : delta
+}
+
 export function cumulativeVolumeDelta(candles: readonly Pick<KLineData, 'timestamp'>[],
   read: (timestamp: number) => TradeBar | undefined, daily: boolean,
   dayOf = (timestamp: number) => Math.floor(timestamp / BYBIT_DAY_MS)): Map<number, CvdCandle> {

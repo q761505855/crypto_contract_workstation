@@ -2,6 +2,7 @@ import { isChartColor } from './colors'
 import { bigTradeColors, bigTradeMode, bigTradeThresholdUnits, DEFAULT_BIG_TRADE_NOTIONAL, type BigTradeThreshold } from './order-flow'
 
 export const FOOTPRINT = 'FOOTPRINT'
+export const VOLUME_DELTA = 'VOLUME_DELTA'
 export const CVD = 'CVD'
 export const VWAP = 'VWAP'
 export const VISIBLE_VOLUME_PROFILE = 'VISIBLE_VOLUME_PROFILE'
