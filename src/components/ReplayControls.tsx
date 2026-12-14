@@ -503,7 +503,7 @@ export function ReplayControls({
           disabled={
             interactionLocked ||
             (session.currentIndex === 0 && (native || session.visibleUntil === undefined)) ||
-            session.hasTrades
+            session.hasTrades || Boolean(state?.pendingLimitOrders?.length)
           }
           onClick={() => void replay.previous()}
           type="button"
@@ -576,8 +576,8 @@ export function ReplayControls({
         disabled={interactionLocked}
         onClick={() => {
           if (
-            (!session.hasTrades && !state?.ledger.some(entry => entry.type === 'balance_adjustment')) ||
-            window.confirm('重置回放会清空当前模拟交易和余额调整记录，是否继续？')
+            (!session.hasTrades && !state?.pendingLimitOrders?.length && !state?.ledger.some(entry => entry.type === 'balance_adjustment')) ||
+            window.confirm('重置回放会清空当前模拟交易、挂单和余额调整记录，是否继续？')
           ) {
             setWalletDraft(null)
             void replay.reset()

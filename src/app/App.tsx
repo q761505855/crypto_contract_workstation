@@ -17,7 +17,7 @@ import {
   chartPeriodForSymbol,
 } from '../chart/chart-config'
 import { ChartWorkspace, type ChartJumpRequest, type ChartViewportActions } from '../chart/ChartWorkspace'
-import type { FixedRiskOrderPlacement } from '../chart/fixed-risk-order-picker'
+import type { ChartOrderPlacement } from '../chart/fixed-risk-order-picker'
 import { ChartWindowHost, openChartWindow } from '../chart/chart-window'
 import { drawingScope } from '../chart/drawings'
 import { readShowTradeOverlays, saveShowTradeOverlays } from '../chart/trade-overlay-preferences'
@@ -57,7 +57,7 @@ import { isCTraderReplayStepPeriod } from '../replay/step-periods'
 import { classifyRiskPrice, estimateRiskPnl } from '../simulation/risk-price'
 import { cmeContractMultiplier } from '../simulation/cme-fees'
 import { useSimulationController } from '../simulation/useSimulationController'
-import type { FixedRiskOrderSettings, SimulationTrade } from '../simulation/models'
+import type { FixedRiskOrderSettings, LimitEntry, OrderSizeInput, PositionSide, SimulationTrade } from '../simulation/models'
 import './app.css'
 
 function formatLoadedArchiveRange({ first, last, timeZone }: LoadedArchiveRange): string {
@@ -122,6 +122,11 @@ export default function App({ runtime }: { runtime?: MarketDataRuntime } = {}) {
   return <MarketWorkspace key={source} marketRuntime={marketRuntime} source={source}
     onSourceChange={changeSource} sourceError={sourceError} />
 }
+
+type ChartOrderSelection =
+  | { type: 'market-risk'; settings: FixedRiskOrderSettings }
+  | { type: 'limit'; side: PositionSide; size: OrderSizeInput }
+  | { type: 'limit-risk'; settings: FixedRiskOrderSettings; entry?: LimitEntry }
 
 function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }: {
   marketRuntime: MarketDataRuntime
@@ -257,17 +262,17 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const chartWindowsReady = useRef(false)
   const simulationController = useSimulationController(marketRuntime, replay)
   const simulation = { ...simulationController, busy: simulationController.busy || replay.busy }
-  const [fixedRiskSelection, setFixedRiskSelection] = useState<{ sessionId: string; settings: FixedRiskOrderSettings } | null>(null)
-  const cancelFixedRisk = useCallback(() => setFixedRiskSelection(null), [])
+  const [orderSelection, setOrderSelection] = useState<(ChartOrderSelection & { sessionId: string }) | null>(null)
+  const cancelOrderSelection = useCallback(() => setOrderSelection(null), [])
   useEffect(() => {
-    if (fixedRiskSelection && (fixedRiskSelection.sessionId !== sessionId || simulation.busy)) cancelFixedRisk()
-  }, [cancelFixedRisk, fixedRiskSelection, sessionId, simulation.busy])
-  function startFixedRisk(settings: FixedRiskOrderSettings) {
+    if (orderSelection && (orderSelection.sessionId !== sessionId || simulation.busy)) cancelOrderSelection()
+  }, [cancelOrderSelection, orderSelection, sessionId, simulation.busy])
+  function startOrderSelection(selection: ChartOrderSelection) {
     if (sessionId === undefined || simulation.busy || simulation.state?.sessionId !== sessionId) return
     replay.pause()
     simulation.clearError()
     if (mobile) closeMobilePanel()
-    setFixedRiskSelection({ sessionId, settings })
+    setOrderSelection({ ...selection, sessionId })
   }
   const replaySessionRef = useRef(replay.session)
   replaySessionRef.current = replay.session
@@ -341,7 +346,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   }, [loadLocalArchives, localMarket, marketSelection.symbol.ticker])
   useEffect(() => {
     const restored = (event: Event) => {
-      cancelFixedRisk()
+      cancelOrderSelection()
       setStepPeriod(activeStepPeriod(source))
       setShowTradeOverlays(readShowTradeOverlays())
       if ((event as CustomEvent<{ source: string }>).detail?.source !== 'cloud') return
@@ -357,7 +362,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     }
     window.addEventListener(PREFERENCES_RESTORED, restored)
     return () => window.removeEventListener(PREFERENCES_RESTORED, restored)
-  }, [source, cancelFixedRisk])
+  }, [source, cancelOrderSelection])
   useEffect(() => {
     if (source !== 'okx' && source !== 'databento-cme') return
     const request = new AbortController()
@@ -388,6 +393,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     return {
       sessionId: state.sessionId,
       currentTime,
+      limitOrders: state.pendingLimitOrders,
       positions: state.positions.map(position => {
         const priceText = (price: number) => simulationPriceText(price, precision)
         const previewEntryRisk = (price: number) =>
@@ -613,19 +619,30 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     accounts?.selectedKey !== undefined && accounts.accounts.length > 1
   const simulationCurrency = replay.session?.tradingConfig.cmeFeePerContractSide !== undefined
     ? 'USD' : replay.session?.tradingConfig.ctrader?.accountCurrency ?? replay.session?.symbol.priceCurrency ?? ''
-  const fixedRiskOrderPlacement = useMemo<FixedRiskOrderPlacement | undefined>(() => {
-    if (!fixedRiskSelection || fixedRiskSelection.sessionId !== sessionId || simulation.busy) return undefined
-    const { settings } = fixedRiskSelection
-    return {
-      currency: simulationCurrency,
-      preview: price => simulation.previewFixedRiskOrder(settings, price),
-      submit: price => {
-        simulation.openFixedRiskOrder(settings, price)
-        cancelFixedRisk()
-      },
-      cancel: cancelFixedRisk,
+  const chartOrderPlacement = useMemo<ChartOrderPlacement | undefined>(() => {
+    const selection = orderSelection
+    if (!selection || selection.sessionId !== sessionId || simulation.busy) return undefined
+    const base = { currency: simulationCurrency, cancel: cancelOrderSelection }
+    if (selection.type === 'limit') {
+      const { side, size } = selection
+      return { ...base, stage: 'entry', needsStop: false,
+        preview: price => simulation.previewLimitOrder(side, size, price),
+        submit: price => { simulation.placeLimitOrder({ side, size, price }); cancelOrderSelection() } }
     }
-  }, [fixedRiskSelection, sessionId, simulation.busy, simulationCurrency, simulation.previewFixedRiskOrder, simulation.openFixedRiskOrder, cancelFixedRisk])
+    const { settings } = selection
+    const entry = selection.type === 'limit-risk' ? selection.entry : undefined
+    if (selection.type === 'limit-risk' && !entry) {
+      return { ...base, stage: 'entry', needsStop: true, preview: simulation.previewLimitEntry,
+        submit: price => setOrderSelection({ ...selection, entry: simulation.previewLimitEntry(price) }) }
+    }
+    return { ...base, stage: 'stop', entry, preview: price => simulation.previewFixedRiskOrder(settings, price, entry),
+      submit: price => {
+        if (entry) simulation.placeLimitOrder({ entry, settings, stopLoss: price })
+        else simulation.openFixedRiskOrder(settings, price)
+        cancelOrderSelection()
+      } }
+  }, [orderSelection, sessionId, simulation.busy, simulationCurrency, simulation.previewLimitEntry, simulation.previewLimitOrder,
+    simulation.placeLimitOrder, simulation.previewFixedRiskOrder, simulation.openFixedRiskOrder, cancelOrderSelection])
   const visible = (panel: keyof WorkspacePreferences['panels']) => !focusMode && layout.panels[panel]
   const currentLocalLoad = localLoadStatus?.symbol === marketSelection.symbol.ticker ? localLoadStatus : undefined
   const statusMessages = [replayHistoryStatus, marketWarning, currentLocalLoad?.message,
@@ -700,7 +717,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             period={marketSelection.period}
             reloadKey={chartReloadKey}
             simulationOverlays={simulationOverlays}
-            fixedRiskOrderPlacement={fixedRiskOrderPlacement}
+            chartOrderPlacement={chartOrderPlacement}
             showTradeOverlays={showTradeOverlays}
             drawingStore={marketRuntime.drawings}
             drawingScope={drawingScope(mode, marketSelection.symbol.ticker, replay.session?.id ?? null, marketSelection.symbol.exchange)}
@@ -715,12 +732,12 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
               <ReplayControls
                 priceSource={source}
                 chartStartTime={chartReplayStartTime}
-                interactionLocked={simulation.busy || fixedRiskOrderPlacement !== undefined}
+                interactionLocked={simulation.busy || chartOrderPlacement !== undefined}
                 market={marketRuntime.service}
                 onJumpToTime={jumpChartToTime}
                 onLocateLatest={locateLatestChartTime}
                 onChartStep={stepChart}
-                onManageSessions={() => { cancelFixedRisk(); replay.pause(); replay.clearError(); setSessionsOpen(true) }}
+                onManageSessions={() => { cancelOrderSelection(); replay.pause(); replay.clearError(); setSessionsOpen(true) }}
                 replay={replay}
                 selection={marketSelection}
                 simulation={simulation}
@@ -736,9 +753,11 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           <PanelToggle label="下单面板" expanded={false} controls="workspace-order-content" direction="right" showLabel onToggle={() => setPanel('order', true)} />
         </div>
         <div id="workspace-order-content" className="order-region" hidden={!visible('order')} data-mobile-open={mobile && mobilePanel === 'order' || undefined}>
-          {mode === 'history' ? <SimulationOrder session={replay.session} simulation={simulation}
-            fixedRiskActive={fixedRiskOrderPlacement !== undefined} onFixedRiskStart={startFixedRisk} onFixedRiskCancel={cancelFixedRisk}
-            onClose={() => { cancelFixedRisk(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} /> : <><header className="panel-heading"><h2>行情状态</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={() => mobile ? closeMobilePanel() : setPanel('order', false)} /></header>
+          {mode === 'history' ? <SimulationOrder key={sessionId} session={replay.session} simulation={simulation}
+            selectingOrder={chartOrderPlacement !== undefined} onCancelSelection={cancelOrderSelection}
+            onFixedRiskStart={(settings, limit) => startOrderSelection({ type: limit ? 'limit-risk' : 'market-risk', settings })}
+            onLimitStart={(side, size) => startOrderSelection({ type: 'limit', side, size })}
+            onClose={() => { cancelOrderSelection(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} /> : <><header className="panel-heading"><h2>行情状态</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={() => mobile ? closeMobilePanel() : setPanel('order', false)} /></header>
             {localMarket ? <p>从本地逐笔成交归档加载行情。</p> : <LiveStatus status={liveStatus} onSwitchAccount={canSwitchAccount ? () => setAccountSwitchOpen(true) : undefined} />}
           </>}
         </div>

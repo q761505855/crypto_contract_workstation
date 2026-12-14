@@ -14,6 +14,80 @@ import { DEFAULT_REPLAY_TRADING_DEFAULTS } from '../src/replay/trading-defaults'
 
 const minute = 60_000
 
+test('places a one-click limit order and a two-click fixed-risk limit order that fills after reload', async ({ page }) => {
+  const start = Date.UTC(2026, 10, 20, 14, 50)
+  await page.clock.setFixedTime(new Date(start + 10 * minute))
+  await connectFixture(page)
+  await installViewportProbe(page)
+  await page.goto('./')
+  const controls = page.getByTestId('replay-controls')
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await expect(controls.getByRole('button', { name: '创建回放', exact: true })).toBeEnabled()
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const inputTime = await page.evaluate(time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), start)
+  const locate = page.getByRole('dialog', { name: '图表时间定位' })
+  await locate.getByLabel('图表跳转时间').fill(inputTime)
+  await locate.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect(controls.locator('.replay-start-time')).toContainText(inputTime.replace('T', ' '))
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await controls.getByLabel('步进周期', { exact: true }).selectOption('1m')
+
+  const order = page.getByRole('complementary', { name: '模拟下单面板' })
+  const picker = page.getByTestId('limit-order-picker')
+  const status = picker.locator('.fixed-risk-order-status')
+  const pending = page.getByTestId('pending-limit-order')
+  const selectPrice = async (price: number, click = true) => {
+    const offset = await page.evaluate(value => {
+      const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+      const point = coreChart.convertToPixel([{ value }], { paneId: 'candle_pane' })
+      return (Array.isArray(point) ? point[0] : point).y!
+    }, price)
+    const box = (await picker.boundingBox())!
+    const [x, y] = [box.x + box.width / 3, box.y + offset]
+    await page.mouse.move(x, y)
+    if (click) await page.mouse.click(x, y)
+  }
+  await order.getByRole('button', { name: '限价单', exact: true }).click()
+  await order.getByRole('button', { name: '挂限价多单' }).click()
+  await selectPrice(1.10065)
+  await expect(status).toContainText('买入限价须低于当前价格')
+  await selectPrice(1.10030)
+  await expect(picker).toHaveCount(0)
+  await page.getByRole('tab', { name: '挂单 (1)' }).click()
+  await expect(pending).toContainText('1.1003')
+  await pending.getByRole('button', { name: '撤单' }).click()
+  await expect(pending).toHaveCount(0)
+
+  await order.getByLabel('最大风险金额').fill('200')
+  await order.getByRole('checkbox', { name: '固定止盈', exact: true }).check()
+  await order.getByLabel('固定止盈比例').fill('1')
+  await order.getByRole('button', { name: '固定风险开仓', exact: true }).click()
+  await selectPrice(1.10040)
+  await expect(status).toContainText('选择止损位')
+  await expect(pending).toHaveCount(0)
+  await selectPrice(1.10046)
+  await expect(status).toContainText('多单止损须低于入场限价')
+  await selectPrice(1.09999, false)
+  await expect(status).toContainText('做多 4 手')
+  await expect(status).toContainText('止盈 1.10081')
+  await selectPrice(1.09999)
+  await expect(picker).toHaveCount(0)
+  await expect(pending).toContainText('1.10081 / 1.09999')
+  await expect(page.getByRole('tab', { name: '持仓 (0)' })).toBeVisible()
+
+  await page.reload()
+  await page.getByRole('tab', { name: '挂单 (1)' }).click()
+  await expect(pending).toContainText('1.10081 / 1.09999')
+  await controls.getByRole('button', { name: '下一根', exact: true }).click()
+  await expect(page.getByRole('tab', { name: '挂单 (0)' })).toBeVisible()
+  await page.getByRole('tab', { name: '持仓 (1)' }).click()
+  await expect(page.getByTestId('position-long')).toContainText('1.10081 / 1.09999')
+  await expect(page.getByTestId('position-long')).toContainText('1.1002')
+  await page.getByRole('tab', { name: '成交记录' }).click()
+  await expect(page.getByText('限价开仓', { exact: true })).toBeVisible()
+})
+
 test('sizes fixed-risk orders from the main chart, moves the stop on adds, and restores protection', async ({ page }) => {
   const start = Date.UTC(2026, 10, 20, 14, 50)
   await page.clock.setFixedTime(new Date(start + 10 * minute))

@@ -12,6 +12,7 @@ export type TradeAction =
   | 'liquidation'
 export type TradeReason =
   | 'manual'
+  | 'limit'
   | 'take_profit'
   | 'stop_loss'
   | 'liquidation'
@@ -109,6 +110,7 @@ export interface SimulationState {
   config: ReplayTradingConfig
   account: SimulationAccount
   positions: SimulationPosition[]
+  pendingLimitOrders?: SimulationLimitOrder[]
   trades: SimulationTrade[]
   ledger: SimulationLedgerEntry[]
   stats: SimulationStats
@@ -162,6 +164,25 @@ export interface FixedRiskOrderSettings {
   takeProfitRatio: string | null
 }
 
+export interface LimitEntry {
+  side: PositionSide
+  price: string
+}
+
+export interface SimulationLimitOrder extends LimitEntry {
+  id: string
+  quantity: string
+  placedAt: number
+  stopLossPrice: string | null
+  takeProfitPrice: string | null
+}
+
+export interface LimitOrderPreview extends LimitEntry {
+  count: string
+  unit: string
+  requiredMargin: string
+}
+
 export interface FixedRiskOrderPreview {
   side: PositionSide
   quantity: string
@@ -197,4 +218,5 @@ export interface OrderPreview {
 export interface CandleProcessResult {
   exitAction: TradeAction | null
   warning: string | null
+  limitRejection?: string
 }

@@ -28,6 +28,14 @@ function Harness({ closePrice = candle.close }: { closePrice?: string }) {
     async open(side, size) { engine.open(side, size, candle); publish() },
     previewFixedRiskOrder(settings, stop) { return engine.previewFixedRiskOrder(settings, stop, candle.close) },
     openFixedRiskOrder(settings, stop) { engine.openFixedRiskOrder(settings, stop, candle); publish() },
+    previewLimitEntry(price) { return engine.limitEntry(price, candle.close) },
+    previewLimitOrder(side, size, price) { return engine.previewLimitOrder(side, size, price, candle.close) },
+    placeLimitOrder(order) {
+      if ('entry' in order) engine.placeFixedRiskLimitOrder(order.entry, order.settings, order.stopLoss, candle)
+      else engine.placeLimitOrder(order.side, order.size, order.price, candle)
+      publish()
+    },
+    cancelLimitOrder(id) { engine.cancelLimitOrder(id); publish() },
     async setOrderSettings(settings) { engine.setOrderSettings(settings); publish(); return true },
     async setWalletBalance(value) { engine.setWalletBalance(value, 0); publish(); return true },
     async reduce(side, quantity) { engine.reduce(side, quantity, candle); publish() },
@@ -40,7 +48,7 @@ function Harness({ closePrice = candle.close }: { closePrice?: string }) {
     setStopLoss(side, price) { engine.setStopLoss(side, price, 0); publish() },
   }
   return <><SimulationOrder session={session} simulation={simulation} onClose={() => undefined}
-    onFixedRiskStart={() => undefined} onFixedRiskCancel={() => undefined} /><SimulationDock simulation={simulation} pricePrecision={session.symbol.pricePrecision} tab={tab} onTabChange={setTab} onClose={() => undefined} /></>
+    onFixedRiskStart={() => undefined} onLimitStart={() => undefined} onCancelSelection={() => undefined} /><SimulationDock simulation={simulation} pricePrecision={session.symbol.pricePrecision} tab={tab} onTabChange={setTab} onClose={() => undefined} /></>
 }
 
 describe('simulation position cards', () => {

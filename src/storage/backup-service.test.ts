@@ -540,12 +540,20 @@ it('round-trips CME session fees and multipliers and validates both snapshots be
   await new IndexedDbReplaySessionStore(db).put(replay)
   const engine = SimulationEngine.create(replay)
   engine.open('long', { quantity: '1' }, candle())
+  engine.placeFixedRiskLimitOrder(engine.limitEntry(98, '100'), { maxLoss: '100', takeProfitRatio: '2' }, 95, candle())
   await new IndexedDbSimulationStateStore(db).save(engine.snapshot())
   for (const archive of [await source.exportSession(replay.id), await source.exportAll()]) {
     await target.import(archive)
     const before = (await target.exportAll()).data
     expect(before.sessions).toEqual([replay])
     expect(before.simulations).toEqual([engine.snapshot()])
+    const [pending] = before.simulations![0].pendingLimitOrders!
+    for (const pendingLimitOrders of [null, [pending, pending], [{ ...pending, quantity: '0.5' }],
+      [{ ...pending, stopLossPrice: '101' }], [{ ...pending, placedAt: 60_000 }]]) {
+      const state = { ...engine.snapshot(), pendingLimitOrders }
+      await expect(target.import({ ...archive, data: { ...archive.data, simulations: [state] } })).rejects.toThrow('pendingLimitOrders')
+      expect((await target.exportAll()).data).toEqual(before)
+    }
     for (const value of ['', '-0.01', 'Infinity', 0, false, [], '0.94', null, undefined]) {
       const broken = { ...replay, tradingConfig: { ...replay.tradingConfig, cmeFeePerContractSide: value } }
       await expect(target.import({ ...archive, data: { ...archive.data, sessions: [broken] } })).rejects.toThrow('CME')

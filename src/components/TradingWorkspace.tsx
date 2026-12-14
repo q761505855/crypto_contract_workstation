@@ -4,7 +4,7 @@ import { formatDisplayTime } from '../format-display-time'
 import { displayAmount, displayRate as rate } from '../format-amount'
 import type { ReplaySession } from '../replay/models'
 import { cmeContractMultiplier } from '../simulation/cme-fees'
-import type { FixedRiskOrderSettings, PositionSide, OrderPreview, SimulationPosition, SimulationState } from '../simulation/models'
+import type { FixedRiskOrderSettings, PositionSide, OrderPreview, OrderSizeInput, SimulationPosition, SimulationState } from '../simulation/models'
 import { isPositiveOrderAmount, loadFixedRiskOrderPreferences, saveFixedRiskOrderPreferences, type FixedRiskOrderPreferences } from '../simulation/fixed-risk-preferences'
 import { estimateRiskPnl, riskPricePercent, riskTriggerPrice, type RiskInputMode, type RiskPnlConfig, type RiskPriceTarget } from '../simulation/risk-price'
 import type { SimulationController } from '../simulation/useSimulationController'
@@ -91,7 +91,7 @@ function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }:
           if (isPositiveOrderAmount(value)) save({ ...preferences, takeProfitRatio: value })
         }} />
     </label>}
-    {active ? <button type="button" onClick={onCancel}>取消固定风险开仓</button> :
+    {active ? <button type="button" onClick={onCancel}>取消下单选点</button> :
       <button type="button" disabled={disabled || !isPositiveOrderAmount(maxLoss) ||
         (preferences.takeProfitEnabled && !isPositiveOrderAmount(ratio))}
         onClick={() => onStart({ maxLoss, takeProfitRatio: preferences.takeProfitEnabled ? ratio : null })}>固定风险开仓</button>}
@@ -99,17 +99,19 @@ function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }:
   </div>
 }
 
-export function SimulationOrder({ session, simulation, requestedSide, fixedRiskActive = false, onFixedRiskStart, onFixedRiskCancel, onClose }: {
+export function SimulationOrder({ session, simulation, requestedSide, selectingOrder = false, onFixedRiskStart, onLimitStart, onCancelSelection, onClose }: {
   session: ReplaySession | null
   simulation: SimulationController
   requestedSide?: PositionSide
-  fixedRiskActive?: boolean
-  onFixedRiskStart(settings: FixedRiskOrderSettings): void
-  onFixedRiskCancel(): void
+  selectingOrder?: boolean
+  onFixedRiskStart(settings: FixedRiskOrderSettings, limit: boolean): void
+  onLimitStart(side: PositionSide, size: OrderSizeInput): void
+  onCancelSelection(): void
   onClose(): void
 }) {
   const [direction, setDirection] = useState<PositionSide>('long')
   const [mode, setMode] = useState<'margin' | 'quantity'>('margin')
+  const [execution, setExecution] = useState<'market' | 'limit'>('market')
   const [value, setValue] = useState('100')
   const [preview, setPreview] = useState<OrderPreview | null>(null)
   useEffect(() => { if (requestedSide) { setDirection(requestedSide); setPreview(null) } }, [requestedSide])
@@ -129,6 +131,8 @@ export function SimulationOrder({ session, simulation, requestedSide, fixedRiskA
   const canOpen = cmeFee !== null && (terms === undefined || (terms.tradingMode === 0 && (direction === 'long' || terms.canShort)))
   const size = mode === 'margin' ? { margin: value } : terms || okx ? { lots: value } : { quantity: value }
   const sizeLabel = okx || cme ? '合约张数' : terms ? '手数' : '仓位数量'
+  const orderDisabled = simulation.busy || selectingOrder || !canOpen
+  const limit = execution === 'limit'
 
   return <aside className="order-panel side-panel" aria-label="模拟下单面板">
     <header className="panel-heading"><h2>模拟下单</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={onClose} /></header>
@@ -140,7 +144,11 @@ export function SimulationOrder({ session, simulation, requestedSide, fixedRiskA
       {multiplier !== undefined ? <p className="muted-text">每张每点 {multiplier} USD</p>
         : session.marketSource === 'databento-cme' && cmeContractMultiplier(state.symbol) !== undefined &&
           <p className="muted-text">旧会话沿用每张每点 1 的计算口径。新建回放可使用合约乘数。</p>}
-      <div className="segmented-control" aria-label="下单方向">{(['long', 'short'] as const).map(side => <button key={side} type="button" aria-pressed={direction === side} onClick={() => { setDirection(side); setPreview(null) }}>{side === 'long' ? '多' : '空'}</button>)}</div>
+      <div className="segmented-control" role="group" aria-label="订单类型">
+        <button type="button" aria-pressed={!limit} disabled={selectingOrder} onClick={() => { setExecution('market'); setPreview(null) }}>市价单</button>
+        <button type="button" aria-pressed={limit} disabled={selectingOrder} onClick={() => { setExecution('limit'); setPreview(null) }}>限价单</button>
+      </div>
+      <div className="segmented-control" role="group" aria-label="下单方向">{(['long', 'short'] as const).map(side => <button key={side} type="button" disabled={selectingOrder} aria-pressed={direction === side} onClick={() => { setDirection(side); setPreview(null) }}>{side === 'long' ? '多' : '空'}</button>)}</div>
       <label className="panel-field">下单方式<select value={mode} onChange={event => {
         const next = event.target.value as typeof mode
         setMode(next)
@@ -150,7 +158,15 @@ export function SimulationOrder({ session, simulation, requestedSide, fixedRiskA
       <label className="panel-field">{mode === 'margin' ? `保证金${currency ? `（${currency}）` : ''}` : sizeLabel}<input aria-label={mode === 'margin' ? '保证金金额' : sizeLabel} inputMode="decimal" type="number" min={mode === 'quantity' ? minimumLots ?? '0' : '0'} step={mode === 'quantity' ? okx?.contractStep ?? (cme ? '1' : 'any') : 'any'} value={value} onChange={event => { setValue(event.target.value); setPreview(null) }} /></label>
       {mode === 'margin' && <div className="compact-actions">{[25, 50, 75, 100].map(percent => <button type="button" key={percent} onClick={() => { setValue(new Decimal(state.account.availableBalance).mul(percent).div(100).toDecimalPlaces(4).toString()); setPreview(null) }}>{percent}%</button>)}</div>}
       <p className="order-available">可用 {displayAmount(state.account.availableBalance)} {currency}</p>
-      <div className="button-row"><button type="button" disabled={simulation.busy || fixedRiskActive || !canOpen} onClick={() => void simulation.preview(direction, size).then(setPreview)}>计算预估</button><button type="button" className={direction === 'long' ? 'long-button' : 'short-button'} disabled={simulation.busy || fixedRiskActive || !canOpen} onClick={() => void simulation.open(direction, size)}>{state.positions.some(position => position.side === direction) ? '同向加仓' : direction === 'long' ? '开多' : '开空'}</button></div>
+      <div className="button-row">
+        {!limit && <button type="button" disabled={orderDisabled} onClick={() => void simulation.preview(direction, size).then(setPreview)}>计算预估</button>}
+        <button type="button" className={direction === 'long' ? 'long-button' : 'short-button'}
+          disabled={orderDisabled || (limit && !isPositiveOrderAmount(value))}
+          onClick={() => { if (limit) onLimitStart(direction, size); else void simulation.open(direction, size) }}>
+          {limit ? direction === 'long' ? '挂限价多单' : '挂限价空单'
+            : state.positions.some(position => position.side === direction) ? '同向加仓' : direction === 'long' ? '开多' : '开空'}
+        </button>
+      </div>
       {!canOpen && <p className="muted-text">{cmeFee === null ? '新建回放时填写单边手续费即可下单。' : '当前品种规格限制此方向开仓。'}</p>}
       {preview && <dl className="order-preview detail-list">{[
         okx ? ['预计张数', new Decimal(preview.quantity).div(okx.contractValue).toString()]
@@ -160,15 +176,15 @@ export function SimulationOrder({ session, simulation, requestedSide, fixedRiskA
         cme ? ['手续费', `${preview.fee} USD`] : ['佣金', preview.fee],
         ...(terms ? [] : [['预估强平价', preview.estimatedLiquidationPrice]]),
       ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>}
-      <FixedRiskOrderFields key={session.id} currency={currency} active={fixedRiskActive}
+      <FixedRiskOrderFields key={session.id} currency={currency} active={selectingOrder}
         disabled={simulation.busy || state.sessionId !== session.id || cmeFee === null || (terms !== undefined && terms.tradingMode !== 0)}
-        onStart={onFixedRiskStart} onCancel={onFixedRiskCancel} />
+        onStart={settings => onFixedRiskStart(settings, limit)} onCancel={onCancelSelection} />
     </>}
     {simulation.error && <p className="panel-error" role="alert">{simulation.error}</p>}
   </aside>
 }
 
-export type TradingTab = 'positions' | 'trades' | 'stats' | 'ledger'
+export type TradingTab = 'positions' | 'orders' | 'trades' | 'stats' | 'ledger'
 
 function RiskEditor({ position, simulation, config, precision, currency }: {
   position: SimulationPosition
@@ -243,7 +259,9 @@ export function SimulationDock({ simulation, onClose, tab, onTabChange, pricePre
     if (!current) return
     setQuantity(volumeText(current.quantity)); simulation.clearError(); setEditing({ side, kind })
   }
-  const labels: [TradingTab, string][] = [['positions', `持仓 (${state?.positions.length ?? 0})`], ['trades', '成交记录'], ['stats', '复盘统计'], ['ledger', '账户流水']]
+  const pending = state?.pendingLimitOrders ?? []
+  const labels: [TradingTab, string][] = [['positions', `持仓 (${state?.positions.length ?? 0})`],
+    ['orders', `挂单 (${pending.length})`], ['trades', '成交记录'], ['stats', '复盘统计'], ['ledger', '账户流水']]
   return <section className="simulation-dock" aria-label="持仓与复盘面板">
     <header className="dock-heading"><div role="tablist" aria-label="交易记录类别">{labels.map(([key, label]) => <button key={key} type="button" role="tab" id={`trading-tab-${key}`} aria-controls={`trading-panel-${key}`} aria-selected={tab === key} onClick={() => onTabChange(key)}>{label}</button>)}</div><PanelToggle label="持仓面板" expanded controls="workspace-dock-content" direction="down" onToggle={onClose} /></header>
     <div className="dock-body" role="tabpanel" id={`trading-panel-${tab}`} aria-labelledby={`trading-tab-${tab}`}>
@@ -262,6 +280,19 @@ export function SimulationDock({ simulation, onClose, tab, onTabChange, pricePre
           </div>
           <div className="position-actions"><button type="button" onClick={() => edit(p.side, 'risk')}>止盈止损</button><button type="button" onClick={() => edit(p.side, 'reduce')}>减仓 / 平仓</button><button type="button" className="text-button" onClick={() => edit(p.side, 'details')}>详情</button></div>
         </article>)}</div>)}
+        {tab === 'orders' && (pending.length === 0 ? <p className="muted-text">当前无待成交挂单</p> :
+          <div className="position-rows">{pending.map(order => <article key={order.id} className="compact-position" data-testid="pending-limit-order">
+            <div className="position-summary">
+              <div><span className={order.side === 'long' ? 'profit' : 'loss'}>{order.side === 'long' ? '限价买入' : '限价卖出'}</span></div>
+              <dl className="position-values">
+                <div><dt>限价</dt><dd>{order.price}</dd></div>
+                <div><dt>{quantityLabel}</dt><dd>{volumeText(order.quantity)}</dd></div>
+                <div><dt>止盈 / 止损</dt><dd>{order.takeProfitPrice ?? '—'} / {order.stopLossPrice ?? '—'}</dd></div>
+              </dl>
+            </div>
+            <div className="position-actions"><button type="button" disabled={simulation.busy}
+              onClick={() => simulation.cancelLimitOrder(order.id)}>撤单</button></div>
+          </article>)}</div>)}
         {tab === 'trades' && <TradeHistory trades={state.trades} currency={currency} usesLots={terms !== undefined} volumeText={volumeText} quantityLabel={quantityLabel} />}
         {tab === 'stats' && <ReviewStatistics key={state.sessionId} state={state} currency={currency} />}
         {tab === 'ledger' && <AccountLedger entries={state.ledger} currency={currency} usesLots={terms !== undefined} />}

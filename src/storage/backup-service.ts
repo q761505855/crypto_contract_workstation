@@ -50,7 +50,7 @@ import type {
   MarketCandle,
   MarketSymbol,
 } from '../market-data/models'
-import { isTickSpeed, replaySourceTimeframe, validateReplayDetails, type ReplaySession } from '../replay/models'
+import { isTickSpeed, replaySourceTimeframe, sessionVisibleUntil, validateReplayDetails, type ReplaySession } from '../replay/models'
 import { bybitDayStart } from '../market-data/bybit/trades'
 import { REPLAY_STEP_PERIOD_KEY, readReplayStepPeriod, validateReplayStepPeriod } from '../replay/step-preferences'
 import { REPLAY_TRADING_DEFAULTS_KEY, readReplayTradingDefaults, validateReplayTradingDefaults, type ReplayTradingDefaults } from '../replay/trading-defaults'
@@ -622,9 +622,9 @@ function validateTrade(
     throw new Error(`${field}.positionSide 无效`)
   }
   if (
-    !['manual', 'take_profit', 'stop_loss', 'liquidation'].includes(
+    !['manual', 'limit', 'take_profit', 'stop_loss', 'liquidation'].includes(
       String(item.reason),
-    )
+    ) || (item.reason === 'limit' && item.action !== 'open' && item.action !== 'add')
   ) {
     throw new Error(`${field}.reason 无效`)
   }
@@ -855,6 +855,40 @@ function validateSimulation(
   if (item.warning !== null && typeof item.warning !== 'string') {
     throw new Error(`${field}.warning 必须是字符串或 null`)
   }
+  if (item.pendingLimitOrders !== undefined) {
+    const ids = new Set<string>()
+    const orders = arrayValue(item.pendingLimitOrders, `${field}.pendingLimitOrders`)
+    if (orders.length && cmeFeePerContractSide === null) throw new Error(`${field}.pendingLimitOrders 缺少 CME 手续费规格`)
+    for (const [index, raw] of orders.entries()) {
+      const label = `${field}.pendingLimitOrders[${index}]`
+      const order = record(raw, label)
+      const id = stringValue(order.id, `${label}.id`)
+      if (ids.has(id)) throw new Error(`${label}.id 重复`)
+      ids.add(id)
+      nonNegativeInteger(order.placedAt, `${label}.placedAt`)
+      if (order.side !== 'long' && order.side !== 'short') throw new Error(`${label}.side 无效`)
+      const price = new Decimal(decimalValue(order.price, `${label}.price`, false))
+      const quantity = new Decimal(decimalValue(order.quantity, `${label}.quantity`, false))
+      if (price.lte(0) || quantity.lte(0)) throw new Error(`${label} 的价格与数量必须大于零`)
+      if (ctrader && (!quantity.mod(ctrader.quantityStep).isZero() || quantity.lt(ctrader.minQuantity) || quantity.gt(ctrader.maxQuantity) ||
+          ctrader.tradingMode !== 0 || (order.side === 'short' && !ctrader.canShort))) throw new Error(`${label} 不符合 IC Markets 规格`)
+      if (okx) {
+        const contracts = quantity.div(okx.contractValue)
+        if (!contracts.mod(okx.contractStep).isZero() || contracts.lt(okx.minContracts) || contracts.gt(okx.maxOrderContracts) ||
+            !price.mod(okx.tickSize).isZero()) throw new Error(`${label} 不符合 OKX 规格`)
+      }
+      if (cmeFeePerContractSide !== undefined && !quantity.isInteger()) throw new Error(`${label} 的 CME 张数必须为整数`)
+      for (const kind of ['stopLossPrice', 'takeProfitPrice'] as const) {
+        if (order[kind] === null) continue
+        const trigger = new Decimal(decimalValue(order[kind], `${label}.${kind}`, false))
+        const above = (order.side === 'long') === (kind === 'takeProfitPrice')
+        if (trigger.lte(0) || (above ? trigger.lte(price) : trigger.gte(price)) || (okx && !trigger.mod(okx.tickSize).isZero())) {
+          throw new Error(`${label}.${kind} 无效`)
+        }
+      }
+      if (order.stopLossPrice === null && order.takeProfitPrice !== null) throw new Error(`${label} 的止盈缺少配套止损`)
+    }
+  }
   nonNegativeInteger(item.updatedAt, `${field}.updatedAt`)
   return normalizeSimulationStatePrices({
     ...(structuredClone(item) as unknown as StoredSimulationState),
@@ -953,6 +987,10 @@ export function validateBackupEnvelope(value: unknown, currentIndicators?: Chart
       throw new Error(
         `模拟状态 ${simulation.sessionId} 缺少对应回放会话`,
       )
+    }
+    if (simulation.pendingLimitOrders?.some(order =>
+      order.placedAt < session.startTime || order.placedAt >= sessionVisibleUntil(session))) {
+      throw new Error('pendingLimitOrders 的挂单时间超出已回放范围')
     }
     if (!sameCTraderTradingTerms(session.tradingConfig.ctrader, simulation.config.ctrader)) {
       throw new Error(`模拟状态 ${simulation.sessionId} 与会话的 IC Markets 交易规格不匹配`)

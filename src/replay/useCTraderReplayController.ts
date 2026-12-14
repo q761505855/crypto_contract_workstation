@@ -500,18 +500,24 @@ export function useCTraderReplayController(
 
   const applyStep = useCallback(async (cursor: ReplayCursor, candle: ReplayPriceCandle, signal: AbortSignal, canAdvance?: () => boolean) => {
     const { session: saved, contractWindow } = cursor
-    if (source === 'databento-cme' && saved.hasTrades && service.contractAt &&
+    if (source === 'databento-cme' && service.contractAt &&
       !(contractWindow && cursor.candle.closeTime >= contractWindow.from && candle.closeTime < contractWindow.to)) {
       const currentWindow = cmeTradingBounds(cmeTradingDay(cursor.candle.closeTime))
       const ticker = saved.symbol.ticker
       if (candle.closeTime >= currentWindow.to) {
         // Settle the prices before the roll so the position check reads the latest state.
-        if (canAdvance) await notify({ type: 'flush', candle: cursor.candle })
-        const [before, after] = await Promise.all([
-          service.contractAt(ticker, cursor.candle.closeTime, signal), service.contractAt(ticker, candle.closeTime, signal),
-        ])
-        if (before && after && before !== after && (await simulationStates?.load(saved.id))?.positions.length) {
-          throw new Error(`主力即将从 ${before} 切到 ${after}，请先平掉模拟持仓再继续回放。`)
+        await notify({ type: 'flush', candle: cursor.candle })
+        const state = await simulationStates?.load(saved.id)
+        if (state?.positions.length || state?.pendingLimitOrders?.length) {
+          const [before, after] = await Promise.all([
+            service.contractAt(ticker, cursor.candle.closeTime, signal), service.contractAt(ticker, candle.closeTime, signal),
+          ])
+          if (before && after && before !== after) {
+            const instruction = state.pendingLimitOrders?.length
+              ? state.positions.length ? '请先平掉模拟持仓并撤销限价挂单' : '请先撤销限价挂单'
+              : '请先平掉模拟持仓'
+            throw new Error(`主力即将从 ${before} 切到 ${after}，${instruction}再继续回放。`)
+          }
         }
       }
       cursor.contractWindow = cmeTradingBounds(cmeTradingDay(candle.closeTime))
@@ -560,6 +566,8 @@ export function useCTraderReplayController(
     if (cursor === null || cursor.session.hasTrades || cursor.candle.closeTime === cursor.initial.closeTime ||
       cursor.session.playbackMode === 'tick') return
     pause()
+    if ((await simulationStates?.load(cursor.session.id))?.pendingLimitOrders?.length) return
+    signal.throwIfAborted()
     setEndNotice('')
     clockRef.current = null
     const { session: saved, initial } = cursor
@@ -573,7 +581,7 @@ export function useCTraderReplayController(
     moveCursor(cursor, candle ?? initial, candle === undefined ? 0 : Math.max(1, saved.currentIndex - 1))
     if (!saved.active && cursor.session.status === 'paused') updateCursor(cursor, { active: true })
     await publish(cursor)
-  }), [findStep, pause, publish, run, stepTimeframe, supportsTicks])
+  }), [findStep, pause, publish, run, simulationStates, stepTimeframe, supportsTicks])
 
   const reset = useCallback(() => run('重置回放失败', async signal => {
     const cursor = cursorRef.current

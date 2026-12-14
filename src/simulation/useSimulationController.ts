@@ -10,6 +10,8 @@ import type { ReplayOrderSettings } from '../replay/models'
 import type {
   FixedRiskOrderPreview,
   FixedRiskOrderSettings,
+  LimitEntry,
+  LimitOrderPreview,
   OrderPreview,
   OrderSizeInput,
   PositionSide,
@@ -30,8 +32,13 @@ export interface SimulationController {
     size: OrderSizeInput,
   ): Promise<OrderPreview | null>
   open(side: PositionSide, size: OrderSizeInput): Promise<void>
-  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number): FixedRiskOrderPreview
+  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number, entry?: LimitEntry): FixedRiskOrderPreview
   openFixedRiskOrder(settings: FixedRiskOrderSettings, stopLoss: number): void
+  previewLimitEntry(price: number): LimitEntry
+  previewLimitOrder(side: PositionSide, size: OrderSizeInput, price: number): LimitOrderPreview
+  placeLimitOrder(order: { side: PositionSide; size: OrderSizeInput; price: number } |
+    { entry: LimitEntry; settings: FixedRiskOrderSettings; stopLoss: number }): void
+  cancelLimitOrder(id: string): void
   setOrderSettings(settings: ReplayOrderSettings): Promise<boolean>
   setWalletBalance(value: string): Promise<boolean>
   reduce(side: PositionSide, quantity: string): Promise<void>
@@ -142,7 +149,8 @@ export function useSimulationController(
         return
       }
       try {
-      engine.processCandle(event.candle, event.sameTimeTick, event.okxRisk)
+        const { limitRejection } = engine.processCandle(event.candle, event.sameTimeTick, event.okxRisk)
+        if (limitRejection) setError(limitRejection)
       } catch (reason) {
         await publish(engine)
         throw reason
@@ -214,21 +222,50 @@ export function useSimulationController(
     [currentCandle, publish],
   )
 
-  const previewFixedRiskOrder = useCallback((settings: FixedRiskOrderSettings, stopLoss: number) => {
+  const activeOrderContext = useCallback(() => {
     const engine = engineRef.current
     const candle = replay.getCurrentCandle()
     if (!engine || !candle) throw new Error('模拟账户或当前回放价格尚未准备完成')
-    return engine.previewFixedRiskOrder(settings, stopLoss, candle.close)
+    return { engine, candle }
   }, [replay.getCurrentCandle])
 
+  const previewFixedRiskOrder = useCallback((settings: FixedRiskOrderSettings, stopLoss: number, entry?: LimitEntry) => {
+    const { engine, candle } = activeOrderContext()
+    return engine.previewFixedRiskOrder(settings, stopLoss, candle.close, entry)
+  }, [activeOrderContext])
+
   const openFixedRiskOrder = useCallback((settings: FixedRiskOrderSettings, stopLoss: number) => {
-    const engine = engineRef.current
-    const candle = replay.getCurrentCandle()
-    if (!engine || !candle) throw new Error('模拟账户或当前回放价格尚未准备完成')
+    const { engine, candle } = activeOrderContext()
     engine.openFixedRiskOrder(settings, stopLoss, candle)
     setError('')
     void publish(engine)
-  }, [publish, replay.getCurrentCandle])
+  }, [publish, activeOrderContext])
+
+  const previewLimitEntry = useCallback((price: number) => {
+    const { engine, candle } = activeOrderContext()
+    return engine.limitEntry(price, candle.close)
+  }, [activeOrderContext])
+
+  const previewLimitOrder = useCallback((side: PositionSide, size: OrderSizeInput, price: number) => {
+    const { engine, candle } = activeOrderContext()
+    return engine.previewLimitOrder(side, size, price, candle.close)
+  }, [activeOrderContext])
+
+  const placeLimitOrder = useCallback<SimulationController['placeLimitOrder']>(order => {
+    const { engine, candle } = activeOrderContext()
+    if ('entry' in order) engine.placeFixedRiskLimitOrder(order.entry, order.settings, order.stopLoss, candle)
+    else engine.placeLimitOrder(order.side, order.size, order.price, candle)
+    setError('')
+    void publish(engine)
+  }, [activeOrderContext, publish])
+
+  const cancelLimitOrder = useCallback((id: string) => {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.cancelLimitOrder(id)
+    setError('')
+    void publish(engine)
+  }, [publish])
 
   const setOrderSettings = useCallback(async (settings: ReplayOrderSettings): Promise<boolean> => {
     const engine = engineRef.current
@@ -354,6 +391,10 @@ export function useSimulationController(
     open,
     previewFixedRiskOrder,
     openFixedRiskOrder,
+    previewLimitEntry,
+    previewLimitOrder,
+    placeLimitOrder,
+    cancelLimitOrder,
     setOrderSettings,
     setWalletBalance,
     reduce,

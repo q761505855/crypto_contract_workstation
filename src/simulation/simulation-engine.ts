@@ -12,10 +12,13 @@ import type {
   FixedRiskOrderPreview,
   FixedRiskOrderSettings,
   LedgerEntryType,
+  LimitEntry,
+  LimitOrderPreview,
   OrderPreview,
   OrderSizeInput,
   PositionSide,
   SimulationLedgerEntry,
+  SimulationLimitOrder,
   SimulationPosition,
   SimulationState,
   StoredSimulationState,
@@ -305,11 +308,15 @@ export class SimulationEngine {
     size: OrderSizeInput,
     referencePrice: string,
   ): OrderPreview {
-    const existing = this.findPosition(side)
     const fillPrice = this.marketFillPrice(
       positive(referencePrice, '当前价格'),
       side === 'long' ? 'buy' : 'sell',
     )
+    return this.previewOpenAt(side, size, fillPrice)
+  }
+
+  private previewOpenAt(side: PositionSide, size: OrderSizeInput, fillPrice: Decimal): OrderPreview {
+    const existing = this.findPosition(side)
     const { quantity, margin } = this.resolveOrderSize(side, size, fillPrice)
     const notional = this.settlement(quantity.mul(fillPrice), fillPrice)
     const fee = this.commission(quantity, fillPrice)
@@ -355,16 +362,40 @@ export class SimulationEngine {
     }
   }
 
-  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLossValue: number, referencePrice: string): FixedRiskOrderPreview {
+  limitEntry(price: string | number, referencePrice: string, side?: PositionSide): LimitEntry {
+    const limit = positive(this.roundPrice(positive(price, '限价')), '限价')
+    const current = this.roundPrice(positive(referencePrice, '当前价格'))
+    const direction = side ?? (limit.lt(current) ? 'long' : 'short')
+    if (direction === 'long' ? limit.gte(current) : limit.lte(current)) {
+      throw new Error(direction === 'long' ? '买入限价须低于当前价格' : '卖出限价须高于当前价格')
+    }
+    if (this.state.config.ctrader && direction === 'short' && !this.state.config.ctrader.canShort) {
+      throw new Error('IC Markets 当前品种规格不允许做空')
+    }
+    return { side: direction, price: text(limit) }
+  }
+
+  previewLimitOrder(side: PositionSide, size: OrderSizeInput, price: number, referencePrice: string): LimitOrderPreview {
+    const entry = this.limitEntry(price, referencePrice, side)
+    const order = this.previewOpenAt(side, size, new Decimal(entry.price))
+    const { ctrader, okx } = this.state.config
+    return { ...entry, count: new Decimal(order.quantity).div(ctrader?.lotSize ?? okx?.contractValue ?? 1).toString(),
+      unit: ctrader ? '手' : okx || this.state.config.cmeFeePerContractSide !== undefined ? '张' : '份',
+      requiredMargin: order.requiredMargin }
+  }
+
+  previewFixedRiskOrder(settings: FixedRiskOrderSettings, stopLossValue: number, referencePrice: string, entry?: LimitEntry): FixedRiskOrderPreview {
     const maxLoss = positive(settings.maxLoss, '最大风险金额')
     const current = positive(referencePrice, '当前价格')
-    const reference = positive(this.roundPrice(current), '当前价格')
+    const limit = entry && this.limitEntry(entry.price, referencePrice, entry.side)
+    const reference = limit ? new Decimal(limit.price) : positive(this.roundPrice(current), '当前价格')
     const stop = positive(this.roundPrice(positive(stopLossValue, '止损价格')), '止损价格')
-    if (stop.eq(reference)) throw new Error('止损位不能与当前价格相同')
-    const side: PositionSide = stop.lt(reference) ? 'long' : 'short'
+    if (stop.eq(reference)) throw new Error(limit ? '止损位不能与限价相同' : '止损位不能与当前价格相同')
+    const side = stop.lt(reference) ? 'long' : 'short'
+    if (limit && limit.side !== side) throw new Error(limit.side === 'long' ? '多单止损须低于入场限价' : '空单止损须高于入场限价')
     this.requireProtectionDistance('stopLoss', stop, reference)
 
-    const fill = positive(this.marketFillPrice(current, side === 'long' ? 'buy' : 'sell'), '预计成交价')
+    const fill = limit ? reference : positive(this.marketFillPrice(current, side === 'long' ? 'buy' : 'sell'), '预计成交价')
     const distance = fill.minus(stop)
     const takeProfit = settings.takeProfitRatio === null ? null
       : positive(this.roundPrice(fill.plus(distance.mul(positive(settings.takeProfitRatio, '固定止盈比例')))), '止盈价格')
@@ -421,6 +452,35 @@ export class SimulationEngine {
     return this.executeOpen(order.side, { quantity: order.quantity }, candle, order)
   }
 
+  placeLimitOrder(side: PositionSide, size: OrderSizeInput, price: number, candle: MarketCandle): void {
+    const entry = this.limitEntry(price, candle.close, side)
+    const { quantity } = this.previewOpenAt(side, size, new Decimal(entry.price))
+    this.addLimitOrder({ ...entry, quantity, stopLossPrice: null, takeProfitPrice: null }, candle)
+  }
+
+  placeFixedRiskLimitOrder(entry: LimitEntry, settings: FixedRiskOrderSettings, stopLoss: number, candle: MarketCandle): void {
+    const limit = this.limitEntry(entry.price, candle.close, entry.side)
+    const order = this.previewFixedRiskOrder(settings, stopLoss, candle.close, limit)
+    if (order.unavailable) throw new Error(order.unavailable)
+    const { quantity, stopLossPrice, takeProfitPrice } = order
+    this.addLimitOrder({ ...limit, quantity, stopLossPrice, takeProfitPrice }, candle)
+  }
+
+  private addLimitOrder(order: Omit<SimulationLimitOrder, 'id' | 'placedAt'>, candle: MarketCandle): void {
+    this.state.pendingLimitOrders ??= []
+    this.state.pendingLimitOrders.push({ ...order, id: id(), placedAt: candle.closeTime })
+    this.touch()
+  }
+
+  cancelLimitOrder(id: string): void {
+    const orders = this.state.pendingLimitOrders
+    if (!orders) return
+    const index = orders.findIndex(order => order.id === id)
+    if (index < 0) return
+    orders.splice(index, 1)
+    this.touch()
+  }
+
   open(side: PositionSide, size: OrderSizeInput, candle: MarketCandle): SimulationTrade {
     return this.executeOpen(side, size, candle)
   }
@@ -430,10 +490,11 @@ export class SimulationEngine {
     size: OrderSizeInput,
     candle: MarketCandle,
     protection?: Pick<FixedRiskOrderPreview, 'stopLossPrice' | 'takeProfitPrice'>,
+    limitFill?: Decimal,
   ): SimulationTrade {
     const reference = positive(candle.close, '当前 K 线收盘价')
     const tradeSide: TradeSide = side === 'long' ? 'buy' : 'sell'
-    const fillPrice = this.marketFillPrice(reference, tradeSide)
+    const fillPrice = limitFill ?? this.marketFillPrice(reference, tradeSide)
     const { quantity, margin } = this.resolveOrderSize(side, size, fillPrice)
     const fee = this.commission(quantity, fillPrice)
     const available = decimal(
@@ -521,9 +582,9 @@ export class SimulationEngine {
       price: fillPrice,
       fee,
       liquidationFee: ZERO,
-      slippage: this.settlement(fillPrice.minus(reference).abs().mul(quantity), fillPrice),
+      slippage: limitFill ? ZERO : this.settlement(fillPrice.minus(reference).abs().mul(quantity), fillPrice),
       realizedPnl: ZERO,
-      reason: 'manual',
+      reason: limitFill ? 'limit' : 'manual',
     })
     this.attachTradeToLatestLedger(trade.tradeId)
     this.recalculate(reference, candle.openTime)
@@ -767,9 +828,56 @@ export class SimulationEngine {
         exitAction = action ?? exitAction
       }
     }
+    const limitResult = this.processLimitOrders(tradeCandle, riskCheckTime)
+    if (exitAction !== 'liquidation' && (limitResult.exitAction === 'stop_loss' || exitAction === null)) {
+      exitAction = limitResult.exitAction ?? exitAction
+    }
     this.recalculate(positive(tradeCandle.close, '当前成交价格'), tradeCandle.openTime)
     this.state.warning = okxRisk?.warning ?? null
-    return { exitAction, warning: this.state.warning }
+    return { exitAction, warning: this.state.warning, ...(limitResult.limitRejection && { limitRejection: limitResult.limitRejection }) }
+  }
+
+  private processLimitOrders(candle: MarketCandle, checkTime: number): { exitAction: TradeAction | null; limitRejection?: string } {
+    let exitAction: TradeAction | null = null
+    let limitRejection: string | undefined
+    // Same-time quotes are separate replay events. An OHLC bar only exposes its range after its close.
+    for (const order of [...this.state.pendingLimitOrders ?? []]) {
+      if (checkTime <= order.placedAt) continue
+      const limit = new Decimal(order.price)
+      const long = order.side === 'long'
+      if (long ? limit.lt(candle.low) : limit.gt(candle.high)) continue
+      const fill = this.roundPrice(long ? Decimal.min(limit, candle.open) : Decimal.max(limit, candle.open))
+      const size = { quantity: order.quantity }
+      this.recalculate(fill, candle.openTime)
+      try {
+        this.previewOpenAt(order.side, size, fill)
+      } catch (reason) {
+        this.cancelLimitOrder(order.id)
+        limitRejection = `${long ? '买入' : '卖出'}限价单 ${order.price} 已撤销 · ${reason instanceof Error ? reason.message : String(reason)}`
+        continue
+      }
+      this.executeOpen(order.side, size, { ...candle, close: text(fill) }, order.stopLossPrice === null ? undefined : {
+        stopLossPrice: order.stopLossPrice, takeProfitPrice: order.takeProfitPrice,
+      }, fill)
+      this.cancelLimitOrder(order.id)
+      const position = this.requirePosition(order.side)
+      if (order.stopLossPrice !== null && this.stopLossTouched(position, candle)) {
+        const stop = new Decimal(order.stopLossPrice)
+        this.closeTriggered(position, long ? Decimal.min(stop, fill) : Decimal.max(stop, fill), stop,
+          candle.openTime, 'stop_loss', 'stop_loss')
+        exitAction = 'stop_loss'
+      } else if (order.takeProfitPrice !== null) {
+        const target = new Decimal(order.takeProfitPrice)
+        // For an intrabar entry, a favorable extreme may predate the fill. The close always follows it.
+        const filledAtOpen = long ? limit.gte(candle.open) : limit.lte(candle.open)
+        const profitTouched = filledAtOpen ? this.takeProfitTouched(position, candle) : long ? target.lte(candle.close) : target.gte(candle.close)
+        if (profitTouched) {
+          this.closeTriggered(position, target, target, candle.openTime, 'take_profit', 'take_profit')
+          exitAction ??= 'take_profit'
+        }
+      }
+    }
+    return { exitAction, limitRejection }
   }
 
   private accrueFunding(candle: MarketCandle, risk: OkxReplayRisk): void {

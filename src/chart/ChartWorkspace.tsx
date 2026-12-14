@@ -28,7 +28,7 @@ import {
   type LoadedArchiveRange,
   type SimulationOverlayState,
 } from './pro-chart-adapter'
-import type { FixedRiskOrderPlacement } from './fixed-risk-order-picker'
+import type { ChartOrderPlacement } from './fixed-risk-order-picker'
 import { SymbolPicker } from './SymbolPicker'
 import { PeriodSelector } from './PeriodSelector'
 import {
@@ -67,7 +67,7 @@ export interface ChartWorkspaceProps {
     period: Period
   }, userSelectedSymbol?: boolean) => void
   simulationOverlays?: SimulationOverlayState
-  fixedRiskOrderPlacement?: FixedRiskOrderPlacement
+  chartOrderPlacement?: ChartOrderPlacement
   showTradeOverlays?: boolean
   jumpRequest?: ChartJumpRequest | null
   onJumpComplete?: (timestamp: number | null) => void
@@ -143,7 +143,7 @@ export function ChartWorkspace({
   reloadKey = 0,
   onSelectionChange,
   simulationOverlays,
-  fixedRiskOrderPlacement,
+  chartOrderPlacement,
   showTradeOverlays = true,
   jumpRequest = null,
   onJumpComplete,
@@ -585,13 +585,13 @@ export function ChartWorkspace({
     if (simulationOverlays !== undefined) {
       adapterRef.current?.setSimulationOverlays(showTradeOverlays
         ? simulationOverlays
-        : { ...simulationOverlays, positions: [], trades: [] }, tradeMarkerStyle)
+        : { ...simulationOverlays, positions: [], trades: [], limitOrders: [] }, tradeMarkerStyle)
     }
   }, [period.text, showTradeOverlays, simulationOverlays, tradeMarkerStyle])
 
   useEffect(() => {
-    if (fixedRiskOrderPlacement) return adapterRef.current?.setFixedRiskOrderPlacement?.(fixedRiskOrderPlacement)
-  }, [fixedRiskOrderPlacement])
+    if (chartOrderPlacement) return adapterRef.current?.setChartOrderPlacement?.(chartOrderPlacement)
+  }, [chartOrderPlacement])
 
   useEffect(() => {
     if (jumpRequest === null) return

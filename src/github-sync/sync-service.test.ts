@@ -805,11 +805,12 @@ describe('GitHubSyncService', () => {
     const engine = SimulationEngine.create(replay)
     engine.open('long', { quantity: '1' }, row)
     expect(engine.closeAll('long', row).fee).toBe('2.87')
+    engine.placeFixedRiskLimitOrder(engine.limitEntry(98, row.close), { maxLoss: '100', takeProfitRatio: '2' }, 95, row)
     await new IndexedDbSimulationStateStore(sourceDb).save(engine.snapshot())
     const remote = new MemoryGitHubClient()
     await source.upload(client(remote), 'stop', { config: false, sessions: true, marketData: false })
     await target.pull(client(remote))
-    expect((await targetBackups.exportSession(replay.id)).data).toMatchObject({ sessions: [replay], simulations: [engine.snapshot()] })
+    expect((await targetBackups.exportSession(replay.id)).data).toEqual({ sessions: [replay], simulations: [engine.snapshot()] })
     const path = `sessions/${replay.id}.json`
     const manifestFile = remote.files.get('manifest.json')!
     const manifest = JSON.parse(decoder.decode(manifestFile.bytes))

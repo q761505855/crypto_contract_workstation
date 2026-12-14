@@ -42,7 +42,7 @@ export function TradeHistory({ trades, currency, usesLots, volumeText, quantityL
       return <li key={trade.tradeId} className="history-row history-trade">
         <div className="history-identity">
           <div className="history-row-title">
-            <strong data-risk={trade.action === 'liquidation' || undefined}>{actionLabels[trade.action]}</strong>
+            <strong data-risk={trade.action === 'liquidation' || undefined}>{trade.reason === 'limit' ? '限价' : ''}{actionLabels[trade.action]}</strong>
             <span className="history-badge" data-tone={isLong ? 'positive' : 'negative'}>{isLong ? '多仓' : '空仓'}</span>
           </div>
           <span className="history-time">{formatDisplayTime(trade.timestamp, undefined, 'second')}</span>

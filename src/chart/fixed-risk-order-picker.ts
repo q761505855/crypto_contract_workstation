@@ -1,27 +1,31 @@
 import type { Chart } from 'klinecharts'
 import { displayAmount } from '../format-amount'
-import type { FixedRiskOrderPreview } from '../simulation/models'
+import type { FixedRiskOrderPreview, LimitEntry, LimitOrderPreview } from '../simulation/models'
 import { SimulationPriceLabels, type PriceLabel } from './simulation-price-labels'
 import { SIMULATION_BUY_COLOR, SIMULATION_PRICE_LINE, SIMULATION_SELL_COLOR } from './simulation-price-line'
 
-export interface FixedRiskOrderPlacement {
+export type ChartOrderPlacement = {
   currency: string
-  preview(price: number): FixedRiskOrderPreview
   submit(price: number): void
   cancel(): void
-}
+} & (
+  { stage: 'entry'; needsStop: boolean; preview(price: number): LimitEntry | LimitOrderPreview } |
+  { stage: 'stop'; entry?: LimitEntry; preview(price: number): FixedRiskOrderPreview }
+)
 
 const paneId = 'candle_pane'
 const stopId = 'fixed-risk-order-stop'
 const profitId = 'fixed-risk-order-profit'
+const entryId = 'limit-order-entry'
 
-export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: FixedRiskOrderPlacement): () => void {
+export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: ChartOrderPlacement): () => void {
   const events = new AbortController()
   const options = { signal: events.signal }
   const labels = new SimulationPriceLabels(chart, pane)
   const surface = document.createElement('div')
   surface.className = 'fixed-risk-order-picker'
-  surface.dataset.testid = 'fixed-risk-order-picker'
+  const isLimit = placement.stage === 'entry' || placement.entry !== undefined
+  surface.dataset.testid = isLimit ? 'limit-order-picker' : 'fixed-risk-order-picker'
   const toolbar = document.createElement('div')
   toolbar.className = 'fixed-risk-order-toolbar'
   const status = document.createElement('div')
@@ -31,7 +35,7 @@ export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: 
   cancel.textContent = '取消选点'
   const confirm = document.createElement('button')
   confirm.type = 'button'
-  confirm.textContent = '确认开仓'
+  confirm.textContent = placement.stage === 'entry' && placement.needsStop ? '下一步' : isLimit ? '确认挂单' : '确认开仓'
   confirm.hidden = true
   toolbar.append(status, confirm, cancel)
   surface.append(toolbar)
@@ -39,7 +43,9 @@ export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: 
   let touchPrice: number | undefined
   let pointerType = ''
   let submitted = false
-  status.textContent = '选择止损位 · 左键确认 · Esc 退出'
+  status.textContent = placement.stage === 'entry' ? '选择入场限价 · 左键确认 · Esc 退出'
+    : placement.entry ? `限价 ${placement.entry.price} · 选择止损位 · 左键挂单 · Esc 退出`
+    : '选择止损位 · 左键确认 · Esc 退出'
 
   function priceAt(event: MouseEvent): number | undefined {
     const y = event.clientY - pane.getBoundingClientRect().top
@@ -61,8 +67,21 @@ export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: 
   }
 
   const amount = (value: string) => `${displayAmount(value)} ${placement.currency}`
+  if (placement.stage === 'stop' && placement.entry) {
+    drawLine({ id: entryId, side: 'left', price: Number(placement.entry.price), name: '已选入场限价', color: '#87bbff' })
+  }
+
   function show(price: number): boolean {
     try {
+      if (placement.stage === 'entry') {
+        const entry = placement.preview(price)
+        const name = entry.side === 'long' ? '买入限价' : '卖出限价'
+        const size = 'count' in entry ? ` · ${entry.count} ${entry.unit} · 保证金 ${amount(entry.requiredMargin)}` : ' · 点击后选择止损'
+        drawLine({ id: entryId, side: 'right', price: Number(entry.price), name, color: '#87bbff' })
+        status.textContent = `${name} ${entry.price}${size}`
+        surface.removeAttribute('data-unavailable')
+        return true
+      }
       const order = placement.preview(price)
       const side = order.side === 'long' ? '做多' : '做空'
       drawLine({ id: stopId, side: 'right', price: Number(order.stopLossPrice),
@@ -77,14 +96,14 @@ export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: 
       } else removeLine(profitId)
       const summary = order.unavailable ??
         `${side} ${order.count} ${order.unit}（最多 ${order.maxCount} ${order.unit}） · 止损 ${order.stopLossPrice} · 本单预计亏损 ${amount(order.estimatedLoss)}`
-      status.textContent = summary + profit
+      status.textContent = (placement.entry ? `限价 ${placement.entry.price} · ` : '') + summary + profit
       surface.toggleAttribute('data-unavailable', order.unavailable !== null)
       return order.unavailable === null
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason)
       status.textContent = message
       surface.setAttribute('data-unavailable', '')
-      drawLine({ id: stopId, side: 'right', price, name: '无法成交', color: SIMULATION_SELL_COLOR })
+      drawLine({ id: placement.stage === 'entry' ? entryId : stopId, side: 'right', price, name: isLimit ? '无法挂单' : '无法成交', color: SIMULATION_SELL_COLOR })
       removeLine(profitId)
       return false
     }
@@ -133,6 +152,7 @@ export function placeFixedRiskOrder(chart: Chart, pane: HTMLElement, placement: 
     surface.remove()
     removeLine(stopId)
     removeLine(profitId)
+    removeLine(entryId)
     labels.dispose()
   }
 }

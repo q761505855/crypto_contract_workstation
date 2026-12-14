@@ -87,6 +87,68 @@ const icMarketsTerms: CTraderTradingTerms = {
 }
 const IC_MARKETS_CONFIG = { ...ZERO_FEE_CONFIG, maintenanceMarginRate: '0', leverage: 100, ctrader: icMarketsTerms }
 
+describe('limit orders', () => {
+  it('waits for newly revealed prices, fills a gap at a better price without slippage, and records the execution', () => {
+    const replay = session({ ...ZERO_FEE_CONFIG, slippageRate: '0.02' })
+    const engine = SimulationEngine.create(replay)
+    expect(() => engine.placeLimitOrder('long', { quantity: '2' }, 101, candle(0))).toThrow('买入限价')
+    engine.placeLimitOrder('long', { quantity: '2' }, 98, candle(0, { low: '96' }))
+    expect(engine.snapshot()).toMatchObject({
+      pendingLimitOrders: [{ side: 'long', price: '98', quantity: '2', placedAt: 59_999 }], positions: [], trades: [],
+    })
+    expect(engine.snapshot().account.usedMargin).toBe('0')
+    const restored = SimulationEngine.restore(engine.snapshot(), replay)
+    restored.processCandle(candle(0, { low: '96' }))
+    restored.processCandle(candle(60_000, { low: '99' }))
+    expect(restored.snapshot().pendingLimitOrders).toHaveLength(1)
+    restored.processCandle(candle(120_000, { open: '97', close: '99', low: '96' }))
+    expect(restored.snapshot()).toMatchObject({
+      pendingLimitOrders: [], positions: [{ entryPrice: '97', lastPrice: '99' }],
+      trades: [{ reason: 'limit', action: 'open', price: '97', slippage: '0' }],
+    })
+  })
+
+  it('sizes the short at its selected entry, attaches protection only on fill and honors the next same-time tick', () => {
+    const engine = SimulationEngine.create(session({ ...ZERO_FEE_CONFIG, slippageRate: '0.02' }))
+    const settings = { maxLoss: '12', takeProfitRatio: '2' }
+    const entry = engine.limitEntry(105, '100')
+    expect(engine.previewFixedRiskOrder(settings, 110, '100', entry)).toMatchObject({
+      side: 'short', count: '2', estimatedLoss: '10', stopLossPrice: '110', takeProfitPrice: '95',
+    })
+    const tick = (price: string) => ({ ...candle(0, { close: price }), closeTime: 0 })
+    expect(() => engine.placeFixedRiskLimitOrder(entry, settings, 103, tick('100'))).toThrow('空单止损')
+    engine.placeFixedRiskLimitOrder(entry, settings, 110, tick('100'))
+    expect(engine.snapshot().positions).toEqual([])
+    engine.processCandle(tick('106'), true)
+    expect(engine.snapshot().positions[0]).toMatchObject({ entryPrice: '106', takeProfitPrice: '95', stopLossPrice: '110' })
+    expect(engine.processCandle(tick('110'), true).exitAction).toBe('stop_loss')
+  })
+
+  it('executes a known same-bar stop and ignores a favorable extreme that may precede an intrabar entry', () => {
+    const engine = SimulationEngine.create(session())
+    const entry = engine.limitEntry(98, '100')
+    const settings = { maxLoss: '3', takeProfitRatio: '2' }
+    engine.placeFixedRiskLimitOrder(entry, settings, 95, candle(0))
+    expect(engine.processCandle(candle(60_000, { high: '109', low: '97', close: '99' })).exitAction).toBeNull()
+    expect(engine.snapshot().positions[0]).toMatchObject({ entryPrice: '98', stopLossPrice: '95', takeProfitPrice: '104' })
+    engine.placeFixedRiskLimitOrder(engine.limitEntry(97, '99'), settings, 94, candle(60_000, { close: '99' }))
+    const result = engine.processCandle(candle(120_000, { open: '99', high: '100', low: '93', close: '96' }))
+    expect(result.exitAction).toBe('stop_loss')
+    expect(engine.snapshot().trades.slice(-2)).toMatchObject([{ reason: 'limit', price: '97' }, { reason: 'stop_loss', price: '94' }])
+  })
+
+  it('rechecks funding on touch and never fills a canceled order', () => {
+    const engine = SimulationEngine.create(session())
+    engine.placeLimitOrder('long', { quantity: '2' }, 99, candle(0))
+    engine.placeLimitOrder('short', { quantity: '2' }, 101, candle(0))
+    engine.cancelLimitOrder(engine.snapshot().pendingLimitOrders![1].id)
+    engine.setWalletBalance('1', 60_000)
+    const result = engine.processCandle(candle(60_000, { low: '98', high: '102' }))
+    expect(result.limitRejection).toContain('可用余额不足')
+    expect(engine.snapshot()).toMatchObject({ pendingLimitOrders: [], trades: [], positions: [] })
+  })
+})
+
 describe('fixed-risk orders', () => {
   it('rounds NQ contracts down after accounting for the multiplier, slippage and both trade fees', () => {
     const terms = { ...ZERO_FEE_CONFIG, slippageRate: '0.01', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 }
