@@ -2024,6 +2024,51 @@ test('loads later candles across a weekend when panning before replay starts', a
   expect(new Set(timestamps).size).toBe(timestamps.length)
 })
 
+test('marks a profitable micro scalp on the closing fill and chart and restores its profit share', async ({ page }) => {
+  const start = Date.UTC(2026, 10, 20, 14, 20)
+  const at = start + minute
+  await page.clock.setFixedTime(new Date(start + 10 * minute))
+  await connectFixture(page, false, { ticks: [
+    { timestamp: at + 100, price: 110010 }, { timestamp: at + 1100, price: 110100 },
+  ] })
+  await installViewportProbe(page)
+  await page.goto('./')
+  const controls = page.getByTestId('replay-controls')
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 1m', exact: true }).click()
+  await expect(controls.getByRole('button', { name: '创建回放', exact: true })).toBeEnabled()
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const inputTime = await page.evaluate(time => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), start)
+  const locate = page.getByRole('dialog', { name: '图表时间定位' })
+  await locate.getByLabel('图表跳转时间').fill(inputTime)
+  await locate.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect(controls.locator('.replay-start-time')).toContainText(inputTime.replace('T', ' '))
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await controls.getByLabel('步进周期').selectOption('1s')
+  const next = controls.getByRole('button', { name: '下一根', exact: true })
+  await next.click()
+  await expect(controls).toContainText('第 2 步')
+  await page.getByRole('button', { name: '开多', exact: true }).click()
+  const position = page.getByTestId('position-long')
+  await expect(position).toBeVisible()
+  await next.click()
+  await expect(controls).toContainText('第 3 步')
+  await position.getByRole('button', { name: '减仓 / 平仓' }).click()
+  await page.getByRole('button', { name: '全部平仓', exact: true }).click()
+  await page.getByRole('tab', { name: '成交记录' }).click()
+  const rows = page.getByRole('tabpanel', { name: '成交记录' }).getByRole('listitem')
+  await expect(rows.first()).toContainText('微型 scalp · 1 秒')
+  await expect(rows.last()).not.toContainText('微型 scalp')
+  await expect.poll(() => page.evaluate(() => {
+    const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+    const overlay = coreChart.getOverlayById('simulation-trade-markers')
+    return overlay?.extendData.trades.map((trade: { microScalp: boolean }) => trade.microScalp)
+  })).toEqual([false, true])
+  await page.reload()
+  await page.getByRole('tab', { name: '复盘统计' }).click()
+  await expect(page.getByText('微型 scalp 盈利占比').locator('..')).toContainText('100.00%')
+})
+
 test('replays ticks and seconds on a native 5m chart and restores a same-time quote cursor', async ({ page }) => {
   const start = Date.UTC(2026, 10, 20, 14, 20)
   const at = start + 5 * minute

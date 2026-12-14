@@ -68,12 +68,13 @@ function formatLoadedArchiveRange({ first, last, timeZone }: LoadedArchiveRange)
   return `${clock} ${start}${start === end ? '' : ` 至 ${endLabel}`}`
 }
 
-function tradeOverlay(trade: SimulationTrade, number: number): SimulationTradeLabel {
+function tradeOverlay(trade: SimulationTrade, number: number, microScalp: boolean): SimulationTradeLabel {
   return {
     timestamp: trade.timestamp,
     price: Number(trade.price),
     side: trade.positionSide,
     number,
+    microScalp,
     realizedPnl: trade.action === 'open' || trade.action === 'add' ? null : Number(trade.realizedPnl),
   }
 }
@@ -425,7 +426,8 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           },
         }
       }),
-      trades: state.trades.slice(firstMarker).map((trade, index) => tradeOverlay(trade, firstMarker + index + 1)),
+      trades: state.trades.slice(firstMarker).map((trade, index) =>
+        tradeOverlay(trade, firstMarker + index + 1, simulation.review.microScalpDurations.has(trade.tradeId))),
     }
   }, [
     marketSelection.symbol.pricePrecision,
@@ -434,6 +436,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     simulation.closeAll,
     simulation.setStopLoss,
     simulation.setTakeProfit,
+    simulation.review,
     simulation.state,
   ])
 

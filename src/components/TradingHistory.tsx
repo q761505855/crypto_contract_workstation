@@ -26,8 +26,9 @@ function Amount({ value, currency, digits = 4, signed = false }: {
   </span>
 }
 
-export function TradeHistory({ trades, currency, usesLots, volumeText, quantityLabel }: {
+export function TradeHistory({ trades, microScalpDurations, currency, usesLots, volumeText, quantityLabel }: {
   trades: readonly SimulationTrade[]
+  microScalpDurations: ReadonlyMap<string, number>
   currency: string
   usesLots: boolean
   quantityLabel?: string
@@ -39,11 +40,14 @@ export function TradeHistory({ trades, currency, usesLots, volumeText, quantityL
     {[...trades].reverse().map(trade => {
       const isLong = trade.positionSide === 'long'
       const opening = trade.action === 'open' || trade.action === 'add'
+      const holdingMs = microScalpDurations.get(trade.tradeId)
       return <li key={trade.tradeId} className="history-row history-trade">
         <div className="history-identity">
           <div className="history-row-title">
             <strong data-risk={trade.action === 'liquidation' || undefined}>{trade.reason === 'limit' ? '限价' : ''}{actionLabels[trade.action]}</strong>
             <span className="history-badge" data-tone={isLong ? 'positive' : 'negative'}>{isLong ? '多仓' : '空仓'}</span>
+            {holdingMs !== undefined && <span className="history-badge" data-tone="scalp"
+              title="持仓不足 10 秒，全部平仓后净盈利">微型 scalp · {holdingMs / 1000} 秒</span>}
           </div>
           <span className="history-time">{formatDisplayTime(trade.timestamp, undefined, 'second')}</span>
         </div>

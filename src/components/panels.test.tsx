@@ -5,6 +5,7 @@ import { DEFAULT_SYMBOL, SUPPORTED_PERIODS } from '../chart/chart-config'
 import type { MarketCandle } from '../market-data/models'
 import { ReplayEngine } from '../replay/replay-engine'
 import { SimulationEngine } from '../simulation/simulation-engine'
+import { summarizeClosedPositions } from '../simulation/review-statistics'
 import type { SimulationController } from '../simulation/useSimulationController'
 import { SimulationOrder, SimulationDock, type TradingTab } from './TradingWorkspace'
 
@@ -23,7 +24,7 @@ function Harness({ closePrice = candle.close }: { closePrice?: string }) {
   const [tab, setTab] = useState<TradingTab>('positions')
   const publish = () => setState(engine.snapshot())
   const simulation: SimulationController = {
-    state, busy: false, error: '', clearError() {},
+    state, review: summarizeClosedPositions(state.trades), busy: false, error: '', clearError() {},
     async preview(side, size) { return engine.previewOpen(side, size, candle.close) },
     async open(side, size) { engine.open(side, size, candle); publish() },
     previewFixedRiskOrder(settings, stop) { return engine.previewFixedRiskOrder(settings, stop, candle.close) },
@@ -124,8 +125,13 @@ it('distinguishes opening trades and realized gains, and shows signed wallet mov
   const [close, open] = rows('成交记录')
   expect(close).toHaveTextContent('平仓')
   expect(close).toHaveTextContent('多仓')
+  expect(close).toHaveTextContent('微型 scalp · 0 秒')
   expect(close).toHaveTextContent(/已实现盈亏\s*\+\d+\.\d+ USDT/)
   expect(open).toHaveTextContent('开仓')
+  expect(open).not.toHaveTextContent('微型 scalp')
+
+  selectTab('复盘统计')
+  expect(screen.getByText('微型 scalp 盈利占比').nextElementSibling).toHaveTextContent('100.00%')
 
   selectTab('账户流水')
   const [fee, pnl, , initial] = rows('账户流水')
@@ -157,4 +163,7 @@ it('shows wallet costs while a position is open and classifies its net loss once
   selectTab('复盘统计')
   expect(stats().getByText('完整平仓', { exact: true }).nextElementSibling).toHaveTextContent('1')
   expect(stats().getByText('胜率', { exact: true }).nextElementSibling).toHaveTextContent('0.00%')
+  expect(stats().getByText('微型 scalp 盈利占比').nextElementSibling).toHaveTextContent('—')
+  selectTab('成交记录')
+  expect(screen.queryByText(/微型 scalp/)).not.toBeInTheDocument()
 })

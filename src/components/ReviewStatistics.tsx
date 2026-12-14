@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type PointerEvent } from 'react'
 import { displayAmount, displayRate } from '../format-amount'
 import { formatDisplayTime } from '../format-display-time'
 import type { SimulationState } from '../simulation/models'
-import { buildBalanceCurve, summarizeClosedPositions, type BalancePoint } from '../simulation/review-statistics'
+import { buildBalanceCurve, type summarizeClosedPositions, type BalancePoint } from '../simulation/review-statistics'
 import './review-statistics.css'
 
 const chartPercent = new Intl.NumberFormat('zh-CN', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 4 })
@@ -95,8 +95,11 @@ export function BalanceChart({ points, currency, balanceLabel = '钱包余额', 
   </section>
 }
 
-export function ReviewStatistics({ state, currency }: { state: SimulationState; currency: string }) {
-  const outcomes = useMemo(() => summarizeClosedPositions(state.trades), [state.trades])
+export function ReviewStatistics({ state, outcomes, currency }: {
+  state: SimulationState
+  outcomes: ReturnType<typeof summarizeClosedPositions>
+  currency: string
+}) {
   const curve = useMemo(() => buildBalanceCurve(state.account.initialBalance, state.ledger), [state.account.initialBalance, state.ledger])
   const { totalReturn, totalReturnRate } = state.stats
   const net = Number(totalReturn)
@@ -147,9 +150,13 @@ export function ReviewStatistics({ state, currency }: { state: SimulationState; 
             ['最大单笔盈利', <Money value={outcomes.largestWin} currency={currency} signed />],
             ['最大单笔亏损', <Money value={outcomes.largestLoss} currency={currency} />],
             ['强平次数', outcomes.liquidations],
+            ['微型 scalp 盈利占比', outcomes.microScalpProfitShare === null ? '—' : displayRate(outcomes.microScalpProfitShare)],
           ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>
         <p className="review-note">净盈亏合计分批减仓，并扣除交易及强平费用。</p>
+        <p className="review-note">{outcomes.microScalpProfitShare === null
+          ? '微型 scalp 只计持仓不足 10 秒的盈利仓位。暂无盈利仓位。'
+          : <>持仓不足 10 秒的盈利 <Money value={outcomes.microScalpProfit} currency={currency} /> ÷ 全部盈利 <Money value={outcomes.totalProfit} currency={currency} />，亏损不抵扣。</>}</p>
       </section>
     </div>
   </div>

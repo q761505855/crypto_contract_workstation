@@ -293,8 +293,9 @@ export function SimulationDock({ simulation, onClose, tab, onTabChange, pricePre
             <div className="position-actions"><button type="button" disabled={simulation.busy}
               onClick={() => simulation.cancelLimitOrder(order.id)}>撤单</button></div>
           </article>)}</div>)}
-        {tab === 'trades' && <TradeHistory trades={state.trades} currency={currency} usesLots={terms !== undefined} volumeText={volumeText} quantityLabel={quantityLabel} />}
-        {tab === 'stats' && <ReviewStatistics key={state.sessionId} state={state} currency={currency} />}
+        {tab === 'trades' && <TradeHistory trades={state.trades} microScalpDurations={simulation.review.microScalpDurations}
+          currency={currency} usesLots={terms !== undefined} volumeText={volumeText} quantityLabel={quantityLabel} />}
+        {tab === 'stats' && <ReviewStatistics key={state.sessionId} state={state} outcomes={simulation.review} currency={currency} />}
         {tab === 'ledger' && <AccountLedger entries={state.ledger} currency={currency} usesLots={terms !== undefined} />}
       </>}
     </div>

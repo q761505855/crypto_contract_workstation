@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js'
 import type { ReplaySession } from '../replay/models'
 import type { SimulationState } from './models'
-import { closedPositionPnl, summarizePositionPnl, type BalancePoint } from './review-statistics'
+import { closedPositions, summarizePositionPnl, type BalancePoint } from './review-statistics'
 
 export const SESSION_ANALYSIS_BASE = 10_000
 const UTC_DAY = 86_400_000
@@ -46,7 +46,7 @@ function summarizeSession(session: ReplaySession, state: SimulationState): Sessi
 
   return {
     changes, openingExposure, fills: state.trades.length,
-    outcomes: closedPositionPnl(state.trades).map(scale),
+    outcomes: closedPositions(state.trades).map(position => scale(position.netPnl)),
     days: { first: Math.floor(session.startTime / UTC_DAY), last: Math.floor(Math.max(session.currentTime, lastPostingTime) / UTC_DAY) },
   }
 }

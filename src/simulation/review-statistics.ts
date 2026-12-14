@@ -1,16 +1,18 @@
 import Decimal from 'decimal.js'
 import type { PositionSide, SimulationLedgerEntry, SimulationTrade } from './models'
 
-export function closedPositionPnl(trades: readonly SimulationTrade[]): Decimal[] {
-  const active = new Map<PositionSide, { quantity: Decimal; netPnl: Decimal }>()
-  const outcomes: Decimal[] = []
+const MICRO_SCALP_LIMIT_MS = 10_000
+
+export function closedPositions(trades: readonly SimulationTrade[]) {
+  const active = new Map<PositionSide, { quantity: Decimal; netPnl: Decimal; openedAt: number }>()
+  const outcomes: { netPnl: Decimal; closeTradeId: string; holdingMs: number }[] = []
 
   for (const trade of trades) {
     const { action, positionSide } = trade
     const quantity = new Decimal(trade.quantity)
     const netPnl = new Decimal(trade.realizedPnl).minus(trade.fee).minus(trade.liquidationFee)
     if (action === 'open') {
-      active.set(positionSide, { quantity, netPnl })
+      active.set(positionSide, { quantity, netPnl, openedAt: trade.timestamp })
       continue
     }
 
@@ -21,7 +23,9 @@ export function closedPositionPnl(trades: readonly SimulationTrade[]): Decimal[]
     if (position.quantity.gt(0)) continue
 
     active.delete(positionSide)
-    if (position.quantity.isZero()) outcomes.push(position.netPnl)
+    if (position.quantity.isZero()) {
+      outcomes.push({ netPnl: position.netPnl, closeTradeId: trade.tradeId, holdingMs: trade.timestamp - position.openedAt })
+    }
   }
   return outcomes
 }
@@ -55,6 +59,7 @@ export function summarizePositionPnl(outcomes: readonly Decimal[]) {
     wins,
     losses,
     breakevens,
+    totalProfit: winTotal.toString(),
     winRate: wins + losses ? new Decimal(wins).div(wins + losses).toString() : null,
     payoffRatio: averageWin && averageLoss ? averageWin.div(averageLoss.abs()).toString() : null,
     profitFactor: losses ? winTotal.div(lossTotal.abs()).toString() : wins ? 'Infinity' : null,
@@ -66,7 +71,23 @@ export function summarizePositionPnl(outcomes: readonly Decimal[]) {
 }
 
 export function summarizeClosedPositions(trades: readonly SimulationTrade[]) {
-  return { ...summarizePositionPnl(closedPositionPnl(trades)), liquidations: trades.filter(trade => trade.action === 'liquidation').length }
+  const positions = closedPositions(trades)
+  const summary = summarizePositionPnl(positions.map(position => position.netPnl))
+  const microScalpDurations = new Map<string, number>()
+  let microScalpProfit = new Decimal(0)
+  for (const { netPnl, closeTradeId, holdingMs } of positions) {
+    if (netPnl.gt(0) && holdingMs >= 0 && holdingMs < MICRO_SCALP_LIMIT_MS) {
+      microScalpDurations.set(closeTradeId, holdingMs)
+      microScalpProfit = microScalpProfit.plus(netPnl)
+    }
+  }
+  return {
+    ...summary,
+    microScalpDurations,
+    microScalpProfit: microScalpProfit.toString(),
+    microScalpProfitShare: summary.wins ? microScalpProfit.div(summary.totalProfit).toString() : null,
+    liquidations: trades.filter(trade => trade.action === 'liquidation').length,
+  }
 }
 
 export interface BalancePoint {

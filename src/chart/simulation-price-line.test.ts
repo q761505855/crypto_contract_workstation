@@ -67,6 +67,16 @@ it('applies custom colors and independently hides numbers, amounts and arrows', 
     .toEqual(['#5', '#4', '#3', '#2', '#1'])
 })
 
+it('marks micro scalps next to the arrow even with numbers and amounts off, following arrow visibility', () => {
+  const fills = [trades[0], { ...trades[1], microScalp: true }]
+  const style = { ...DEFAULT_TRADE_MARKER_STYLE, showNumber: false, showAmount: false }
+  const figures = draw(style, fills)
+  expect(figures.filter(figure => figure.type === 'text')).toMatchObject([
+    { attrs: { text: '微', x: 194, y: 94 }, styles: { color: '#ffda86a6' } },
+  ])
+  expect(draw({ ...style, transparency: 100 }, fills)).toEqual([])
+})
+
 it('packs overlapping fills close to their price and skips space for hidden arrows', () => {
   const fills = Array.from({ length: 3 }, (_, index) => ({ ...trades[1], number: index + 1 }))
   const figures = draw(DEFAULT_TRADE_MARKER_STYLE, fills)

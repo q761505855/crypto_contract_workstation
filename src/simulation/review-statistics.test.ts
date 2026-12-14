@@ -38,6 +38,38 @@ it('leaves ratios undefined until their required samples exist', () => {
     .toMatchObject({ winRate: '0', payoffRatio: null, averageWin: null })
 })
 
+it('weights micro scalps by net profit, timing each side from its first entry to its final exit', () => {
+  const exit = { ...trade('short', 'take_profit', '1', '7', '0.5'), timestamp: 10_999 }
+  const result = summarizeClosedPositions([
+    trade('long', 'open', '1'),
+    { ...trade('short', 'open', '2', '0', '0.5'), timestamp: 1000 },
+    { ...trade('short', 'reduce', '1', '-1'), timestamp: 2000 },
+    { ...trade('long', 'add', '1'), timestamp: 9000 },
+    { ...trade('long', 'close', '2', '15'), timestamp: 10_000 },
+    exit,
+    { ...trade('short', 'open', '1'), timestamp: 11_000 },
+    { ...trade('short', 'stop_loss', '1', '-100'), timestamp: 11_001 },
+    { ...trade('long', 'open', '2'), timestamp: 12_000 },
+    { ...trade('long', 'reduce', '1', '50'), timestamp: 12_001 },
+  ])
+  expect(result.microScalpDurations).toEqual(new Map([[exit.tradeId, 9999]]))
+  expect(result).toMatchObject({
+    wins: 2, losses: 1, totalProfit: '20', microScalpProfit: '5', microScalpProfitShare: '0.25',
+  })
+})
+
+it('excludes fee-adjusted losses and breakevens and distinguishes no winners from no micro scalps', () => {
+  const trades = [
+    trade('long', 'open', '1', '0', '1'), trade('long', 'close', '1', '2', '1'),
+    trade('short', 'open', '1'), trade('short', 'liquidation', '1', '1', '0', '2'),
+  ]
+  expect(summarizeClosedPositions(trades)).toMatchObject({
+    losses: 1, breakevens: 1, microScalpDurations: new Map(), microScalpProfitShare: null,
+  })
+  expect(summarizeClosedPositions([...trades, trade('short', 'open', '1'),
+    { ...trade('short', 'close', '1', '4'), timestamp: 10_000 }]).microScalpProfitShare).toBe('0')
+})
+
 function entry(type: SimulationLedgerEntry['type'], balanceAfter: string, timestamp: number, tradeId: string | null = null): SimulationLedgerEntry {
   return { entryId: crypto.randomUUID(), sessionId: 'review', timestamp, type, balanceAfter, amount: '0', tradeId }
 }

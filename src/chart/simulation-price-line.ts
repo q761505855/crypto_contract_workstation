@@ -16,6 +16,7 @@ export interface SimulationTradeLabel {
   price: number
   side: 'long' | 'short'
   number: number
+  microScalp?: boolean
   realizedPnl: number | null
 }
 
@@ -131,7 +132,9 @@ const simulationTradeLabel: OverlayTemplate = {
       const amount = style.showAmount && pnl !== null ? amountFormat.format(pnl) : ''
       const number = style.showNumber ? `#${trade.number}` : ''
       const amountColor = pnl === null || pnl === 0 ? style.entryColor : pnl > 0 ? style.profitColor : style.lossColor
-      const width = Math.max(showArrow ? 12 : 0, ...[amount, number].filter(Boolean).map(value =>
+      // Reserve room beside the arrow without shifting its tip off the fill.
+      const arrowWidth = showArrow ? (trade.microScalp ? 40 : 12) : 0
+      const width = Math.max(arrowWidth, ...[amount, number].filter(Boolean).map(value =>
         utils.calcTextWidth(value, textStyle.size, textStyle.weight, textStyle.family)))
       const center = Math.max(plotLeft + width / 2 + 2, Math.min(x, plotRight - width / 2 - 2))
       const amountSpace = amount ? textHeight : 0
@@ -157,6 +160,7 @@ const simulationTradeLabel: OverlayTemplate = {
             .map(([dx, dy]) => ({ x: center + dx, y: tip + direction * dy })) },
           styles: { style: 'fill', color: (up ? SIMULATION_BUY_COLOR : SIMULATION_SELL_COLOR) + alpha },
         })
+        if (trade.microScalp) figures.push(text('微', center + 14, arrowTop + arrowHeight / 2, '#ffda86' + alpha))
       }
       if (amount) figures.push(text(amount, center, top + textHeight / 2, amountColor))
       if (number) figures.push(text(number, center, arrowTop + arrowHeight + textHeight / 2, style.entryColor))

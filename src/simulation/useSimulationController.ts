@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -22,9 +23,11 @@ import type {
   ReplayController,
 } from '../replay/useReplayController'
 import { SimulationEngine } from './simulation-engine'
+import { summarizeClosedPositions } from './review-statistics'
 
 export interface SimulationController {
   state: SimulationState | null
+  review: ReturnType<typeof summarizeClosedPositions>
   busy: boolean
   error: string
   preview(
@@ -57,6 +60,9 @@ export function useSimulationController(
   const sessionRef = useRef(replay.session)
   const saveQueueRef = useRef(Promise.resolve(true))
   const [state, setState] = useState<SimulationState | null>(null)
+  // Snapshots clone all fills on every replay step, but the engine only appends trades.
+  const review = useMemo(() => summarizeClosedPositions(state?.trades ?? []),
+    [state?.sessionId, state?.trades.length, state?.trades.at(-1)?.tradeId])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   sessionRef.current = replay.session
@@ -385,6 +391,7 @@ export function useSimulationController(
 
   return {
     state,
+    review,
     busy,
     error,
     preview,

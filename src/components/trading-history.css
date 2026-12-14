@@ -60,6 +60,7 @@
 
 .history-badge[data-tone='positive'] { background: #1d3d33; color: #8aebbe; }
 .history-badge[data-tone='negative'] { background: #493039; color: #ffb4ad; }
+.history-badge[data-tone='scalp'] { background: #48391f; color: #ffda86; }
 
 .history-field, .history-field dd { margin: 0; }
 .history-field dd { margin-top: 2px; }
