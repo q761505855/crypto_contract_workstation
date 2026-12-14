@@ -164,8 +164,9 @@ export const orderFlowFields = {
     band3DownColor: color('第三组下轨颜色', '#9daeeeaa'),
   },
   ivb: {
+    rule: select('突破规则', 'confirmed', { confirmed: '双向收盘确认 · T1–T3', long1R: '触及上沿 · 仅多 1R' }),
     minutes: select('开盘区间', '15', { '15': '15 分钟', '30': '30 分钟', '60': '60 分钟' }),
-    showLevels: toggle('显示目标位 T1–T3', true),
+    showLevels: toggle('显示目标位', true),
     showZone: toggle('显示目标附近区域（±0.1 倍区间宽度）', true),
   },
   effort: {

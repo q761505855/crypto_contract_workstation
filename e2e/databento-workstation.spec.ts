@@ -291,6 +291,7 @@ test('NQ IVB activates only the first breakout, updates the range and restores s
     const fillText = CanvasRenderingContext2D.prototype.fillText
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
       if (text.startsWith('收盘未达（失败） · ')) document.documentElement.dataset.ivbExpired = text
+      if (text.startsWith('到时退出 · ')) document.documentElement.dataset.ivbExit = text
       if (maxWidth === undefined) fillText.call(this, text, x, y)
       else fillText.call(this, text, x, y, maxWidth)
     }
@@ -344,16 +345,26 @@ test('NQ IVB activates only the first breakout, updates the range and restores s
   await host.getByText('指标', { exact: true }).click()
   await gear.click()
   await expect(settings.getByLabel('预测模型')).toHaveCount(0)
+  await expect(settings.getByLabel('突破规则')).toHaveValue('confirmed')
   await settings.getByLabel('开盘区间').selectOption('30')
   await settings.getByLabel('显示目标附近区域', { exact: false }).uncheck()
   await settings.getByRole('button', { name: '保存', exact: true }).click()
   await expect.poll(signal).toBeNull()
+  await gear.click()
+  await settings.getByLabel('突破规则').selectOption('long1R')
+  await expect(settings.getByText(/报告使用 30 分钟区间/)).toBeVisible()
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(() => signalAt(81)).toBeNull()
+  await expect.poll(() => signalAt(82)).toMatchObject({ direction: 1, price: 26022, targets: [26044] })
+  await expect(page.locator('html')).toHaveAttribute('data-ivb-exit', '到时退出 · 26012')
   await page.reload()
   await host.getByText('指标', { exact: true }).click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await gear.click()
   await expect(settings.getByLabel('显示目标附近区域', { exact: false })).not.toBeChecked()
   await expect(settings.getByLabel('开盘区间')).toHaveValue('30')
+  await expect(settings.getByLabel('突破规则')).toHaveValue('long1R')
 })
 
 test('NQ time candles show effort zones and both Range periods show elapsed market sessions', async ({ page }) => {

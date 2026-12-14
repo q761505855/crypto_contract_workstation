@@ -58,7 +58,10 @@ describe('IVB first cash breakout', () => {
     const data = bars()
     data[19].close = 125
     Object.assign(data[20], { high: 120, low: 110 })
-    expect(calculateIvb(data).at(-1)?.reached).toBe(0)
+    const result = calculateIvb(data)
+    expect(result.at(-1)?.reached).toBe(0)
+    expect(ivbTooltip({ result } as Parameters<typeof ivbTooltip>[0], 19))
+      .toContainEqual({ title: 'T1 ', value: '121 确认时已到价 · 待再次到价' })
     data[20].high = 121
     expect(calculateIvb(data).at(-1)?.reached).toBe(1)
   })
@@ -109,5 +112,68 @@ describe('IVB first cash breakout', () => {
     expect(ivbTooltip(indicator, 209)).toContainEqual({ title: 'T1 ', value: '116.75 收盘未达' })
     data[209].databentoClosed = false
     expect(calculateIvb(data)[209].sessionEnded).toBeUndefined()
+  })
+})
+
+describe('IVB long-only touch and 1R', () => {
+  function session(count = 390, start = open) {
+    const data = bars(start, 1, count)
+    for (const bar of data.slice(15)) Object.assign(bar, { high: 109, low: 101, close: 105 })
+    return data
+  }
+  const run = (data: RangeChartCandle[]) => calculateIvb(data, '30', 'long1R')
+
+  it('locks at 10:00, ignores earlier lows, activates on a wick and freezes the first target exit', () => {
+    const data = session(35)
+    data[30].low = 95
+    data[31].high = 110
+    data[32].high = 120
+    data[33].low = 99
+    const result = run(data)
+    expect(result[28]).toEqual({})
+    expect(result[29]).toMatchObject({ high: 110, low: 100, upper: [120], lower: [], ready: open + 30 * minute })
+    expect(result[30].breakout).toBeUndefined()
+    expect(result[31].breakout).toEqual({ direction: 1, price: 110, time: open + 32 * minute, targets: [120] })
+    expect(result[31].exit).toBeUndefined()
+    expect(result[32]).toMatchObject({ reached: 1, exit: { reason: 'target', time: open + 33 * minute, price: 120 } })
+    expect(result[34]).toBe(result[32])
+    expect(run(data.slice(0, 32))).toEqual(result.slice(0, 32))
+    data[32].databentoClosed = false
+    expect(run(data)[32].exit).toBeUndefined()
+    data[31].databentoClosed = false
+    expect(run(data)[31].breakout).toBeUndefined()
+  })
+
+  it('handles gaps and same-bar target or stop hits without assuming a favorable path', () => {
+    const data = session(33)
+    Object.assign(data[30], { high: 112, low: 99 })
+    expect(run(data)[30].exit?.reason).toBe('ambiguous')
+    data[30].open = 111
+    expect(run(data)[30]).toMatchObject({ breakout: { price: 111 }, exit: { reason: 'stop', price: 100 } })
+    Object.assign(data[30], { open: 105, low: 101, high: 120 })
+    expect(run(data)[30].exit?.reason).toBe('target')
+    data[30].high = 111
+    Object.assign(data[31], { high: 120, low: 98 })
+    expect(run(data)[31].exit?.reason).toBe('ambiguous')
+    data[31].open = 99
+    expect(run(data)[32]).toMatchObject({ reached: 0, exit: { reason: 'stop', price: 99 } })
+    data[31].open = 120
+    expect(run(data)[32].exit?.reason).toBe('target')
+  })
+
+  it('cuts off at 15:00 NY or the early close, with no late entry or re-entry', () => {
+    const data = session()
+    data[330].high = 125
+    expect(run(data).at(-1)).toMatchObject({ sessionEnded: true, reached: 0 })
+    expect(run(data).at(-1)?.breakout).toBeUndefined()
+    data[329].high = 110
+    const result = run(data)
+    expect(result[328].sessionEnded).toBeUndefined()
+    expect(result.at(-1)?.exit).toEqual({ reason: 'cutoff', time: open + 330 * minute, price: 105 })
+    const indicator = { result, extendData: { minutes: '30', rule: 'long1R', showLevels: true } } as Parameters<typeof ivbTooltip>[0]
+    expect(ivbTooltip(indicator, 329)).toContainEqual({ title: '30m 仅多 ', value: '到时退出 · 105' })
+    const early = session(210, Date.parse('2026-11-27T14:30Z'))
+    early[35].high = 110
+    expect(run(early).at(-1)?.exit).toEqual({ reason: 'cutoff', time: Date.parse('2026-11-27T18:00Z'), price: 105 })
   })
 })

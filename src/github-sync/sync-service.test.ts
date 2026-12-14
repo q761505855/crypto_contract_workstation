@@ -126,7 +126,7 @@ function backup(): BackupEnvelope {
           showBand1: false, band1Distance: 0.75, band1UpColor: '#12345600', band1DownColor: '#546789',
           showBand2: true, band2Distance: 2.5, band2UpColor: '#71dfce', band2DownColor: '#6da7bc',
           showBand3: true, band3Distance: 4, band3UpColor: '#b49bf2', band3DownColor: '#8ca9ef' },
-        ivb: { minutes: '60', showLevels: false, showZone: false },
+        ivb: { rule: 'long1R', minutes: '60', showLevels: false, showZone: false },
         effort: { mode: 'pressure', percentile: 94, bounds: 'poc', extendBars: 0 },
       },
       main: [
@@ -1134,6 +1134,12 @@ describe('GitHubSyncService', () => {
     await source.upload(client(remote), 'stop', selection)
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(ivbChanged)
+    ivbChanged.orderFlow!.ivb!.rule = 'confirmed'
+    sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(ivbChanged))
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+    expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(ivbChanged)
     sourceStorage.setItem(CHART_INDICATORS_PREFERENCE, JSON.stringify(indicators))
     await source.upload(client(remote), 'stop', selection)
 
@@ -1302,11 +1308,12 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicators)
     const legacyIvb = structuredClone(indicators)
+    delete legacyIvb.orderFlow!.ivb!.rule
     Object.assign(legacyIvb.orderFlow!.ivb!, { model: 'edge', minutes: '15' })
     await rewrite({ ...remotePreferences, chartIndicators: legacyIvb })
     await target.pull(client(remote))
     expect((await targetBackups.exportPreferences()).data.preferences!.chartIndicators!.orderFlow!.ivb)
-      .toEqual({ minutes: '15', showZone: false, showLevels: false })
+      .toEqual({ rule: 'long1R', minutes: '15', showZone: false, showLevels: false })
     await rewrite({ ...remotePreferences, chartIndicators: indicators })
     await target.pull(client(remote))
     const legacyDefaults = structuredClone(indicators)
@@ -1364,6 +1371,7 @@ describe('GitHubSyncService', () => {
     }
     for (const [group, value] of [['profile', { showDelta: 0 }], ['visibleProfile', { showDelta: null }], ['candleProfile', { width: 101 }],
       ['candleProfile', { showDeltaPercent: 0 }], ['candleProfile', { showDeltaAmount: null }], ['candleProfile', { showTotalVolume: 'false' }],
+      ['ivb', { rule: '' }], ['ivb', { rule: null }], ['ivb', { rule: 'invalid' }],
       ['ivb', null], ['ivb', { model: 'bad' }], ['ivb', { model: false }], ['ivb', { minutes: 30 }], ['ivb', { minutes: '1' }], ['ivb', { showZone: 0 }], ['ivb', { showLevels: null }],
       ['effort', null], ['effort', { mode: '' }], ['effort', { percentile: 100 }], ['effort', { bounds: null }], ['effort', { extendBars: -1 }]] as const) {
       await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: { ...indicators, orderFlow: { [group]: value } } })

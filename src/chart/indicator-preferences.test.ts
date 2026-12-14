@@ -173,11 +173,15 @@ describe('chart indicator preferences', () => {
 
   it('restores IVB settings independently of visibility and preserves omitted fields', () => {
     const storage = new MemoryStorage()
-    const ivb = { minutes: '30' as const, showLevels: false, showZone: false }
+    const ivb = { rule: 'long1R' as const, minutes: '30' as const, showLevels: false, showZone: false }
     const value = { ...preferences, orderFlow: { ivb } }
     saveChartIndicatorPreferences(value, storage)
     expect(loadChartIndicatorPreferences(storage)).toEqual(value)
-    expect(orderFlowSettings('ivb')).toEqual({ minutes: '15', showLevels: true, showZone: true })
+    expect(orderFlowSettings('ivb')).toEqual({ rule: 'confirmed', minutes: '15', showLevels: true, showZone: true })
+    expect(orderFlowSettings('ivb', { ivb: { minutes: '30' } }).rule).toBe('confirmed')
+    for (const rule of ['', null, false, 'long']) {
+      expect(() => validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: { rule } } })).toThrow(/ivb.rule/)
+    }
     expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: {} } }, value)).toEqual(value)
     expect(validateChartIndicatorPreferences({ ...preferences, main: [] }, value).main).toEqual([])
     expect(validateChartIndicatorPreferences({ ...preferences, orderFlow: { ivb: { minutes: '30' } } }, value)).toEqual(value)

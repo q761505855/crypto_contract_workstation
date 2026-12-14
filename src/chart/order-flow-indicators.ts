@@ -559,7 +559,10 @@ function flowTooltip(name: string, defaultStyles: IndicatorDrawParams['defaultSt
 export function registerOrderFlowIndicators(): void {
   registerIndicator<Partial<IvbPoint>>({
     name: IVB, shortName: ivbTitle, calcParams: [], figures: [], zLevel: -1, useSourceData: true,
-    calc: (candles, indicator) => calculateIvb(candles, ivbSettings(indicator).minutes),
+    calc: (candles, indicator) => {
+      const { minutes, rule } = ivbSettings(indicator)
+      return calculateIvb(candles, minutes, rule)
+    },
     draw: drawIvb,
     createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) =>
       flowTooltip(ivbTitle, defaultStyles, indicator.visible, ivbTooltip(indicator, crosshair.dataIndex ?? indicator.result.length - 1), true),

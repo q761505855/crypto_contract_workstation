@@ -637,7 +637,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         showBand1: false, band1Distance: 0.5, band1UpColor: '#12345600', band1DownColor: '#345678',
         showBand2: true, band2Distance: 1.75, band2UpColor: '#7ef6ec', band2DownColor: '#68adc0',
         showBand3: true, band3Distance: 2.5, band3UpColor: '#be9de2', band3DownColor: '#8972e8' },
-      ivb: { minutes: '60', showLevels: false, showZone: false },
+      ivb: { rule: 'long1R', minutes: '60', showLevels: false, showZone: false },
       effort: { mode: 'pressure', percentile: 92, bounds: 'poc', extendBars: 0 },
     },
     main: [
@@ -1085,6 +1085,7 @@ describe('WorkstationBackupService', () => {
     await target.import(archive)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!)).toEqual(indicatorPreferences())
     const legacyIvb = indicatorPreferences()
+    delete legacyIvb.orderFlow!.ivb!.rule
     Object.assign(legacyIvb.orderFlow!.ivb!, { model: 'classic' })
     archive.data.preferences!.chartIndicators = legacyIvb
     await target.import(archive)
@@ -1153,7 +1154,7 @@ describe('WorkstationBackupService', () => {
       await expect(target.import(archive)).rejects.toThrow(`orderFlow.${group}`)
       expect((await target.exportAll()).data).toEqual(before)
     }
-    for (const ivb of [null, [], { model: '' }, { model: 0 }, { minutes: '20' }, { minutes: 30 }, { showZone: null }, { showLevels: 0 }]) {
+    for (const ivb of [null, [], { rule: null }, { rule: '' }, { rule: 'invalid' }, { model: '' }, { model: 0 }, { minutes: '20' }, { minutes: 30 }, { showZone: null }, { showLevels: 0 }]) {
       archive.data.preferences!.chartIndicators = { ...invalid, orderFlow: { ivb } } as unknown as ChartIndicatorPreferences
       await expect(target.import(archive)).rejects.toThrow(/orderFlow.ivb/)
       expect((await target.exportAll()).data).toEqual(before)

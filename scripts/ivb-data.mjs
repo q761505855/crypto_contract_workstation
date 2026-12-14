@@ -64,7 +64,7 @@ export function* sessions(folder) {
       const timestamp = Math.floor(time / 60000) * 60000
       let bar = bars.at(-1)
       if (!bar || bar.timestamp !== timestamp) {
-        bar = { timestamp, high: price, low: price, close: price }
+        bar = { timestamp, open: price, high: price, low: price, close: price }
         bars.push(bar)
       }
       bar.high = Math.max(bar.high, price)
