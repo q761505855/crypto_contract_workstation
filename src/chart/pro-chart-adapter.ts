@@ -28,6 +28,7 @@ import {
 import { registerSupertrendIndicator } from './supertrend'
 import { registerKeltnerIndicator } from './keltner'
 import { registerRegressionChannel } from './regression-channel'
+import { registerLinearRegression } from './linear-regression'
 import { registerTtmSqueezeIndicator } from './ttm-squeeze'
 import { registerTtmWaveIndicators } from './ttm-wave'
 import { registerPivotsIndicator } from './pivots-indicator'
@@ -188,6 +189,7 @@ const createProChart: ChartProFactory = (options) => {
   registerSupertrendIndicator()
   registerKeltnerIndicator()
   registerRegressionChannel()
+  registerLinearRegression()
   registerTtmSqueezeIndicator()
   registerTtmWaveIndicators()
   registerOrderFlow()

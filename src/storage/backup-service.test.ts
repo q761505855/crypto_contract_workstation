@@ -658,6 +658,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         bubbleColors: [{ color: '#12345600' }, { color: '#23456780' }, { color: '#345678' }, { color: '#456789' }],
       } },
       { name: 'REGRESSION_CHANNEL', calcParams: [80, 0], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
+      { name: 'LINEAR_REGRESSION', calcParams: [14, 'high'], visible: false, styles: { lines: [{ color: '#52b79f00', size: 0 }, { color: '#7896c480' }] } },
       { name: 'PIVOTS', calcParams: [...PIVOTS_DEFAULT_PARAMS.slice(0, 30), '#112233', '#aa1111', '#11aa11', true, '#445566', '#aa7777', '#77aa77'], visible: false, styles: null },
       { name: 'MARKET_SESSIONS', calcParams: [], visible: false, styles: {
         sessionVisibility: [true, false, true],
@@ -1093,7 +1094,7 @@ describe('WorkstationBackupService', () => {
     await target.import(archive)
     expect((await target.exportPreferences()).data.preferences!.chartIndicators).toEqual(indicatorPreferences())
     const legacyIndicators = indicatorPreferences()
-    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL'].includes(name))
+    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL', 'LINEAR_REGRESSION'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
     delete legacyIndicators.orderFlow!.ivb
     delete legacyIndicators.orderFlow!.effort
@@ -1145,6 +1146,13 @@ describe('WorkstationBackupService', () => {
     await expect(target.import(archive)).rejects.toThrow(/color/)
     expect((await target.exportAll()).data).toEqual(before)
     channel.styles = null
+    const linear = invalid.main.find(i => i.name === 'LINEAR_REGRESSION')!
+    for (const params of [[], [21], [1, 'close'], [2.5, 'close'], [21, ''], [21, null], [21, 'volume']]) {
+      linear.calcParams = params
+      await expect(target.import(archive)).rejects.toThrow(/calcParams/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
+    linear.calcParams = [14, 'high']
     archive.data.preferences!.chartIndicators = { ...invalid, sub: [...invalid.sub, ...invalid.sub] }
     await expect(target.import(archive)).rejects.toThrow(/成交量 Delta/)
     expect((await target.exportAll()).data).toEqual(before)

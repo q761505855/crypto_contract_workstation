@@ -143,6 +143,7 @@ function backup(): BackupEnvelope {
         } },
         { name: 'KC', calcParams: [14, 2.5, 10], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
         { name: 'REGRESSION_CHANNEL', calcParams: [80, 0], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
+        { name: 'LINEAR_REGRESSION', calcParams: [14, 'high'], visible: false, styles: { lines: [{ color: '#52b79f00', size: 0 }, { color: '#7896c480' }] } },
         { name: 'PIVOTS', calcParams: [...PIVOTS_DEFAULT_PARAMS.slice(0, 30), '#112233', '#aa1111', '#11aa11', true, '#445566', '#aa7777', '#77aa77'], visible: false, styles: null },
         { name: 'MARKET_SESSIONS', calcParams: [], visible: false, styles: {
           sessionVisibility: [true, false, true],
@@ -1277,6 +1278,7 @@ describe('GitHubSyncService', () => {
     const changed = structuredClone(indicators)
     changed.orderFlow!.profile!.rows = 60
     Object.assign(changed.main.find(i => i.name === 'REGRESSION_CHANNEL')!, { calcParams: [60, 1.5], visible: true })
+    Object.assign(changed.main.find(i => i.name === 'LINEAR_REGRESSION')!, { calcParams: [21, 'low'], visible: true })
     changed.main.find(i => i.name === 'MARKET_SESSIONS')!.styles = {
       sessionVisibility: [true, false, true],
       showMidday: true,
@@ -1333,7 +1335,7 @@ describe('GitHubSyncService', () => {
     await rewrite({ ...remotePreferences, chartIndicators: indicators })
     await target.pull(client(remote))
     const legacyDefaults = structuredClone(indicators)
-    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL'].includes(name))
+    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL', 'LINEAR_REGRESSION'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
     delete legacyDefaults.orderFlow!.ivb
     delete legacyDefaults.orderFlow!.effort
@@ -1357,6 +1359,11 @@ describe('GitHubSyncService', () => {
     const invalidChannel = structuredClone(indicators)
     invalidChannel.main.find(i => i.name === 'REGRESSION_CHANNEL')!.calcParams = [100, null]
     await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: invalidChannel })
+    await expect(target.pull(client(remote))).rejects.toThrow(/calcParams/)
+    expect((await targetBackups.exportAll()).data).toEqual(beforeInvalidChannel)
+    const invalidLinear = structuredClone(indicators)
+    invalidLinear.main.find(i => i.name === 'LINEAR_REGRESSION')!.calcParams = [21, '']
+    await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: invalidLinear })
     await expect(target.pull(client(remote))).rejects.toThrow(/calcParams/)
     expect((await targetBackups.exportAll()).data).toEqual(beforeInvalidChannel)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!).sub[1].indicators[0].styles)
