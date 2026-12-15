@@ -142,6 +142,7 @@ function backup(): BackupEnvelope {
           bubbleColors: [{ color: '#12345600' }, { color: '#23456780' }, { color: '#345678' }, { color: '#456789' }],
         } },
         { name: 'KC', calcParams: [14, 2.5, 10], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
+        { name: 'REGRESSION_CHANNEL', calcParams: [80, 0], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
         { name: 'PIVOTS', calcParams: [...PIVOTS_DEFAULT_PARAMS.slice(0, 30), '#112233', '#aa1111', '#11aa11', true, '#445566', '#aa7777', '#77aa77'], visible: false, styles: null },
         { name: 'MARKET_SESSIONS', calcParams: [], visible: false, styles: {
           sessionVisibility: [true, false, true],
@@ -1275,6 +1276,7 @@ describe('GitHubSyncService', () => {
 
     const changed = structuredClone(indicators)
     changed.orderFlow!.profile!.rows = 60
+    Object.assign(changed.main.find(i => i.name === 'REGRESSION_CHANNEL')!, { calcParams: [60, 1.5], visible: true })
     changed.main.find(i => i.name === 'MARKET_SESSIONS')!.styles = {
       sessionVisibility: [true, false, true],
       showMidday: true,
@@ -1331,7 +1333,7 @@ describe('GitHubSyncService', () => {
     await rewrite({ ...remotePreferences, chartIndicators: indicators })
     await target.pull(client(remote))
     const legacyDefaults = structuredClone(indicators)
-    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT'].includes(name))
+    legacyDefaults.main = legacyDefaults.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL'].includes(name))
     delete legacyDefaults.orderFlow!.candleProfile
     delete legacyDefaults.orderFlow!.ivb
     delete legacyDefaults.orderFlow!.effort
@@ -1351,6 +1353,12 @@ describe('GitHubSyncService', () => {
     await target.pull(client(remote))
     expect((await targetBackups.exportPreferences()).data.preferences!.chartIndicators!.orderFlow).toEqual(indicators.orderFlow)
     expect((await targetBackups.exportPreferences()).data.preferences!.chartIndicators!.main.map(i => i.name)).toEqual(legacyDefaults.main.map(i => i.name))
+    const beforeInvalidChannel = (await targetBackups.exportAll()).data
+    const invalidChannel = structuredClone(indicators)
+    invalidChannel.main.find(i => i.name === 'REGRESSION_CHANNEL')!.calcParams = [100, null]
+    await rewrite({ ...remotePreferences, binanceRestBaseUrl: 'https://changed.test', chartIndicators: invalidChannel })
+    await expect(target.pull(client(remote))).rejects.toThrow(/calcParams/)
+    expect((await targetBackups.exportAll()).data).toEqual(beforeInvalidChannel)
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!).sub[1].indicators[0].styles)
       .toEqual({ bars: [{ positiveColor: '#168c72', negativeColor: '#d93654', borderSize: 0 }] })
     expect(JSON.parse(targetStorage.getItem(CHART_INDICATORS_PREFERENCE)!).main.find((i: { name: string }) => i.name === 'PIVOTS').calcParams.slice(30))

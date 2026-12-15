@@ -27,6 +27,7 @@ import {
 } from '../market-data/intervals'
 import { registerSupertrendIndicator } from './supertrend'
 import { registerKeltnerIndicator } from './keltner'
+import { registerRegressionChannel } from './regression-channel'
 import { registerTtmSqueezeIndicator } from './ttm-squeeze'
 import { registerTtmWaveIndicators } from './ttm-wave'
 import { registerPivotsIndicator } from './pivots-indicator'
@@ -186,6 +187,7 @@ const createProChart: ChartProFactory = (options) => {
   registerRiskRewardOverlays()
   registerSupertrendIndicator()
   registerKeltnerIndicator()
+  registerRegressionChannel()
   registerTtmSqueezeIndicator()
   registerTtmWaveIndicators()
   registerOrderFlow()

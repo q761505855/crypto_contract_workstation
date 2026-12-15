@@ -657,6 +657,7 @@ function indicatorPreferences(): ChartIndicatorPreferences {
         bubbleMode: 'aggregate',
         bubbleColors: [{ color: '#12345600' }, { color: '#23456780' }, { color: '#345678' }, { color: '#456789' }],
       } },
+      { name: 'REGRESSION_CHANNEL', calcParams: [80, 0], visible: false, styles: { lines: [{ color: '#12345600', size: 0 }] } },
       { name: 'PIVOTS', calcParams: [...PIVOTS_DEFAULT_PARAMS.slice(0, 30), '#112233', '#aa1111', '#11aa11', true, '#445566', '#aa7777', '#77aa77'], visible: false, styles: null },
       { name: 'MARKET_SESSIONS', calcParams: [], visible: false, styles: {
         sessionVisibility: [true, false, true],
@@ -1092,7 +1093,7 @@ describe('WorkstationBackupService', () => {
     await target.import(archive)
     expect((await target.exportPreferences()).data.preferences!.chartIndicators).toEqual(indicatorPreferences())
     const legacyIndicators = indicatorPreferences()
-    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT'].includes(name))
+    legacyIndicators.main = legacyIndicators.main.filter(({ name }) => !['VWAP', 'VISIBLE_VOLUME_PROFILE', 'CANDLE_VOLUME_PROFILE', 'IVB', 'RANGE_EFFORT', 'REGRESSION_CHANNEL'].includes(name))
     delete legacyIndicators.orderFlow!.candleProfile
     delete legacyIndicators.orderFlow!.ivb
     delete legacyIndicators.orderFlow!.effort
@@ -1132,6 +1133,18 @@ describe('WorkstationBackupService', () => {
     ]
     const before = (await target.exportAll()).data
     archive.data.preferences!.binanceRestBaseUrl = 'https://changed.test'
+    const channel = invalid.main.find(i => i.name === 'REGRESSION_CHANNEL')!
+    archive.data.preferences!.chartIndicators = invalid
+    for (const params of [[], [100], [1, 1], [2.5, 1], [100, -1], [100, null], ['100', 1]]) {
+      channel.calcParams = params
+      await expect(target.import(archive)).rejects.toThrow(/calcParams/)
+      expect((await target.exportAll()).data).toEqual(before)
+    }
+    channel.calcParams = [100, 1]
+    channel.styles = { lines: [{ color: 'invalid' }] }
+    await expect(target.import(archive)).rejects.toThrow(/color/)
+    expect((await target.exportAll()).data).toEqual(before)
+    channel.styles = null
     archive.data.preferences!.chartIndicators = { ...invalid, sub: [...invalid.sub, ...invalid.sub] }
     await expect(target.import(archive)).rejects.toThrow(/成交量 Delta/)
     expect((await target.exportAll()).data).toEqual(before)

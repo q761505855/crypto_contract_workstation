@@ -4,6 +4,7 @@ import { MARKET_SESSIONS, normalizeMarketSessionParams } from './market-session-
 import { validateMarketSessionStyles } from './market-session-styles'
 import { validateStyleColors } from './colors'
 import { validateRsiLevels } from './rsi'
+import { REGRESSION_CHANNEL, validRegressionChannelParams } from './regression-channel'
 import { writePreference } from '../storage/preference-events'
 import { ctraderStorage } from '../storage/ctrader-storage'
 import { BIG_TRADES, bigTradeMinimum, validateBigTradeStyles } from './order-flow'
@@ -104,6 +105,9 @@ function indicator(
       throw new Error(`${field}.calcParams 无效：周期必须为正整数，倍数必须为有限正数，且必须包含三个参数`)
     }
   }
+  if (item.name === REGRESSION_CHANNEL && !validRegressionChannelParams(calcParams)) {
+    throw new Error(`${field}.calcParams 回归通道根数必须为至少 2 的整数，标准差倍数必须为有限非负数`)
+  }
   if (['TTM_WAVE_A', 'TTM_WAVE_B', 'TTM_WAVE_C'].includes(item.name)) {
     const params = item.calcParams
     if (params.length !== 3 || params.some(p => typeof p !== 'number' || !Number.isInteger(p) || p <= 0) ||
@@ -130,6 +134,22 @@ function indicator(
     validatedStyles = null
   }
   validateStyleColors(validatedStyles, `${field}.styles`)
+  if (item.name === REGRESSION_CHANNEL && validatedStyles !== null) {
+    const styles = record(validatedStyles, `${field}.styles`)
+    if (styles.lines !== undefined) {
+      if (!Array.isArray(styles.lines) || styles.lines.length > 3) throw new Error(`${field}.styles.lines 格式无效`)
+      for (const entry of styles.lines) {
+        const line = record(entry, `${field}.styles.lines`)
+        if ((line.size !== undefined && (typeof line.size !== 'number' || line.size < 0)) ||
+            (line.style !== undefined && line.style !== 'solid' && line.style !== 'dashed') ||
+            (line.smooth !== undefined && typeof line.smooth !== 'boolean') ||
+            (line.dashedValue !== undefined && (!Array.isArray(line.dashedValue) ||
+              line.dashedValue.some(length => typeof length !== 'number' || length < 0)))) {
+          throw new Error(`${field}.styles.lines 线条样式无效`)
+        }
+      }
+    }
+  }
   if (item.name === MARKET_SESSIONS) validateMarketSessionStyles(validatedStyles)
   if (item.name === BIG_TRADES) validateBigTradeStyles(validatedStyles)
   if (item.name === 'RSI' || item.name === MARKET_SESSIONS || item.name === BIG_TRADES) {
@@ -230,7 +250,7 @@ export function validateChartIndicatorPreferences(
   if (main.some(setting => setting.name === VOLUME_DELTA) || deltaPanes.length > 1 || deltaPanes.some(pane => pane.indicators.length !== 1)) {
     throw new Error('成交量 Delta 只能添加一次，且须使用独立副图')
   }
-  for (const name of fixedMainIndicators) {
+  for (const name of [...fixedMainIndicators, REGRESSION_CHANNEL]) {
     if (sub.some(pane => pane.indicators.some(setting => setting.name === name)) || main.filter(setting => setting.name === name).length > 1) {
       throw new Error(`${name} 只能在主图添加一次`)
     }

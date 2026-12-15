@@ -1137,7 +1137,11 @@ test('restores chart and replay settings from GitHub on startup and while the wo
       ['config/preferences.json', Buffer.from(JSON.stringify({
         schemaVersion: 1, binanceRestBaseUrl: 'https://fapi.binance.com', candleTransparency, candleUpColor, candleDownColor,
         riskReward, pinnedPeriods, replayTradingDefaults, tradeMarkerStyle,
-        chartIndicators: { schemaVersion: 1, main: [{ name: 'VWAP', calcParams: [], visible: true, styles: null }],
+        chartIndicators: { schemaVersion: 1, main: [
+          { name: 'VWAP', calcParams: [], visible: true, styles: null },
+          { name: 'REGRESSION_CHANNEL', calcParams: [6, candleTransparency === 0 ? 0 : 1.5],
+            visible: candleTransparency !== 0, styles: { lines: [{ color: candleUpColor }] } },
+        ],
           sub: [{ height: 110, indicators: [{ name: 'VOLUME_DELTA', calcParams: [], visible: true, styles: null }] }],
           orderFlow: { vwap, candleProfile } },
       }))],
@@ -1178,11 +1182,17 @@ test('restores chart and replay settings from GitHub on startup and while the wo
     const { transparency, bar } = coreChart.getStyles().candle
     return { transparency, up: bar.upColor, down: bar.downColor }
   })
+  const readRegressionChannel = () => page.evaluate(() => {
+    const { coreChart } = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart }
+    const channel = coreChart.getIndicatorByPaneId('candle_pane', 'REGRESSION_CHANNEL') as import('klinecharts').Indicator | null
+    return channel && { params: channel.calcParams, visible: channel.visible, color: channel.styles?.lines?.[0]?.color }
+  })
   await page.goto('./')
   await expect(page.getByLabel('最新 K 线')).toBeVisible()
   const shortcut = page.getByRole('button', { name: '快捷周期 15s', exact: true })
   await expect(shortcut).toBeVisible()
   await expect.poll(readCandleStyles).toEqual({ transparency: 35, up: '#288ade80', down: '#e3713300' })
+  await expect.poll(readRegressionChannel).toEqual({ params: [6, 1.5], visible: true, color: '#288ade80' })
   const markerStyleKey = 'crypto-contract-workstation:ctrader:chart.tradeMarkerStyle.v1'
   const savedMarkerStyle = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? 'null'), markerStyleKey)
   await expect.poll(savedMarkerStyle).toMatchObject({ entryColor: '#8ea1bc', transparency: 75 })
@@ -1219,6 +1229,7 @@ test('restores chart and replay settings from GitHub on startup and while the wo
   head = 'config-update'
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect.poll(readCandleStyles).toEqual({ transparency: 0, up: '#431bea', down: '#e3713300' })
+  await expect.poll(readRegressionChannel).toEqual({ params: [6, 0], visible: false, color: '#431bea' })
   await expect(shortcut).toHaveCount(0)
   await expect(riskRewardDialog).toBeHidden()
   await verifyIndicators('deviation', '1', /第二组轨道.*已关闭/, true)
@@ -1823,6 +1834,84 @@ test('draws the upcoming New York open on the 15s chart', async ({ page }) => {
   await page.getByText('指标', { exact: true }).click()
   await page.locator('.klinecharts-pro-indicator-modal-list').getByText('市场开收盘', { exact: true }).click()
   await expect.poll(() => page.evaluate(() => 'drewNewYorkOpen' in window), { timeout: 5000 }).toBe(true)
+})
+
+test('plots the regression channel and restores its settings from an application archive', async ({ page }) => {
+  await connectFixture(page)
+  await installViewportProbe(page)
+  await page.addInitScript(() => {
+    const key = 'crypto-contract-workstation:ctrader:chart.indicators.v1'
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify({ schemaVersion: 1, main: [], sub: [] }))
+    }
+    const { fillText, stroke } = CanvasRenderingContext2D.prototype
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...width) {
+      if (text === '\ue902' && this.canvas.closest('[data-pane-id="candle_pane"]')) {
+        const point = new DOMPoint(x, y).matrixTransform(this.getTransform())
+        const bounds = this.canvas.getBoundingClientRect()
+        Reflect.set(window, 'regressionGear', { x: bounds.left + point.x / devicePixelRatio + 3, y: bounds.top + point.y / devicePixelRatio + 3 })
+      }
+      fillText.call(this, text, x, y, ...width)
+    }
+    CanvasRenderingContext2D.prototype.stroke = function (...args: unknown[]) {
+      if (this.strokeStyle === '#e6a83b' && this.canvas.closest('[data-pane-id="candle_pane"]')) {
+        Reflect.set(window, 'drewRegressionCenter', true)
+      }
+      return Reflect.apply(stroke, this, args)
+    }
+  })
+  const channel = () => page.evaluate(() => {
+    const adapter = Reflect.get(window, '__viewportTestAdapter') as { coreChart: import('klinecharts').Chart } | undefined
+    const indicator = adapter?.coreChart.getIndicatorByPaneId('candle_pane', 'REGRESSION_CHANNEL') as import('klinecharts').Indicator | undefined
+    return indicator && { params: indicator.calcParams, color: indicator.styles?.lines?.[0]?.color,
+      plottedBars: indicator.result.filter(point => point?.middle !== undefined).length }
+  })
+  await page.goto('./')
+  await expect(page.getByLabel('最新 K 线')).toBeVisible()
+  await page.getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByText('回归通道', { exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  await expect.poll(channel).toMatchObject({ params: [100, 1] })
+  const showInfo = page.getByRole('button', { name: '显示主图指标信息', exact: true })
+  if (await showInfo.isVisible()) await showInfo.click()
+  const settings = page.locator('.klinecharts-pro-indicator-setting-modal-content')
+  await expect(async () => {
+    const gear = await page.evaluate(() => Reflect.get(window, 'regressionGear') as { x: number; y: number } | undefined)
+    expect(gear).toBeDefined()
+    await page.mouse.click(gear!.x, gear!.y)
+    await expect(settings).toBeVisible({ timeout: 400 })
+  }).toPass({ timeout: 5000 })
+  await settings.getByRole('spinbutton', { name: '回归根数' }).fill('6')
+  await settings.getByRole('spinbutton', { name: '标准差倍数' }).fill('1.25')
+  await settings.getByLabel('上轨颜色', { exact: true }).fill('#4755b8')
+  await settings.getByLabel('上轨颜色透明度', { exact: true }).fill('50')
+  await page.getByText('确定', { exact: true }).click()
+  await expect.poll(channel).toEqual({ params: [6, 1.25], plottedBars: 6, color: '#4755b880' })
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'drewRegressionCenter'))).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const key = 'crypto-contract-workstation:ctrader:chart.indicators.v1'
+    return JSON.parse(localStorage.getItem(key) ?? 'null')?.main.find((indicator: { name: string }) =>
+      indicator.name === 'REGRESSION_CHANNEL')
+  })).toMatchObject({ calcParams: [6, 1.25], styles: { lines: [{ color: '#4755b880' }, {}, {}] } })
+
+  await page.getByRole('button', { name: '工具', exact: true }).click()
+  await page.getByTestId('open-data-manager').click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: '导出应用配置' }).click(),
+  ])
+  const archive = JSON.parse(await readFile((await download.path())!, 'utf8'))
+  const exported = archive.data.preferences.chartIndicators.main.find((indicator: { name: string }) => indicator.name === 'REGRESSION_CHANNEL')
+  expect(exported).toMatchObject({ calcParams: [6, 1.25], visible: true, styles: { lines: [{ color: '#4755b880' }, {}, {}] } })
+  exported.calcParams = [7, 0]
+  exported.styles.lines[0].color = '#267abc80'
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByTestId('import-backup-file').setInputFiles({
+    name: 'regression-channel.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(archive)),
+  })
+  await expect(page.getByTestId('backup-status')).toContainText('刷新页面')
+  await page.reload()
+  await expect.poll(channel).toEqual({ params: [7, 0], plottedBars: 7, color: '#267abc80' })
 })
 
 test('draws midday lines and restores market session toggles from an application archive', async ({ page }) => {

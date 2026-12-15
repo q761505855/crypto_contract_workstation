@@ -41,7 +41,7 @@ Databento-CME 会话保存 `marketSource: "databento-cme"`、CME 产品、步进
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、成交量 Delta、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、回归通道、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、成交量 Delta、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -216,6 +216,8 @@ RSI 的周期列表继续使用原来的 `calcParams`（最多五条周期），
 旧 JSON／云端存档缺少整个 `workspace` 时保留目标浏览器已有布局；目标没有本地布局时由读取入口使用上述默认值。提供 `workspace` 时必须包含全部对象字段，不接受部分补丁、`null` 对象、缺失面板、错误布尔类型或越界／小数高度；所有字段在任何业务数据或配置写入前完整校验。面板的显式 `false`、两个高度的显式 `null` 均原样恢复。账户、下单和持仓的 `false` 收起正文，界面原位保留展开条或下单窄轨；`true` 展开正文。旧replay/status值仅原样往返，不再参与显隐。该交互沿用现有字段和 schema，无需迁移旧存档；手机当前打开哪个抽屉仍为临时状态，同一底栏入口可反复展开／收起。本地损坏布局会整体回退默认值，保存及导入则严格拒绝无效值。Token、设备请求保护和行情缓存不进入该对象。
 
 KC 与 TTM Squeeze 不增加顶层配置字段或版本。`KC.calcParams` 依次为 EMA 周期、ATR 倍数、ATR 周期（默认 `[20, 1.5, 20]`），`TTM_SQUEEZE.calcParams` 依次为共同周期、BB 标准差倍数、KC ATR 倍数（默认 `[20, 2, 1.5]`）。两者必须恰有三个有限正数，周期还须为整数；错误类型、缺少参数、0 或负倍数在本地保存及任何存档恢复写入前拒绝，不影响其他旧指标的参数兼容性。指标可见性 `false`、合法样式数值 `0` 和主／副图空列表仍原样保留。KC 的三轨颜色保存于 `styles.lines`；TTM 四色柱与两种状态点颜色保存于 `styles.bars`、`styles.circles`，选择、参数、颜色与副图高度一并参与 JSON 和 GitHub 配置往返。旧存档无这两个指标时不自动加入；缺少整个 `chartIndicators` 时保留目标浏览器原值，无本地配置时继续使用现有默认指标。
+
+回归通道以 `REGRESSION_CHANNEL` 保存到 Schema 1 的 `chartIndicators.main`。首次添加时 `calcParams` 默认是 `[100, 1]`，依次为回归根数和标准差倍数。根数须为至少 2 的安全整数，倍数须为有限非负数。上、中、下轨的颜色和透明度依次保存于 `styles.lines`。指标选中状态、参数、显隐和样式经应用配置／全部数据 JSON 和 GitHub“应用配置”往返，复用配置差异比较、校验和与冲突处理。导入或拉取先校验再写入，显式倍数 `0`、隐藏 `false` 和空列表原样恢复。旧档缺少指标条目时按其指标列表恢复，缺少整个 `chartIndicators` 时保留本机配置。本机无配置时继续用现有默认指标组合。自动恢复时重建图表，手动恢复后按提示刷新。
 
 窄屏下的主图／副图最小显示高度属于自适应布局计算，不是新增用户配置。`ProChartAdapter.layoutSubPanes()` 根据可用空间临时压缩副图；手机自动适配时将副图合计限制为屏幕高度约22%。副图放不下时，手动增高图表可恢复副图期望高度并在图表内滚动。`getIndicatorPreferences()` 仍返回原始存档高度，避免切换设备后把手机显示尺寸写回桌面布局。只有用户主动拖动分隔线或调整副图滑杆时更新相关副图的存档高度，继续通过 `chartIndicators.sub[].height` 导出、上传和恢复，不另建存储键。
 
