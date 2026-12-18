@@ -1567,6 +1567,13 @@ button:disabled {
 .nt8-orders h3 { margin: 0 0 8px; font-size: 12px; }
 .nt8-orders > div { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin: 6px 0; flex-wrap: wrap; }
 .nt8-orders button { padding: 3px 7px; }
+.nt8-dock-host { height: 100%; }
+.nt8-fills { width: 100%; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; border-collapse: collapse; white-space: nowrap; }
+.nt8-fills th, .nt8-fills td { padding: 6px 8px; border-bottom: 1px solid #263247; }
+.nt8-fills th { color: #94a8bf; font-weight: 500; }
+.nt8-fills :first-child { text-align: left; }
+.nt8-order .nt8-bracket { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.nt8-order .nt8-bracket input { min-width: 0; }
 .fixed-risk-order-fields { display: grid; gap: 6px; border-top: 1px solid #28374a; margin-top: 14px; padding-top: 12px; }
 .fixed-risk-order-fields .panel-field { margin: 0; }
 .fixed-risk-order-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; }

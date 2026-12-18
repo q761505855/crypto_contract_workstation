@@ -345,13 +345,18 @@ namespace Workstation.Nt8
     {
         public string ticket, account, action, kind, cancel;
         public int quantity, position;
-        public decimal price;
+        public decimal price, takeProfit, stopLoss;
         public bool live;
 
         public bool Valid(decimal tick)
         {
             if (String.IsNullOrEmpty(ticket) || String.IsNullOrEmpty(account)) return false;
-            if (action == "cancel") return !String.IsNullOrEmpty(cancel) && quantity == 0 && price == 0 && kind == null;
+            if (tick <= 0 || stopLoss < 0 || takeProfit < 0 || stopLoss % tick != 0 || takeProfit % tick != 0) return false;
+            bool linked = takeProfit > 0 || stopLoss > 0;
+            if (action == "cancel") return !linked && !String.IsNullOrEmpty(cancel) && quantity == 0 && price == 0 && kind == null;
+            if (action == "risk") return position != 0 && quantity == 0 && price == 0 && kind == "oco";
+            if (action == "reduce") return !linked && quantity > 0 && quantity <= Math.Abs((long)position) && price == 0 && kind == "market";
+            if (linked && position != 0) return false;
             return cancel == null && (action == "buy" || action == "sell") && quantity > 0 &&
                 (kind == "market" && price == 0 || kind == "limit" && price > 0 && tick > 0 && price % tick == 0);
         }
@@ -608,8 +613,12 @@ namespace Workstation.Nt8
                     {
                         var fields = json.DeserializeObject(await reader.ReadToEndAsync()) as Dictionary<string, object>;
                         // JavaScriptSerializer otherwise coerces fractional quantities and strings.
-                        if (fields == null || fields.Count != 8 || !(fields["ticket"] is string) ||
+                        bool protection = fields != null && fields.ContainsKey("takeProfit") && fields.ContainsKey("stopLoss");
+                        if (fields == null || fields.Count != (protection ? 10 : 8) ||
+                            (protection && !(new[] { fields["takeProfit"], fields["stopLoss"] }).All(x => x is int || x is decimal)) ||
+                            !(fields["ticket"] is string) ||
                             !(fields["account"] is string) || !(fields["action"] is string) ||
+                            ((string)fields["action"] == "risk" && !protection) ||
                             !(fields[(string)fields["action"] == "cancel" ? "cancel" : "kind"] is string) ||
                             !(fields["quantity"] is int) || !(fields["position"] is int) ||
                             !(fields["live"] is bool) || !(fields["price"] is int || fields["price"] is decimal))
@@ -693,6 +702,8 @@ namespace Workstation.Nt8
         public void Dispose()
         {
             stop.Cancel();
+            var service = trading as IDisposable;
+            if (service != null) service.Dispose();
             listener.Close();
             lock (active)
             {

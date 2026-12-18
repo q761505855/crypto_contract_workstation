@@ -248,6 +248,9 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const ticker = marketSelection.symbol.ticker
   const trading = mode === 'live' && nt8?.trading && !!ticker
   const [nt8Picker, setNt8Picker] = useState<ChartOrderPlacement>()
+  const [nt8Dock, setNt8Dock] = useState<HTMLDivElement | null>(null)
+  const [nt8Overlays, setNt8Overlays] = useState<SimulationOverlayState>()
+  const hasDock = mode === 'history' || trading
   const pickNt8Price = useCallback((placement?: ChartOrderPlacement) => {
     setNt8Picker(placement)
     if (mobile) setMobilePanel(placement ? null : 'order')
@@ -428,6 +431,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     return () => request.abort()
   }, [marketRuntime, source, configEpoch, databentoRevision])
   const simulationOverlays = useMemo<SimulationOverlayState>(() => {
+    if (trading && nt8Overlays) return nt8Overlays
     const currentTime = replay.session
       ? sessionVisibleUntil(replay.session) - 1
       : null
@@ -484,6 +488,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     simulation.setTakeProfit,
     simulation.review,
     simulation.state,
+    trading, nt8Overlays,
   ])
 
   const syncMarketSelection = useCallback((next: MarketSelection, userSelectedSymbol = false): void => {
@@ -834,16 +839,20 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             onLimitStart={(side, size) => startOrderSelection({ type: 'limit', side, size })}
             onClose={() => { cancelOrderSelection(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} />
             : trading ? <Nt8Trading key={ticker} symbol={ticker} tick={nt8.tradingTick(ticker)} status={liveStatus} onPick={pickNt8Price}
+              dock={nt8Dock} dockProps={{ tab: dockTab, onTabChange: setDockTab, onClose: () => mobile ? closeMobilePanel() : setPanel('dock', false) }}
+              onOverlays={setNt8Overlays} showMarkers={showTradeOverlays}
+              toggleMarkers={() => { saveShowTradeOverlays(!showTradeOverlays); setShowTradeOverlays(!showTradeOverlays) }}
               onClose={() => { nt8Picker?.cancel(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} />
             : <><header className="panel-heading"><h2>行情状态</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={() => mobile ? closeMobilePanel() : setPanel('order', false)} /></header>
             {nt8 && ticker && liveStatus.nt8?.mode === 'nt8' && <p className="muted-text">如需下单，请更新 NT8 插件并按 F5 编译后刷新。</p>}
             {localMarket ? <p>从本地逐笔成交归档加载行情。</p> : <LiveStatus status={liveStatus} onSwitchAccount={canSwitchAccount ? () => setAccountSwitchOpen(true) : undefined} />}
           </>}
         </div>
-        <div id="workspace-dock-content" className="dock-region" hidden={mode !== 'history' || !visible('dock')} data-mobile-open={mobile && mobilePanel === 'dock' || undefined} data-review={dockTab === 'stats' && simulation.state !== null || undefined}>
-          <SimulationDock simulation={simulation} currency={simulationCurrency} pricePrecision={replay.session?.symbol.pricePrecision} tab={dockTab} onTabChange={setDockTab} onClose={() => mobile ? closeMobilePanel() : setPanel('dock', false)} />
+        <div id="workspace-dock-content" className="dock-region" hidden={!hasDock || !visible('dock')} data-mobile-open={mobile && mobilePanel === 'dock' || undefined} data-review={dockTab === 'stats' && (trading || simulation.state !== null) || undefined}>
+          {trading ? <div className="nt8-dock-host" ref={setNt8Dock} /> :
+            <SimulationDock simulation={simulation} currency={simulationCurrency} pricePrecision={replay.session?.symbol.pricePrecision} tab={dockTab} onTabChange={setDockTab} onClose={() => mobile ? closeMobilePanel() : setPanel('dock', false)} />}
         </div>
-        <div className="dock-expander" hidden={mobile || mode !== 'history' || focusMode || visible('dock')}>
+        <div className="dock-expander" hidden={mobile || !hasDock || focusMode || visible('dock')}>
           <PanelToggle label="持仓面板" expanded={false} controls="workspace-dock-content" direction="down" showLabel onToggle={() => setPanel('dock', true)} className="collapsed-panel-handle" />
         </div>
       </div>
@@ -855,7 +864,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       <nav className="mobile-workspace-nav" aria-label="工作台快捷操作">
         <button type="button" aria-pressed={mobilePanel === null} onClick={closeMobilePanel}>看图</button>
         <button type="button" aria-pressed={mobilePanel === 'order'} aria-expanded={mobilePanel === 'order'} aria-controls="workspace-order-content" onClick={event => openMobilePanel('order', event.currentTarget)}>{mode === 'history' || trading ? '下单' : '行情状态'}<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'order' ? '⌄' : '⌃'}</span></button>
-        {mode === 'history' && <button type="button" aria-pressed={mobilePanel === 'dock'} aria-expanded={mobilePanel === 'dock'} aria-controls="workspace-dock-content" onClick={event => { setDockTab('positions'); openMobilePanel('dock', event.currentTarget) }}>持仓 ({simulation.state?.positions.length ?? 0})<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'dock' ? '⌄' : '⌃'}</span></button>}
+        {hasDock && <button type="button" aria-pressed={mobilePanel === 'dock'} aria-expanded={mobilePanel === 'dock'} aria-controls="workspace-dock-content" onClick={event => { setDockTab('positions'); openMobilePanel('dock', event.currentTarget) }}>持仓 ({trading ? nt8Overlays?.positions.length ?? 0 : simulation.state?.positions.length ?? 0})<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'dock' ? '⌄' : '⌃'}</span></button>}
         <button type="button" onClick={() => setWorkspaceMenu(true)}>更多</button>
       </nav>
       <WorkspaceDialog open={workspaceMenu} title="工作区面板" onClose={() => setWorkspaceMenu(false)}>

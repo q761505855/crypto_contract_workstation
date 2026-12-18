@@ -85,7 +85,7 @@ export function AccountStrip({ state, currency = 'USDT', onClose }: { state: Sim
   </>
 }
 
-function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }: {
+export function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }: {
   currency: string
   disabled: boolean
   active: boolean

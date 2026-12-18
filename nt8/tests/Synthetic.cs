@@ -53,6 +53,14 @@ class Synthetic : IDisposable
         if (!order.Valid(.25m)) throw new Exception("market order");
         order.quantity = 0;
         if (order.Valid(.25m)) throw new Exception("zero quantity");
+        var reduce = new OrderRequest { ticket = "one", account = "a", action = "reduce", kind = "market", quantity = 2, position = -1 };
+        if (reduce.Valid(.25m)) throw new Exception("over-close");
+        reduce.quantity = 1;
+        if (!reduce.Valid(.25m)) throw new Exception("close short");
+        var risk = new OrderRequest { ticket = "one", account = "a", action = "risk", kind = "oco", takeProfit = 101, stopLoss = 98.75m };
+        if (risk.Valid(.25m)) throw new Exception("flat protection");
+        risk.position = 2;
+        if (!risk.Valid(.25m) || risk.Valid(.5m)) throw new Exception("invalid bracket tick");
         var book = new Feed();
         book.Status("connected", true);
         long now = Feed.Micros(DateTime.UtcNow);

@@ -347,6 +347,105 @@ test('NT8 account selection, limit and cancellation, separate live confirmation 
   expect(requests).toHaveLength(3)
 })
 
+test('NT8 manages positions, OCO exits, chart actions, fills and stale close requests', async ({ page }) => {
+  await connectFixture(page)
+  const base = 'http://127.0.0.1:18765'
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const now = Date.now()
+  const requests: Record<string, unknown>[] = []
+  let position = 2, sequence = 0
+  let exits: { takeProfit: number; stopLoss: number } = { takeProfit: 0, stopLoss: 0 }
+  await page.route(base + '/symbols', route => route.fulfill({ headers, json: {
+    v: 1, mode: 'nt8', trading: true, history: true, ticks: true,
+    symbols: [{ symbol, tickSize: 0.25, kind: 'Future', description: 'NQ', currency: 'USD', cme: true }],
+  } }))
+  await page.route(base + '/ticks?*', route => route.fulfill({ headers, status: 503 }))
+  await page.route(base + '/history?*', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', symbol, seconds: 60, streamId: 'one', resume: 0, through: 0, before: now,
+      rows: Array.from({ length: 300 }, (_, i) => [Math.floor(now / 60000) * 60000 - (299 - i) * 60000, 99, 110, 91, 101, 12]) } }))
+  await page.route(base + '/accounts?*', route => route.fulfill({ headers, json: { symbol, accounts: [{
+    kind: 'sim', name: 'Sim101', connection: 'Test', id: 'sim', ticket: String(++sequence), currency: 'UsDollar',
+    balance: 10000, equity: 10040, openingEquity: 10000, enabled: true, realized: 0, unrealized: 40, position,
+    mark: 101, average: 100, openedAt: now - 60000, quoteCurrency: 'UsDollar', pointValue: 20, positionPnl: 40, warning: '',
+    executions: [{ time: now - 60000, price: 100, quantity: 2, commission: 1, fee: 0, action: 'buy', role: 'entry' }],
+    orders: Object.entries(exits).filter(([, value]) => value).map(([key, price]) => ({
+      id: key, price, role: key === 'takeProfit' ? 'target' : 'stop', quantity: position, filled: 0, type: key === 'takeProfit' ? 'Limit' : 'StopMarket',
+      time: now, action: 'sell', active: true, average: 0, stopLoss: 0, takeProfit: 0, state: 'Working', canCancel: false,
+    })),
+  }] } }))
+  await page.route(base + '/orders?*', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    if (body.action === 'risk') exits = { takeProfit: body.takeProfit, stopLoss: body.stopLoss }
+    if (body.action === 'reduce') position -= body.quantity
+    return route.fulfill({ headers, json: { id: 'CCW-' + body.ticket } })
+  })
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => {
+    const frame = { v: 1, type: 'status', mode: 'nt8', symbol, streamId: 'one', subscribed: true, upstream: 'connected', gap: false }
+    socket.send(JSON.stringify({ ...frame, events: [{ type: 'quote', seq: 1, timeUs: now * 1000, capturedUs: now * 1000,
+      bid: 101, ask: 101.25, bidSize: 2, askSize: 3 }] }))
+    const timer = setInterval(() => socket.send(JSON.stringify({ ...frame, events: [] })), 1000)
+    socket.onClose(() => clearInterval(timer))
+  })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await page.getByLabel('NT8 交易账户').selectOption('sim')
+  const dock = page.getByLabel('NT8 持仓与交易面板')
+  await expect(dock).toContainText('多仓 · 2 张')
+  await expect(page.locator('#simulation-long-entry')).toBeVisible()
+  await dock.getByText('止盈止损', { exact: true }).click()
+  await page.getByLabel('止盈价格').fill('105')
+  await page.getByLabel('止损价格').fill('97')
+  await page.getByText('同时设置止盈止损').click()
+  await page.getByText('确认调整保护').click()
+  await expect(dock).toContainText('105 / 97')
+  expect(requests[0]).toMatchObject({ action: 'risk', position: 2, takeProfit: 105, stopLoss: 97 })
+  await dock.getByRole('tab', { name: '挂单 (2)' }).click()
+  await expect(dock).toContainText('止损市价卖出')
+  await expect(dock).toContainText('限价卖出')
+  const line = page.locator('#simulation-long-stop-loss')
+  await line.click()
+  const box = (await line.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 28, { steps: 6 })
+  await page.mouse.up()
+  await expect(page.getByRole('dialog', { name: '模拟交易确认' })).toContainText('止盈 105')
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  expect(requests).toHaveLength(1)
+  await line.click()
+  await page.getByLabel('撤销多仓止损').click()
+  await page.getByText('确认调整保护').click()
+  await expect(dock).toContainText('挂单 (1)')
+  expect(requests[1]).toMatchObject({ action: 'risk', takeProfit: 105, stopLoss: 0 })
+  for (const label of ['成交记录', '复盘统计', '账户流水']) {
+    await dock.getByRole('tab', { name: label }).click()
+    await expect(dock).toContainText('最近 1 笔成交')
+  }
+  await dock.getByRole('tab', { name: '持仓 (1)' }).click()
+  await dock.getByText('减仓 / 平仓').click()
+  await page.getByText('减 50%').click()
+  await page.getByText('确认减仓 / 平仓').click()
+  await expect(dock).toContainText('多仓 · 1 张')
+  expect(requests[2]).toMatchObject({ action: 'reduce', quantity: 1, position: 2 })
+  await dock.getByText('减仓 / 平仓').click()
+  await page.getByText('全部平仓').click()
+  position = 0
+  await expect(page.getByText('确认减仓 / 平仓')).toBeDisabled()
+  expect(requests).toHaveLength(3)
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  exits = { takeProfit: 0, stopLoss: 0 }
+  await expect(dock).toContainText('挂单 (0)')
+  await page.getByLabel('最大风险金额', { exact: true }).fill('1000')
+  await page.getByRole('button', { name: '固定风险开仓', exact: true }).click()
+  const surface = page.getByTestId('fixed-risk-order-picker')
+  const bounds = (await surface.boundingBox())!
+  await surface.click({ position: { x: bounds.width / 2, y: bounds.height * .7 } })
+  await expect(page.getByRole('dialog', { name: '模拟交易确认' })).toContainText('止损')
+  expect(requests).toHaveLength(3)
+})
+
 test('NT8 marks delayed recovery, excludes the covered tail and keeps equal fills at the cutoff', async ({ page }) => {
   await connectFixture(page)
   const chart = await installViewportProbe(page)

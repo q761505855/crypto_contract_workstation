@@ -84,6 +84,7 @@ const ON_DATA_READY = 'onDataReady' as ActionType
 const ON_PANE_DRAG = 'onPaneDrag' as ActionType
 
 export interface SimulationPositionOverlay {
+  quantity?: number
   side: 'long' | 'short'
   openedAt?: number
   entryPrice: number
@@ -104,11 +105,11 @@ export interface SimulationPositionOverlay {
 
 export interface SimulationOverlayState {
   sessionId?: string
-  /** Latest revealed timestamp, or null outside replay. */
+  /** Latest revealed timestamp, or null when there is no trading account. */
   currentTime: number | null
   positions: readonly SimulationPositionOverlay[]
   trades: readonly SimulationTradeLabel[]
-  limitOrders?: readonly SimulationLimitOrder[]
+  limitOrders?: readonly (SimulationLimitOrder & { label?: string; onCancel?: () => void })[]
 }
 
 const formatPnl = new Intl.NumberFormat('zh-CN', {
@@ -1155,7 +1156,8 @@ export class ProChartAdapter implements ChartAdapterPort {
     if (state.currentTime !== null) {
       for (const order of state.limitOrders ?? []) {
         line({ id: `simulation-limit-${order.id}`, side: 'left', price: Number(order.price),
-          name: order.side === 'long' ? '待成交 · 限价买入' : '待成交 · 限价卖出', color: '#87bbff' })
+          name: order.label ?? (order.side === 'long' ? '待成交 · 限价买入' : '待成交 · 限价卖出'), color: '#87bbff',
+          action: order.onCancel && { name: '撤销挂单', run: order.onCancel } })
       }
       for (const position of state.positions) {
         const name = position.side === 'long' ? '多仓' : '空仓'
@@ -1172,7 +1174,8 @@ export class ProChartAdapter implements ChartAdapterPort {
           }
         }
         const entryText = {
-          name, pnl: formatPnl.format(Number(position.unrealizedPnl)),
+          name: position.quantity ? name + ' ' + position.quantity + ' 张' : name,
+          pnl: Number.isFinite(Number(position.unrealizedPnl)) ? formatPnl.format(Number(position.unrealizedPnl)) : '—',
           color: position.side === 'long' ? SIMULATION_BUY_COLOR : SIMULATION_SELL_COLOR,
         }
         line({

@@ -94,12 +94,13 @@ export class SimulationPriceLabels {
 
   update(label: PriceLabel) {
     let control = this.controls.get(label.id)
-    if (control && (control.label.openedAt !== label.openedAt || Boolean(control.label.commit) !== Boolean(label.commit))) {
+    if (control && (control.label.openedAt !== label.openedAt || Boolean(control.label.commit || control.label.action) !== Boolean(label.commit || label.action))) {
       this.remove(label.id)
       control = undefined
     }
     control ??= this.add(label)
     control.label = label
+    if (control.trigger?.getAttribute('aria-label') !== label.name) control.trigger?.setAttribute('aria-label', label.name)
     const price = this.drag?.control === control ? this.drag.price : undefined
     return this.presentation(control, price ?? label.price, price !== undefined)
   }
@@ -125,7 +126,7 @@ export class SimulationPriceLabels {
         },
       },
     }
-    const trigger = document.createElement(label.commit ? 'button' : 'span')
+    const trigger = document.createElement(label.commit || label.action ? 'button' : 'span')
     trigger.id = label.id
     trigger.className = 'simulation-label-trigger'
     if (trigger instanceof HTMLButtonElement) {
@@ -268,7 +269,7 @@ export class SimulationPriceLabels {
     if (!drag || drag.pointerId !== event.pointerId) return
     const delta = event.clientY - drag.clientY
     drag.moved ||= Math.hypot(event.clientX - drag.clientX, delta) >= DRAG_THRESHOLD
-    if (this.selection !== drag.control) return
+    if (this.selection !== drag.control || !drag.control.label.commit) return
     if (drag.price === undefined && Math.abs(delta) < DRAG_THRESHOLD) return
     // Replay can finish recalculating the price range while a gesture is active.
     const coordinate = this.chart.convertToPixel({ value: drag.control.label.price }, PANE)

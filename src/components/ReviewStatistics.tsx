@@ -12,13 +12,14 @@ function Money({ value, currency, signed = false }: { value: string | null; curr
   return <>{signed && Number(value) > 0 ? '+' : ''}{displayAmount(value)} {currency && <small>{currency}</small>}</>
 }
 
-export function BalanceChart({ points, currency, balanceLabel = '钱包余额', orderLabel = '按入账顺序',
+export function BalanceChart({ points, currency, balanceLabel = '钱包余额', orderLabel = '按入账顺序', absoluteDrawdown = false,
   note = '余额计入已实现盈亏、费用及隔夜调整。' }: {
   points: readonly BalancePoint[]
   currency: string
   balanceLabel?: string
   orderLabel?: string
   note?: string
+  absoluteDrawdown?: boolean
 }) {
   const [mode, setMode] = useState<'balance' | 'drawdown'>('balance')
   const [picked, setPicked] = useState<number | null>(null)
@@ -38,10 +39,10 @@ export function BalanceChart({ points, currency, balanceLabel = '钱包余额', 
     const digits = span ? Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(span)))) : 2
     return { values, x, y, line, ticks, digits }
   }, [points, mode, last])
-  const format = (value: number) => mode === 'drawdown' ? chartPercent.format(value) : displayAmount(value, digits)
+  const format = (value: number) => mode === 'drawdown' && !absoluteDrawdown ? chartPercent.format(value) : displayAmount(value, digits)
   const time = formatDisplayTime(points[index].timestamp, undefined, 'second')
   const label = mode === 'balance' ? balanceLabel : '回撤'
-  const selectedValue = `${format(values[index])}${mode === 'balance' && currency ? ` ${currency}` : ''}`
+  const selectedValue = `${format(values[index])}${(mode === 'balance' || absoluteDrawdown) && currency ? ` ${currency}` : ''}`
   const select = (next: number) => setPicked(Math.max(0, Math.min(last, next)))
 
   function selectAtPointer(event: PointerEvent<HTMLDivElement>) {

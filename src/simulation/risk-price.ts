@@ -13,7 +13,7 @@ function riskDirection(side: PositionSide, target: RiskPriceTarget): number {
 }
 
 export function riskTriggerPrice(
-  value: string, mode: RiskInputMode, position: SimulationPosition,
+  value: string, mode: RiskInputMode, position: Pick<SimulationPosition, 'side' | 'entryPrice'>,
   target: RiskPriceTarget, precision: number,
 ): Decimal | null {
   if (value === '') return null
@@ -24,7 +24,7 @@ export function riskTriggerPrice(
   return price.isFinite() && price.gt(0) ? price : null
 }
 
-export function riskPricePercent(price: Decimal, position: SimulationPosition, target: RiskPriceTarget): string {
+export function riskPricePercent(price: Decimal, position: Pick<SimulationPosition, 'side' | 'entryPrice'>, target: RiskPriceTarget): string {
   return price.div(position.entryPrice).minus(1).mul(100 * riskDirection(position.side, target)).toString()
 }
 
