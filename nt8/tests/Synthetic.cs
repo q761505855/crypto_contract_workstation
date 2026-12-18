@@ -45,6 +45,8 @@ class Synthetic : IDisposable
 
     static void Verify()
     {
+        VerifyDelivery();
+        VerifySnapshot();
         VerifyRecovery();
         foreach (var origin in new[] { "https://q761505855.github.io", "http://localhost:5173",
             "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173" })
@@ -84,6 +86,60 @@ class Synthetic : IDisposable
         Console.WriteLine("Gateway checks passed.");
     }
 
+    static void VerifyDelivery()
+    {
+        var feed = new Feed();
+        feed.Status("connected", true);
+        string id;
+        long cursor = feed.Cursor(out id);
+        var a = feed.WaitForChange(id, cursor);
+        var b = feed.WaitForChange(id, cursor);
+        if (a.IsCompleted || b.IsCompleted) throw new Exception("idle feed");
+        long t = Feed.Micros(DateTime.UtcNow);
+        feed.Push("Last", t, 101, 1);
+        if (!a.IsCompleted || !b.IsCompleted) throw new Exception("missed fan-out");
+        // An event arrived while the prior batch was still being sent.
+        if (!feed.WaitForChange(id, cursor).IsCompleted) throw new Exception("lost wakeup");
+        feed.Push("Last", t, 101, 1);
+        dynamic pair = feed.Batch("TEST", "nt8", ref id, ref cursor, false);
+        if (pair.events.Count != 2 || cursor != 2) throw new Exception("equal fills");
+        var waiting = feed.WaitForChange(id, cursor);
+        feed.Status("disconnected", true);
+        if (!waiting.IsCompleted || !feed.WaitForChange(id, cursor).IsCompleted) throw new Exception("missed reset");
+    }
+
+    static void VerifySnapshot()
+    {
+        var feed = new Feed();
+        feed.Status("connected", true);
+        const long t = 3600000000L;
+        string id;
+        object[] row;
+        feed.Push("Last", t - 1, 99, 3);
+        feed.Snapshot(60, t / 1000 - 1, out id, out row);
+        if (row != null) throw new Exception("partial minute overwrote history");
+        feed.Push("Last", t + 2, 102, 2);
+        feed.Push("Last", t + 2, 102, 2);
+        feed.Push("Last", t + 1, 101, 1);
+        feed.Push("Last", t + 2, 100, 1);
+        feed.Push("Last", t - 1, 99, 5);
+        feed.Push("Ask", t + 3, 104, 1);
+        foreach (int seconds in new[] { 15, 60, 3600 })
+        {
+            long seq = feed.Snapshot(seconds, t / 1000, out id, out row);
+            if (seq != 7 || row == null || (long)row[0] != t / 1000 || (double)row[1] != 101 ||
+                (double)row[2] != 102 || (double)row[3] != 100 || (double)row[4] != 100 || (long)row[5] != 6)
+                throw new Exception("live bar and cursor disagree");
+        }
+        feed.Snapshot(60, t / 1000 + 60000, out id, out row);
+        if (row != null) throw new Exception("stale snapshot");
+        feed.Status("disconnected", true);
+        feed.Status("connected", true);
+        feed.Push("Last", t + 4, 103, 1);
+        feed.Snapshot(60, t / 1000, out id, out row);
+        if (row != null) throw new Exception("snapshot crossed reconnect");
+    }
+
     static void VerifyRecovery()
     {
         var health = new FeedHealth();
@@ -114,7 +170,9 @@ class Synthetic : IDisposable
             from * 1000, 101, 2, 100, 101, (from + 2) * 1000, 100, 1, 100, 101 };
         var bytes = new byte[rows.Length * 8];
         Buffer.BlockCopy(rows, 0, bytes, 0, bytes.Length);
+        var waiting = feed.WaitForChange(id, 0);
         feed.FinishPoll(id, until, bytes);
+        if (!waiting.IsCompleted) throw new Exception("missed recovery batch");
         long after = 0;
         dynamic batch = feed.Batch("TEST", "nt8", ref id, ref after, true);
         if (batch.recovery != "delay" || after != 3 || batch.events[0].side != "buy" ||

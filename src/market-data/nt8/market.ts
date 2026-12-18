@@ -59,6 +59,7 @@ class Channel {
   private attempt = 0
   private closed = false
   private lastStatus = 0
+  private transportMs?: number
   private state?: Batch
 
   constructor(readonly symbol: string, cme: boolean, private readonly notify: FlowListener, private readonly refresh: () => Promise<MarketSymbol[]>) {
@@ -93,6 +94,8 @@ class Channel {
     socket.onclose = () => { if (this.socket === socket) this.reconnect(offline()) }
     socket.onmessage = event => {
       if (this.socket !== socket) return
+      const received = Date.now()
+      const previousEvent = this.stream.last
       let batch: Batch
       let change
       const previousSeq = this.stream.seq
@@ -104,6 +107,12 @@ class Channel {
         return
       }
       watch()
+      // A heartbeat or a replayed sequence must not age the last measurement.
+      const last = this.stream.last
+      if (last !== previousEvent) {
+        const elapsed = last && received - Math.floor(last.capturedUs / 1000)
+        this.transportMs = elapsed !== undefined && elapsed >= 0 ? elapsed : undefined
+      }
       this.attempt = 0
       const previous = this.state
       this.state = batch
@@ -160,7 +169,7 @@ class Channel {
       latencyMs: last ? Math.round(((b?.recovery ? Date.now() * 1000 : last.capturedUs) - last.timeUs) / 1000) : null,
       warning: [warning, incomplete && '存在缺口，订单流仅统计当前片段。'].filter(Boolean).join(' '),
       nt8: { mode: b?.mode, upstream, subscribed: connection === 'connected' && !!b?.subscribed, bid: quote?.bid, ask: quote?.ask,
-        recovery: b?.recovery, rawLagMs: b?.rawLagMs, failed: b?.failed,
+        recovery: b?.recovery, rawLagMs: b?.rawLagMs, failed: b?.failed, transportMs: this.transportMs,
         bidSize: quote?.bidSize, askSize: quote?.askSize, count: trades.length, unknown,
         tradingDay: last && this.stream.venue === 'CME' ? cmeTradingDay(Math.floor(last.timeUs / 1000)) : undefined,
         since: trades.length ? Math.floor(trades[0].timeUs / 1000) : null },
@@ -170,6 +179,7 @@ class Channel {
 
   private disconnect() {
     clearTimeout(this.watchdog)
+    this.transportMs = undefined
     const socket = this.socket
     this.socket = undefined
     socket?.close()

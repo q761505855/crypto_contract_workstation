@@ -38,11 +38,12 @@ export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStat
           <dd>{formatDisplayTime(status.lastMessageTime, undefined, nt ? 'millisecond' : 'minute')}</dd>
         </div>
         <div>
-          <dt>{nt?.recovery ? '距最新成交' : '数据延迟'}</dt>
+          <dt>{nt ? nt.recovery ? '距最新成交' : '行情时间差' : '数据延迟'}</dt>
           <dd>
             {status.latencyMs === null ? '—' : `${status.latencyMs} ms`}
           </dd>
         </div>
+        {nt && <div><dt>本机转发耗时</dt><dd>{nt.transportMs === undefined ? '—' : nt.transportMs + ' ms'}</dd></div>}
         <div>
           <dt>当前 K 线</dt>
           <dd>
@@ -65,6 +66,7 @@ export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStat
         )}
       </dl>
       {nt?.recovery && <p className="panel-warning">当前使用 NT8 历史逐笔，每隔数秒更新。暂停显示实时盘口，原始推送恢复稳定后自动切回。</p>}
+      {nt && !nt.recovery && <p className="muted-text">行情时间差为插件接收时间减去行情时间，受时钟偏差影响，可能为负。本机转发耗时从插件收到消息算到浏览器收到消息。</p>}
       {nt && <p className="muted-text">足迹、Delta 和 CVD 使用 NT8 历史及实时逐笔，按成交时的买卖报价推断方向。无法判向的成交只计入 K 线成交量。</p>}
       {status.warning.length > 0 && (
         <p className="panel-warning">{status.warning}</p>

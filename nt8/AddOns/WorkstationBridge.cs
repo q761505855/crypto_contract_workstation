@@ -174,7 +174,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         if (token.IsCancellationRequested) return;
                         if (error != ErrorCode.NoError) throw new InvalidOperationException(error.ToString());
-                        through = feed == null ? 0 : feed.Cursor(out streamId);
+                        object[] live = null;
+                        if (feed != null) through = feed.Snapshot(seconds, cutoff, out streamId, out live);
                         var bars = result.Bars;
                         var native = new List<object[]>();
                         for (int i = 0; i < bars.Count; i++)
@@ -184,6 +185,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                             if (open < from || open > to) continue;
                             native.Add(new object[] { open, bars.GetOpen(i), bars.GetHigh(i), bars.GetLow(i),
                                 bars.GetClose(i), bars.GetVolume(i) });
+                        }
+                        if (live != null && (long)live[0] >= from)
+                        {
+                            if (native.Count > 0 && (long)native[native.Count - 1][0] == (long)live[0])
+                                native[native.Count - 1] = live;
+                            else if (native.Count == 0 || (long)native[native.Count - 1][0] < (long)live[0])
+                                native.Add(live);
                         }
                         completion.TrySetResult(native);
                     }
@@ -240,7 +248,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             readonly Feed feed;
             readonly Timer routing;
             bool attached;
-            volatile bool disposed;
+            int released;
+            bool disposed { get { return Volatile.Read(ref released) != 0; } }
             volatile Connection connection;
 
             public Subscription(string symbol, Feed feed)
@@ -258,7 +267,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                     try
                     {
                         Connection.ConnectionStatusUpdate += OnConnection;
-                        instrument.MarketData.Update += OnData;
+                        // On NT8 8.0.28 the MarketData.Update wrapper delivers
+                        // the same event inline and again on the instrument timer.
+                        // Use the instrument's ordered stream once, as tick bars do.
+                        instrument.MarketDataUpdate += OnData;
                         attached = true;
                         UpdateConnection();
                     }
@@ -312,13 +324,14 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             public void Dispose()
             {
-                disposed = true;
+                if (Interlocked.Exchange(ref released, 1) != 0) return;
                 if (routing != null) routing.Dispose();
                 if (instrument == null || instrument.Dispatcher.HasShutdownStarted) return;
                 instrument.Dispatcher.InvokeAsync(() => {
                     Connection.ConnectionStatusUpdate -= OnConnection;
-                    if (attached) instrument.MarketData.Update -= OnData;
+                    if (!attached) return;
                     attached = false;
+                    instrument.MarketDataUpdate -= OnData;
                 });
             }
         }

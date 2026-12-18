@@ -71,8 +71,49 @@ namespace Workstation.Nt8
 
     public sealed class Feed
     {
+        // A native BarsRequest snapshot and its callback are not atomic with
+        // the live cursor. Once a whole bucket is covered, build both here.
+        sealed class LiveBar
+        {
+            readonly long width;
+            long start, first, last, volume;
+            double open, high, low, close;
+            bool complete;
+
+            public LiveBar(int seconds) { width = seconds * 1000000L; }
+
+            public void Clear() { volume = 0; complete = false; }
+
+            public void Add(long time, double price, long size)
+            {
+                if (volume == 0 || time >= start + width)
+                {
+                    complete = volume != 0;
+                    start = time - time % width;
+                    first = last = time;
+                    open = high = low = close = price;
+                    volume = size;
+                    return;
+                }
+                if (time < start) return;
+                if (time < first) { first = time; open = price; }
+                if (time >= last) { last = time; close = price; }
+                high = Math.Max(high, price);
+                low = Math.Min(low, price);
+                volume += size;
+            }
+
+            public object[] Snapshot(long cutoffMs)
+            {
+                if (!complete || cutoffMs * 1000 < start || cutoffMs * 1000 >= start + width) return null;
+                return new object[] { start / 1000, open, high, low, close, volume };
+            }
+        }
+
+        readonly LiveBar quarter = new LiveBar(15), minute = new LiveBar(60), hour = new LiveBar(3600);
         const int Capacity = 16384;
         readonly object[] ring = new object[Capacity];
+        TaskCompletionSource<bool> changed;
         string streamId = Guid.NewGuid().ToString("N");
         long seq, bidTime, askTime, bidSize, askSize;
         double? bid, ask;
@@ -102,6 +143,36 @@ namespace Workstation.Nt8
             lock (ring) { id = streamId; return seq; }
         }
 
+        internal long Snapshot(int seconds, long cutoffMs, out string id, out object[] row)
+        {
+            lock (ring)
+            {
+                id = streamId;
+                row = (seconds == 15 ? quarter : seconds == 60 ? minute : hour).Snapshot(cutoffMs);
+                return seq;
+            }
+        }
+
+        // All readers at the same tail share one wakeup. Check under the ring
+        // lock so a print arriving during socket.SendAsync cannot be missed.
+        internal Task WaitForChange(string id, long after)
+        {
+            lock (ring)
+            {
+                if (id != streamId || after != seq) return Task.CompletedTask;
+                if (changed == null)
+                    changed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return changed.Task;
+            }
+        }
+
+        void WakeReaders()
+        {
+            if (changed == null) return;
+            changed.TrySetResult(true);
+            changed = null;
+        }
+
         public void Status(string state, bool attached)
         {
             lock (ring)
@@ -120,8 +191,12 @@ namespace Workstation.Nt8
             seq = bidTime = askTime = bidSize = askSize = nextPoll = fromMs = probedAt = 0;
             failures = 0;
             bid = ask = null;
+            quarter.Clear();
+            minute.Clear();
+            hour.Clear();
             polling = failed = false;
             Array.Clear(ring, 0, Capacity);
+            WakeReaders();
         }
 
         public void Push(string kind, long timeUs, double price, long size)
@@ -144,11 +219,15 @@ namespace Workstation.Nt8
                 else if (kind == "Ask") { ask = price; askSize = size; askTime = timeUs; }
                 else if (kind != "Last" || size <= 0) return;
                 ++seq;
+                WakeReaders();
                 if (kind != "Last")
                 {
                     ring[seq % Capacity] = new { type = "quote", seq, timeUs, capturedUs, bid, ask, bidSize, askSize };
                     return;
                 }
+                quarter.Add(timeUs, price, size);
+                minute.Add(timeUs, price, size);
+                hour.Add(timeUs, price, size);
                 string side = null;
                 if (bid < ask && bid != 0 && ask != 0 && bidSize > 0 && askSize > 0 && timeUs >= Math.Max(bidTime, askTime)
                     && timeUs - Math.Min(bidTime, askTime) <= 2000000)
@@ -227,6 +306,7 @@ namespace Workstation.Nt8
                         sideSource = side == null ? "unknown" : "quote" };
                 }
                 fromMs = (long)BitConverter.ToDouble(data, data.Length - 40) / 1000 + 1;
+                WakeReaders();
             }
         }
 
@@ -425,16 +505,18 @@ namespace Workstation.Nt8
                     {
                         var closed = socket.ReceiveAsync(new ArraySegment<byte>(new byte[1]), stop.Token);
                         string id = request.QueryString["streamId"];
-                        DateTime heartbeat = DateTime.MinValue;
+                        Task heartbeat = Task.CompletedTask;
                         while (!closed.IsCompleted && !stop.IsCancellationRequested)
                         {
+                            bool due = heartbeat.IsCompleted;
+                            if (due) heartbeat = Task.Delay(1000, stop.Token);
                             long fromMs, untilMs;
                             string generation = sub.Feed.BeginPoll(Feed.Micros(DateTime.UtcNow) / 1000, out fromMs, out untilMs);
                             if (generation != null)
                             {
                                 var pending = Recover(symbol, sub.Feed, generation, fromMs, untilMs);
                             }
-                            var batch = sub.Feed.Batch(symbol, mode, ref id, ref after, DateTime.UtcNow >= heartbeat);
+                            var batch = sub.Feed.Batch(symbol, mode, ref id, ref after, due);
                             if (batch != null)
                             {
                                 var data = Encoding.UTF8.GetBytes(json.Serialize(batch));
@@ -443,9 +525,9 @@ namespace Workstation.Nt8
                                     timeout.CancelAfter(5000);
                                     await socket.SendAsync(new ArraySegment<byte>(data), WebSocketMessageType.Text, true, timeout.Token);
                                 }
-                                heartbeat = DateTime.UtcNow.AddSeconds(1);
                             }
-                            await Task.Delay(25, stop.Token);
+                            Task ready = sub.Feed.WaitForChange(id, after);
+                            if (!ready.IsCompleted) await Task.WhenAny(ready, closed, heartbeat);
                         }
                         if (closed.IsCompleted && (await closed).MessageType == WebSocketMessageType.Close)
                             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", stop.Token);
