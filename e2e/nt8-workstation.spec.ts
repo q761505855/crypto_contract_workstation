@@ -2,6 +2,33 @@ import { expect, test, type WebSocketRoute } from '@playwright/test'
 import { connectFixture } from './ctrader-fixture'
 import { installViewportProbe } from './viewport-probe'
 
+test('NT8 live AddOn lists connected simulation accounts and picks a price without sending orders', async ({ page }) => {
+  test.skip(process.env.NT8_LIVE !== '1', 'Requires the local NT8 gateway')
+  await connectFixture(page)
+  let posts = 0
+  await page.route('http://127.0.0.1:18765/orders?*', route => { posts++; return route.abort() })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  const panel = page.getByRole('complementary', { name: 'NT8 下单面板' })
+  const select = panel.getByLabel('NT8 交易账户')
+  await expect(select).toHaveValue('')
+  const simulations = select.locator('option').filter({ hasText: /模拟/ })
+  await expect(simulations.first()).toBeAttached()
+  const count = await simulations.count()
+  for (let index = 0; index < count; index++) {
+    await select.selectOption(await simulations.nth(index).getAttribute('value') as string)
+    await expect(panel.getByLabel('NT8 账户摘要')).toContainText('当日盈亏')
+    await expect(panel.getByLabel('NT8 账户摘要')).toContainText(/\d+\.\d\d/)
+  }
+  await expect(page.getByTestId('nt8-strip')).toContainText('上游已连接')
+  await panel.getByRole('button', { name: '限价单' }).click()
+  await panel.getByRole('button', { name: '图表选价' }).click()
+  await page.getByTestId('limit-order-picker').click()
+  await expect(panel.getByLabel('限价', { exact: true })).toHaveValue(/^\d+(\.\d+)?$/)
+  expect(posts).toBe(0)
+  console.log('NT8 simulation accounts checked', count)
+})
+
 test('NT8 live AddOn loads NQ history, pages backwards and switches periods', async ({ page }) => {
   test.skip(process.env.NT8_LIVE !== '1', 'Requires a running NT8 AddOn and a connected data feed')
   test.setTimeout(90000)
@@ -173,6 +200,8 @@ test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restore
   test.setTimeout(110000)
   page.setDefaultTimeout(8000)
   await connectFixture(page)
+  let posts = 0
+  await page.route('http://127.0.0.1:18765/orders?*', route => { posts++; return route.abort() })
   const chart = await installViewportProbe(page)
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
@@ -217,9 +246,12 @@ test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restore
   await expect.poll(async () => (await chart()).last?.timestamp).toBeLessThan(live.timestamps.at(-2)!)
   await expect(page.getByTestId('nt8-strip')).toBeHidden()
   const order = page.getByRole('complementary', { name: '模拟下单面板' })
+  await expect(order.getByLabel('回放临时账户')).toContainText('100,000.00')
+  await expect(page.getByLabel('NT8 交易账户')).toHaveCount(0)
   await order.getByRole('spinbutton', { name: '合约张数' }).fill('1')
   await order.getByRole('button', { name: '开多', exact: true }).click()
   await expect(page.getByTestId('position-long')).toBeVisible()
+  expect(posts).toBe(0)
   await controls.getByRole('button', { name: '播放', exact: true }).click()
   await expect(controls).not.toContainText('第 1 步')
   await controls.getByRole('button', { name: '暂停', exact: true }).click()
@@ -244,6 +276,76 @@ test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restore
   expect(errors).toEqual([])
 })
 }
+
+test('NT8 account selection, limit and cancellation, separate live confirmation and disconnect', async ({ page }) => {
+  await connectFixture(page)
+  const base = 'http://127.0.0.1:18765'
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const requests: Record<string, unknown>[] = []
+  const orders: Record<string, unknown>[] = []
+  let sequence = 0, online = true
+  await page.route(base + '/symbols', route => route.fulfill({ headers, json: {
+    v: 1, mode: 'nt8', trading: true, ticks: true, symbols: [{ symbol, tickSize: 0.25, kind: 'Future', description: 'NQ', currency: 'USD', cme: true }],
+  } }))
+  await page.route(base + '/ticks?*', route => route.fulfill({ headers, status: 503 }))
+  await page.route(base + '/accounts?*', route => route.fulfill({ headers, json: { symbol, accounts: online ?
+    ['sim', 'paper', 'live'].map((kind, i) => ({ kind, name: 'Test' + i, connection: 'Test', id: kind, ticket: String(++sequence),
+      currency: 'UsDollar', balance: 10000 + i, equity: 10100 + i, openingEquity: i ? 10000 : 0, enabled: true,
+      realized: -10, unrealized: 22, position: 0, orders: i ? [] : orders })) : [] } }))
+  await page.route(base + '/orders?*', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    if (body.live) return route.fulfill({ headers, json: { error: '已取消实盘指令。' } })
+    const id = body.cancel ?? 'CCW-' + body.ticket
+    if (body.cancel) orders.length = 0
+    else orders.push({ ...body, id, filled: 0, state: 'Working', canCancel: true })
+    return route.fulfill({ headers, json: { id } })
+  })
+  const sockets: WebSocketRoute[] = []
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  const account = page.getByLabel('NT8 交易账户')
+  await expect(account).toHaveValue('')
+  await account.selectOption('sim')
+  const panel = page.getByRole('complementary', { name: 'NT8 下单面板' })
+  await expect(panel).toContainText('12.00')
+  await expect(panel.getByText('模拟 · 市价买入')).toBeDisabled()
+  await expect.poll(() => sockets.length).toBeGreaterThan(0)
+  const now = Date.now() * 1000
+  sockets.at(-1)!.send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8', symbol, streamId: 'one',
+    subscribed: true, upstream: 'connected', gap: false, events: [{ type: 'quote', seq: 1, timeUs: now, capturedUs: now,
+      bid: 100, ask: 101, bidSize: 2, askSize: 3 }] }))
+  await panel.getByText('限价单', { exact: true }).click()
+  await panel.getByLabel('限价', { exact: true }).fill('98.1')
+  await expect(panel.getByText('模拟 · 限价买入')).toBeDisabled()
+  await panel.getByLabel('限价', { exact: true }).fill('98.25')
+  await panel.getByText('模拟 · 限价买入').click()
+  expect(requests).toHaveLength(0)
+  await page.getByText('确认模拟下单').click()
+  await expect(panel).toContainText('挂单中')
+  expect(requests[0]).toMatchObject({ account: 'sim', live: false, kind: 'limit', price: 98.25, quantity: 1, action: 'buy' })
+  await panel.getByRole('button', { name: '撤单' }).click()
+  await page.getByText('确认撤单').click()
+  await expect(panel.getByText('挂单中')).toHaveCount(0)
+  expect(requests[1]).toMatchObject({ account: 'sim', action: 'cancel', cancel: 'CCW-' + requests[0].ticket })
+  await account.selectOption('paper')
+  await expect(panel).toContainText('10,001.00')
+  await expect(panel).toContainText('101.00')
+  await account.selectOption('live')
+  await panel.getByRole('button', { name: '空', exact: true }).click()
+  await panel.getByText('实盘 · 市价卖出').click()
+  await expect(page.getByRole('dialog', { name: '实盘交易确认' })).toContainText('Test2')
+  expect(requests).toHaveLength(2)
+  await page.getByText('请求实盘下单').click()
+  await expect(panel).toContainText('已取消实盘指令')
+  expect(requests[2]).toMatchObject({ live: true, account: 'live', kind: 'market', action: 'sell', price: 0 })
+  online = false
+  await expect(account).toHaveValue('')
+  await expect(panel.getByText('实盘 · 市价卖出')).toHaveCount(0)
+  expect(requests).toHaveLength(3)
+})
 
 test('NT8 marks delayed recovery, excludes the covered tail and keeps equal fills at the cutoff', async ({ page }) => {
   await connectFixture(page)

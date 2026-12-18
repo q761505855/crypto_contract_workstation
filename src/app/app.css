@@ -1551,6 +1551,22 @@ button:disabled {
 .order-panel .button-row button { flex: 1; }
 .order-panel .long-button { background: #1f795b; color: #e7fff5; }
 .order-panel .short-button { background: #a94050; color: #fff3f4; }
+.order-account { background: #0c1520; border: 1px solid #27384a; border-radius: 7px; padding: 10px; font-size: 12px; color: #94a8bf; }
+.order-account header { display: flex; justify-content: space-between; gap: 4px; }
+.order-account strong { color: #cfdeee; }
+.order-account dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; padding: 10px 0 2px; }
+.order-panel .order-account dl div { display: block; margin: 0; }
+.order-account dd { padding-top: 3px; font-variant-numeric: tabular-nums; font-size: 13px; overflow-wrap: anywhere; }
+.order-account dd:not(.profit, .loss) { color: #e0edf9; }
+.order-account small { display: block; margin-top: 7px; }
+.nt8-order .panel-field, .nt8-order select { min-width: 0; }
+.nt8-order .segmented-control + .segmented-control, .nt8-order .button-row { margin-top: 8px; }
+.nt8-order details, .nt8-orders { margin-top: 16px; border-top: 1px solid #27384a; padding-top: 12px; font-size: 12px; color: #a6bbd1; }
+.nt8-order summary { cursor: pointer; }
+.nt8-order details .side-panel { padding: 12px 0; }
+.nt8-orders h3 { margin: 0 0 8px; font-size: 12px; }
+.nt8-orders > div { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin: 6px 0; flex-wrap: wrap; }
+.nt8-orders button { padding: 3px 7px; }
 .fixed-risk-order-fields { display: grid; gap: 6px; border-top: 1px solid #28374a; margin-top: 14px; padding-top: 12px; }
 .fixed-risk-order-fields .panel-field { margin: 0; }
 .fixed-risk-order-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; }

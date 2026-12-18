@@ -17,6 +17,49 @@ import { AccountLedger, TradeHistory } from './TradingHistory'
 
 const sideName = (side: PositionSide) => side === 'long' ? '多仓' : '空仓'
 
+export function OrderAccount({ currency, balance, equity, pnl, floating, replay = false, estimated = false }: {
+  currency: string
+  balance: string | number | null
+  equity: string | number | null
+  pnl: string | number | null
+  floating: string | number | null
+  replay?: boolean
+  estimated?: boolean
+}) {
+  const amount = (value: typeof balance, signed = false) => <dd className={signed && Number(value) ? Number(value) > 0 ? 'profit' : 'loss' : ''}>
+    {value === null ? '—' : displayAmount(value)}
+  </dd>
+  return <section className="order-account" aria-label={replay ? '回放临时账户' : 'NT8 账户摘要'}>
+    <header><strong>{replay ? '回放临时账户' : '账户资金'}</strong><span>{currency}</span></header>
+    <dl>
+      <div><dt>余额</dt>{amount(balance)}</div>
+      <div><dt>权益</dt>{amount(equity)}</div>
+      <div title={replay ? '当前权益减去回放初始资金' : estimated ? 'NT8 已实现盈亏加浮动盈亏，重置时间取决于账户连接，可能包含隔夜浮盈' : '当前权益减去 NT8 日初权益，含出入金'}>
+        <dt>{replay ? '本次盈亏' : estimated ? '当日盈亏（估）' : '当日盈亏'}</dt>{amount(pnl, true)}</div>
+      <div><dt>浮动盈亏</dt>{amount(floating, true)}</div>
+    </dl>
+    {replay && <small>仅在回放内撮合</small>}
+    {estimated && <small>未提供日初权益，按已实现＋浮动估算</small>}
+  </section>
+}
+
+export function OrderChoices({ limit, direction, disabled, onType, onSide }: {
+  limit: boolean
+  direction: PositionSide
+  disabled: boolean
+  onType(type: 'market' | 'limit'): void
+  onSide(side: PositionSide): void
+}) {
+  return <>
+    <div className="segmented-control" role="group" aria-label="订单类型">
+      <button type="button" aria-pressed={!limit} disabled={disabled} onClick={() => onType('market')}>市价单</button>
+      <button type="button" aria-pressed={limit} disabled={disabled} onClick={() => onType('limit')}>限价单</button>
+    </div>
+    <div className="segmented-control" role="group" aria-label="下单方向">{(['long', 'short'] as const).map(side =>
+      <button key={side} type="button" disabled={disabled} aria-pressed={direction === side} onClick={() => onSide(side)}>{side === 'long' ? '多' : '空'}</button>)}</div>
+  </>
+}
+
 export function AccountStrip({ state, currency = 'USDT', onClose }: { state: SimulationState | null; currency?: string; onClose(): void }) {
   const [details, setDetails] = useState(false)
   if (state === null) return null
@@ -138,6 +181,9 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
 
   return <aside className="order-panel side-panel" aria-label="模拟下单面板">
     <header className="panel-heading"><h2>模拟下单</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={onClose} /></header>
+    {state && session?.id === state.sessionId && !priceOnly && <OrderAccount replay currency={currency}
+      balance={state.account.walletBalance} equity={state.account.equity} floating={state.account.unrealizedPnl}
+      pnl={new Decimal(state.account.equity).minus(state.account.initialBalance).toString()} />}
     {priceOnly ? <p className="muted-text">该 NT8 产品仅支持行情回放。</p> : session === null || state === null ? <p className="muted-text">{simulation.busy ? '正在准备模拟账户…' : '创建历史回放会话后即可进行模拟交易。'}</p> : <>
       <div className="order-context">
         <span>{state.symbol}</span>
@@ -148,11 +194,8 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
           ? <p className="muted-text">未内置该合约乘数，模拟盈亏按每张每点 1 USD 估算。</p>
           : isFuturesSource(session.marketSource) && cmeContractMultiplier(state.symbol) !== undefined &&
           <p className="muted-text">旧会话沿用每张每点 1 的计算口径。新建回放可使用合约乘数。</p>}
-      <div className="segmented-control" role="group" aria-label="订单类型">
-        <button type="button" aria-pressed={!limit} disabled={selectingOrder} onClick={() => { setExecution('market'); setPreview(null) }}>市价单</button>
-        <button type="button" aria-pressed={limit} disabled={selectingOrder} onClick={() => { setExecution('limit'); setPreview(null) }}>限价单</button>
-      </div>
-      <div className="segmented-control" role="group" aria-label="下单方向">{(['long', 'short'] as const).map(side => <button key={side} type="button" disabled={selectingOrder} aria-pressed={direction === side} onClick={() => { setDirection(side); setPreview(null) }}>{side === 'long' ? '多' : '空'}</button>)}</div>
+      <OrderChoices limit={limit} direction={direction} disabled={selectingOrder}
+        onType={type => { setExecution(type); setPreview(null) }} onSide={side => { setDirection(side); setPreview(null) }} />
       <label className="panel-field">下单方式<select value={mode} onChange={event => {
         const next = event.target.value as typeof mode
         setMode(next)

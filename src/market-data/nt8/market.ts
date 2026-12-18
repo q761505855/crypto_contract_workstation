@@ -10,7 +10,8 @@ import { historyWindow, requestHistory } from './history'
 import { Nt8TickBook, type TickStatus } from './ticks'
 import { Nt8Stream, parseBatch, type Batch } from './stream'
 
-const host = '127.0.0.1:18765'
+export const nt8Host = '127.0.0.1:18765'
+const host = nt8Host
 const pagesOrigin = 'https://q761505855.github.io'
 const localOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173']
 function offline() {
@@ -209,6 +210,10 @@ class Channel {
 }
 
 export class Nt8Market implements ChartPriceMarket {
+  trading = false
+  tradingTick(symbol: string) {
+    return this.trading && this.products.get(symbol)?.contractType === 'FUTURES' ? this.tickSizes.get(symbol) : undefined
+  }
   readonly source = 'nt8'
   readonly supportsLiveRange = true
   readonly replay = new Nt8ReplayMarket(symbol => this.ticks(symbol), symbol => this.ensureBook(symbol))
@@ -257,6 +262,7 @@ export class Nt8Market implements ChartPriceMarket {
     }
     if (!items.length) throw new Error('NT8 未返回可用品种。')
     this.history = value.mode === 'synthetic' ? 'synthetic' : value.history === true ? 'available' : 'outdated'
+    this.trading = value.mode === 'nt8' && value.trading === true
     this.tickSizes.clear()
     if (value.mode === 'nt8' && value.ticks === true) {
       for (const item of value.symbols) if (item?.tickSize > 0) this.tickSizes.set(item.symbol, item.tickSize)

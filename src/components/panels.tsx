@@ -11,12 +11,12 @@ const connectionLabels: Record<
   disconnected: '已断开',
 }
 
-export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStatus; onSwitchAccount?: () => void }) {
+export function LiveStatus({ status, onSwitchAccount, trading }: { status: LiveMarketStatus; onSwitchAccount?: () => void; trading?: boolean }) {
   const nt = status.nt8
   return (
     <aside className="side-panel" data-testid="live-status">
       <h2>{nt?.mode === 'synthetic' ? '合成行情' : nt?.recovery ? '历史逐笔补数' : '实时行情'}</h2>
-      <p>只读模式</p>
+      {!trading && <p>只读模式</p>}
       <dl>
         <div>
           <dt>{nt ? '本机网关' : '连接状态'}</dt>
@@ -72,7 +72,7 @@ export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStat
         <p className="panel-warning">{status.warning}</p>
       )}
       {onSwitchAccount && <button type="button" onClick={onSwitchAccount}>切换 cTrader 账户</button>}
-      <p className="muted-text">此模式不提供任何下单操作。</p>
+      {!trading && <p className="muted-text">此模式不提供任何下单操作。</p>}
     </aside>
   )
 }

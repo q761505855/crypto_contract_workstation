@@ -125,6 +125,15 @@ namespace Workstation.Nt8
         bool polling, failed;
         public Feed(bool monitor = false) { if (monitor) health = new FeedHealth(); }
         public bool Recovering { get { lock (ring) return health != null && health.Reason != null; } }
+        public bool ReadyForOrder()
+        {
+            lock (ring)
+            {
+                long now = Micros(DateTime.UtcNow);
+                return subscribed && upstream == "connected" && !Recovering && bid > 0 && ask > bid &&
+                    bidSize > 0 && askSize > 0 && Math.Abs(now - bidTime) < 15000000 && Math.Abs(now - askTime) < 15000000;
+            }
+        }
 
         public bool CoverFrom(long cutoff)
         {
@@ -326,6 +335,28 @@ namespace Workstation.Nt8
         }
     }
 
+    public interface ITrading
+    {
+        object Snapshot(string symbol, string origin);
+        object Execute(string symbol, string origin, OrderRequest request, Func<bool> ready, CancellationToken token);
+    }
+
+    public sealed class OrderRequest
+    {
+        public string ticket, account, action, kind, cancel;
+        public int quantity, position;
+        public decimal price;
+        public bool live;
+
+        public bool Valid(decimal tick)
+        {
+            if (String.IsNullOrEmpty(ticket) || String.IsNullOrEmpty(account)) return false;
+            if (action == "cancel") return !String.IsNullOrEmpty(cancel) && quantity == 0 && price == 0 && kind == null;
+            return cancel == null && (action == "buy" || action == "sell") && quantity > 0 &&
+                (kind == "market" && price == 0 || kind == "limit" && price > 0 && tick > 0 && price % tick == 0);
+        }
+    }
+
     public sealed class Gateway : IDisposable
     {
         const string Address = "http://127.0.0.1:18765/";
@@ -334,6 +365,7 @@ namespace Workstation.Nt8
         readonly Func<IEnumerable<Product>> catalog;
         readonly Func<string, Feed, IDisposable> attach;
         readonly string mode;
+        readonly ITrading trading;
         readonly Func<string, int, long, long, Feed, CancellationToken, Task<object>> history;
         readonly Func<string, long, long, CancellationToken, Task<byte[]>> ticks;
         // Full-day downloads can have millions of prints. Keep a separate
@@ -353,9 +385,10 @@ namespace Workstation.Nt8
 
         public Gateway(string mode, Func<IEnumerable<Product>> catalog, Func<string, Feed, IDisposable> attach,
             Func<string, int, long, long, Feed, CancellationToken, Task<object>> history = null,
-            Func<string, long, long, CancellationToken, Task<byte[]>> ticks = null)
+            Func<string, long, long, CancellationToken, Task<byte[]>> ticks = null, ITrading trading = null)
         {
             this.mode = mode;
+            this.trading = mode == "nt8" ? trading : null;
             this.history = history;
             this.ticks = ticks;
             this.catalog = catalog;
@@ -394,6 +427,11 @@ namespace Workstation.Nt8
                 if (!AllowsOrigin(origin) || request.UserHostName != "127.0.0.1:18765")
                 { response.StatusCode = 403; return; }
                 var path = request.Url.AbsolutePath;
+                if (trading != null && (path == "/accounts" || path == "/orders"))
+                {
+                    await HandleTrading(request, response, origin, path == "/orders");
+                    return;
+                }
                 // Older Chromium clients may preflight a public-to-loopback GET.
                 if (request.HttpMethod == "OPTIONS" && request.Headers["Access-Control-Request-Method"] == "GET" &&
                     request.Headers["Access-Control-Request-Private-Network"] == "true" &&
@@ -416,7 +454,7 @@ namespace Workstation.Nt8
                     response.Headers["Access-Control-Allow-Origin"] = origin;
                     response.Headers["Cache-Control"] = "no-store";
                     response.ContentType = "application/json; charset=utf-8";
-                    byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(new { v = 1, mode, symbols, history = history != null, ticks = ticks != null }));
+                    byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(new { v = 1, mode, symbols, history = history != null, ticks = ticks != null, trading = trading != null }));
                     await response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
                     return;
                 }
@@ -537,6 +575,58 @@ namespace Workstation.Nt8
             }
             catch (Exception) { try { response.StatusCode = 500; } catch (Exception) { } }
             finally { try { response.Close(); } catch (Exception) { } }
+        }
+
+        async Task HandleTrading(HttpListenerRequest request, HttpListenerResponse response, string origin, bool write)
+        {
+            response.Headers["Access-Control-Allow-Origin"] = origin;
+            response.Headers["Cache-Control"] = "no-store";
+            string method = write ? "POST" : "GET";
+            if (request.HttpMethod == "OPTIONS" && request.Headers["Access-Control-Request-Method"] == method)
+            {
+                response.Headers["Access-Control-Allow-Methods"] = method;
+                response.Headers["Access-Control-Allow-Headers"] = "Content-Type";
+                response.Headers["Access-Control-Allow-Private-Network"] = "true";
+                response.StatusCode = 204;
+                return;
+            }
+            if (request.HttpMethod != method) { response.StatusCode = 405; return; }
+            string symbol = request.QueryString["symbol"];
+            lock (active)
+                if (!allowed.Contains(symbol)) { response.StatusCode = 404; return; }
+            var json = new JavaScriptSerializer { RecursionLimit = 12 };
+            object result;
+            if (!write) result = trading.Snapshot(symbol, origin);
+            else
+            {
+                if (request.ContentType != "application/json" || request.ContentLength64 <= 0 || request.ContentLength64 > 2048)
+                { response.StatusCode = 400; return; }
+                OrderRequest order;
+                try
+                {
+                    using (var reader = new System.IO.StreamReader(request.InputStream, Encoding.UTF8))
+                    {
+                        var fields = json.DeserializeObject(await reader.ReadToEndAsync()) as Dictionary<string, object>;
+                        // JavaScriptSerializer otherwise coerces fractional quantities and strings.
+                        if (fields == null || fields.Count != 8 || !(fields["ticket"] is string) ||
+                            !(fields["account"] is string) || !(fields["action"] is string) ||
+                            !(fields[(string)fields["action"] == "cancel" ? "cancel" : "kind"] is string) ||
+                            !(fields["quantity"] is int) || !(fields["position"] is int) ||
+                            !(fields["live"] is bool) || !(fields["price"] is int || fields["price"] is decimal))
+                            throw new ArgumentException();
+                        order = json.ConvertToType<OrderRequest>(fields);
+                    }
+                }
+                catch (Exception) { response.StatusCode = 400; return; }
+                result = trading.Execute(symbol, origin, order, () => {
+                    Subscription sub;
+                    lock (active) return allowed.Contains(symbol) && active.TryGetValue(symbol, out sub) &&
+                        sub.Users > 0 && sub.Feed.ReadyForOrder();
+                }, stop.Token);
+            }
+            response.ContentType = "application/json; charset=utf-8";
+            var bytes = Encoding.UTF8.GetBytes(json.Serialize(result));
+            await response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
         }
 
         async Task Recover(string symbol, Feed feed, string generation, long from, long until)

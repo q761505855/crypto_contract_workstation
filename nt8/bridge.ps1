@@ -112,7 +112,7 @@ $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 $build = Join-Path $PSScriptRoot 'build'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
 $gateway = Join-Path $PSScriptRoot 'AddOns\WorkstationGateway.cs'
-$plugin = Join-Path $PSScriptRoot 'AddOns\WorkstationBridge.cs'
+$plugin = "$PSScriptRoot\AddOns\WorkstationBridge.cs","$PSScriptRoot\AddOns\WorkstationTrading.cs"
 if ($Action -in 'test','demo') {
     $exe = Join-Path $build 'Synthetic.exe'
     if (-not (Test-Path $exe) -or (Get-Item $exe).LastWriteTime -lt (Get-Item $gateway,"$PSScriptRoot\tests\Synthetic.cs" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime) {
@@ -129,7 +129,7 @@ if ($Action -eq 'update') {
     Update-NinjaScriptSources
     return
 }
-& "$framework\csc.exe" /nologo /target:library /out:"$build\WorkstationBridge.dll" /r:System.Web.Extensions.dll /r:"$Bin\NinjaTrader.Core.dll" /r:"$Bin\NinjaTrader.Gui.dll" /r:"$framework\WPF\WindowsBase.dll" /r:"$framework\WPF\PresentationFramework.dll" /r:"$framework\WPF\PresentationCore.dll" $gateway $plugin
+& "$framework\csc.exe" /nologo /target:library /r:System.Xaml.dll /out:"$build\WorkstationBridge.dll" /r:System.Web.Extensions.dll /r:"$Bin\NinjaTrader.Core.dll" /r:"$Bin\NinjaTrader.Gui.dll" /r:"$framework\WPF\WindowsBase.dll" /r:"$framework\WPF\PresentationFramework.dll" /r:"$framework\WPF\PresentationCore.dll" $gateway $plugin
 if ($LASTEXITCODE) { throw 'AddOn build failed' }
 Write-Output 'AddOn compiled successfully.'
 if ($Action -eq 'install') { Update-NinjaScriptSources }

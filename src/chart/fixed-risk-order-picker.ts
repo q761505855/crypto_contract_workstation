@@ -76,7 +76,8 @@ export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: Chart
       if (placement.stage === 'entry') {
         const entry = placement.preview(price)
         const name = entry.side === 'long' ? '买入限价' : '卖出限价'
-        const size = 'count' in entry ? ` · ${entry.count} ${entry.unit} · 保证金 ${amount(entry.requiredMargin)}` : ' · 点击后选择止损'
+        const size = 'count' in entry ? ` · ${entry.count} ${entry.unit} · 保证金 ${amount(entry.requiredMargin)}`
+          : placement.needsStop ? ' · 点击后选择止损' : ' · 点击后核对订单'
         drawLine({ id: entryId, side: 'right', price: Number(entry.price), name, color: '#87bbff' })
         status.textContent = `${name} ${entry.price}${size}`
         surface.removeAttribute('data-unavailable')

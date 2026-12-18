@@ -34,6 +34,7 @@ import { PREFERENCES_RESTORED } from '../storage/preference-events'
 import { ReplayControls } from '../components/ReplayControls'
 import { ReplaySessionManager } from '../components/ReplaySessionManager'
 import { LiveStatus } from '../components/panels'
+import { Nt8Trading } from '../components/Nt8Trading'
 import { AccountStrip, SimulationOrder, SimulationDock, type TradingTab } from '../components/TradingWorkspace'
 import { WorkspaceDialog } from '../components/WorkspaceDialog'
 import { WorkspaceTools } from '../components/WorkspaceTools'
@@ -245,6 +246,12 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     return { symbol: sessionSymbol, period: replayPeriod && replayPeriod.sessionId === sessionId ? replayPeriod.period : fallback }
   }, [liveSelection, replayPeriod, sessionId, sessionPeriod, sessionSymbol])
   const ticker = marketSelection.symbol.ticker
+  const trading = mode === 'live' && nt8?.trading && !!ticker
+  const [nt8Picker, setNt8Picker] = useState<ChartOrderPlacement>()
+  const pickNt8Price = useCallback((placement?: ChartOrderPlacement) => {
+    setNt8Picker(placement)
+    if (mobile) setMobilePanel(placement ? null : 'order')
+  }, [mobile])
   const previousNt8Revision = useRef(localDataRevision)
   useEffect(() => {
     const changed = previousNt8Revision.current !== localDataRevision
@@ -740,7 +747,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
                 <span>{marketSelection.symbol.ticker}</span>
                 {localMarket ? <span>本地历史逐笔 · 实时行情已停止</span> : <>
                   <span>最新价格 <strong>{liveStatus.lastPrice ?? '—'}</strong></span>
-                  <span>{connectionLabels[liveStatus.connection]} · {liveStatus.nt8?.mode === 'synthetic' ? '合成只读' : '实时只读'}</span>
+                  <span>{connectionLabels[liveStatus.connection]} · {trading ? 'NT8 实时' : liveStatus.nt8?.mode === 'synthetic' ? '合成只读' : '实时只读'}</span>
                 </>}
                 <PanelToggle label="账户摘要" expanded controls="workspace-account-content" onToggle={() => setPanel('account', false)} className="panel-close" />
               </section>}
@@ -768,7 +775,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             period={marketSelection.period}
             reloadKey={chartReloadKey}
             simulationOverlays={simulationOverlays}
-            chartOrderPlacement={chartOrderPlacement}
+            chartOrderPlacement={trading ? nt8Picker : chartOrderPlacement}
             showTradeOverlays={showTradeOverlays}
             drawingStore={marketRuntime.drawings}
             drawingScope={drawingScope(mode, marketSelection.symbol.ticker, replay.session?.id ?? null, marketSelection.symbol.exchange)}
@@ -781,7 +788,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           <div className="replay-region">
             <div id="workspace-replay-content" className="replay-content">
               {nt8 && mode === 'live' && <div className="nt8-strip" data-testid="nt8-strip">
-                <strong>{liveStatus.nt8?.mode === 'synthetic' ? '合成行情' : 'NT8'} · 只读</strong>
+                <strong>{trading ? 'NT8' : liveStatus.nt8?.mode === 'synthetic' ? '合成行情 · 只读' : 'NT8 · 只读'}</strong>
                 <span>{catalogStatus || ticker}</span>
                 {ticker && <>
                   <span>{liveStatus.connection === 'connected' ? liveStatus.nt8?.upstream === 'connected' ? '上游已连接' : '上游未就绪' : connectionLabels[liveStatus.connection]}</span>
@@ -800,7 +807,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
               <ReplayControls
                 priceSource={source}
                 chartStartTime={chartReplayStartTime}
-                interactionLocked={simulation.busy || chartOrderPlacement !== undefined}
+                interactionLocked={simulation.busy || chartOrderPlacement !== undefined || !!nt8Picker}
                 market={marketRuntime.service}
                 onJumpToTime={jumpChartToTime}
                 onLocateLatest={locateLatestChartTime}
@@ -825,7 +832,11 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             selectingOrder={chartOrderPlacement !== undefined} onCancelSelection={cancelOrderSelection}
             onFixedRiskStart={(settings, limit) => startOrderSelection({ type: limit ? 'limit-risk' : 'market-risk', settings })}
             onLimitStart={(side, size) => startOrderSelection({ type: 'limit', side, size })}
-            onClose={() => { cancelOrderSelection(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} /> : <><header className="panel-heading"><h2>行情状态</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={() => mobile ? closeMobilePanel() : setPanel('order', false)} /></header>
+            onClose={() => { cancelOrderSelection(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} />
+            : trading ? <Nt8Trading key={ticker} symbol={ticker} tick={nt8.tradingTick(ticker)} status={liveStatus} onPick={pickNt8Price}
+              onClose={() => { nt8Picker?.cancel(); if (mobile) closeMobilePanel(); else setPanel('order', false) }} />
+            : <><header className="panel-heading"><h2>行情状态</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={() => mobile ? closeMobilePanel() : setPanel('order', false)} /></header>
+            {nt8 && ticker && liveStatus.nt8?.mode === 'nt8' && <p className="muted-text">如需下单，请更新 NT8 插件并按 F5 编译后刷新。</p>}
             {localMarket ? <p>从本地逐笔成交归档加载行情。</p> : <LiveStatus status={liveStatus} onSwitchAccount={canSwitchAccount ? () => setAccountSwitchOpen(true) : undefined} />}
           </>}
         </div>
@@ -843,7 +854,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       </footer>
       <nav className="mobile-workspace-nav" aria-label="工作台快捷操作">
         <button type="button" aria-pressed={mobilePanel === null} onClick={closeMobilePanel}>看图</button>
-        <button type="button" aria-pressed={mobilePanel === 'order'} aria-expanded={mobilePanel === 'order'} aria-controls="workspace-order-content" onClick={event => openMobilePanel('order', event.currentTarget)}>{mode === 'history' ? '下单' : '行情状态'}<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'order' ? '⌄' : '⌃'}</span></button>
+        <button type="button" aria-pressed={mobilePanel === 'order'} aria-expanded={mobilePanel === 'order'} aria-controls="workspace-order-content" onClick={event => openMobilePanel('order', event.currentTarget)}>{mode === 'history' || trading ? '下单' : '行情状态'}<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'order' ? '⌄' : '⌃'}</span></button>
         {mode === 'history' && <button type="button" aria-pressed={mobilePanel === 'dock'} aria-expanded={mobilePanel === 'dock'} aria-controls="workspace-dock-content" onClick={event => { setDockTab('positions'); openMobilePanel('dock', event.currentTarget) }}>持仓 ({simulation.state?.positions.length ?? 0})<span aria-hidden="true" className="mobile-panel-chevron">{mobilePanel === 'dock' ? '⌄' : '⌃'}</span></button>}
         <button type="button" onClick={() => setWorkspaceMenu(true)}>更多</button>
       </nav>

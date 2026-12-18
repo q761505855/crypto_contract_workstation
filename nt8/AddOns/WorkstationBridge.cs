@@ -20,7 +20,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (State == State.SetDefaults) Name = "WorkstationBridge";
             else if (State == State.Active)
             {
-                try { gateway = new Gateway("nt8", Catalog, (symbol, feed) => new Subscription(symbol, feed), History, Ticks); }
+                try { gateway = new Gateway("nt8", Catalog, (symbol, feed) => new Subscription(symbol, feed), History, Ticks, new WorkstationTrading()); }
                 catch (Exception e) { Print("WorkstationBridge startup failed: " + e.Message); }
             }
             else if (State == State.Terminated && gateway != null) gateway.Dispose();

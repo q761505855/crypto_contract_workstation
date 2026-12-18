@@ -45,6 +45,24 @@ class Synthetic : IDisposable
 
     static void Verify()
     {
+        var order = new OrderRequest { ticket = "one", account = "a", action = "buy", kind = "limit", quantity = 1, price = 100.25m };
+        if (!order.Valid(.25m) || order.Valid(.5m)) throw new Exception("tick size");
+        order.kind = "market";
+        if (order.Valid(.25m)) throw new Exception("market price");
+        order.price = 0;
+        if (!order.Valid(.25m)) throw new Exception("market order");
+        order.quantity = 0;
+        if (order.Valid(.25m)) throw new Exception("zero quantity");
+        var book = new Feed();
+        book.Status("connected", true);
+        long now = Feed.Micros(DateTime.UtcNow);
+        book.Push("Bid", now - 20000000, 99, 1);
+        book.Push("Ask", now, 100, 1);
+        if (book.ReadyForOrder()) throw new Exception("stale bid");
+        book.Push("Bid", now, 99, 2);
+        if (!book.ReadyForOrder()) throw new Exception("ready book");
+        book.Status("disconnected", false);
+        if (book.ReadyForOrder()) throw new Exception("disconnected");
         VerifyDelivery();
         VerifySnapshot();
         VerifyRecovery();
