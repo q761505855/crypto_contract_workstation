@@ -3,6 +3,7 @@ import Decimal from 'decimal.js'
 import { formatDisplayTime } from '../format-display-time'
 import { displayAmount, displayRate as rate } from '../format-amount'
 import type { ReplaySession } from '../replay/models'
+import { isFuturesSource } from '../market-data/price-source-preferences'
 import { cmeContractMultiplier } from '../simulation/cme-fees'
 import type { FixedRiskOrderSettings, PositionSide, OrderPreview, OrderSizeInput, SimulationPosition, SimulationState } from '../simulation/models'
 import { isPositiveOrderAmount, loadFixedRiskOrderPreferences, saveFixedRiskOrderPreferences, type FixedRiskOrderPreferences } from '../simulation/fixed-risk-preferences'
@@ -120,6 +121,7 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
   const okx = session?.tradingConfig.okx
   const cmeFee = session?.tradingConfig.cmeFeePerContractSide
   const multiplier = session?.tradingConfig.cmeContractMultiplier
+  const priceOnly = session?.marketSource === 'nt8' && session.symbol.market !== 'NT8-CME'
   const cme = cmeFee !== undefined
   const currency = cme ? 'USD' : terms?.accountCurrency ?? session?.symbol.priceCurrency ?? ''
   const minimumLots = cme ? '1' : okx?.minContracts ?? (terms ? new Decimal(terms.minQuantity).div(terms.lotSize).toString() : undefined)
@@ -136,13 +138,15 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
 
   return <aside className="order-panel side-panel" aria-label="模拟下单面板">
     <header className="panel-heading"><h2>模拟下单</h2><PanelToggle label="下单面板" expanded controls="workspace-order-content" direction="right" onToggle={onClose} /></header>
-    {session === null || state === null ? <p className="muted-text">{simulation.busy ? '正在准备模拟账户…' : '创建历史回放会话后即可进行模拟交易。'}</p> : <>
+    {priceOnly ? <p className="muted-text">该 NT8 产品仅支持行情回放。</p> : session === null || state === null ? <p className="muted-text">{simulation.busy ? '正在准备模拟账户…' : '创建历史回放会话后即可进行模拟交易。'}</p> : <>
       <div className="order-context">
         <span>{state.symbol}</span>
         <span>{terms ? '模拟杠杆' : '逐仓'} · {state.config.leverage}×</span>
       </div>
       {multiplier !== undefined ? <p className="muted-text">每张每点 {multiplier} USD</p>
-        : session.marketSource === 'databento-cme' && cmeContractMultiplier(state.symbol) !== undefined &&
+        : cmeFee != null && cmeContractMultiplier(state.symbol) === undefined
+          ? <p className="muted-text">未内置该合约乘数，模拟盈亏按每张每点 1 USD 估算。</p>
+          : isFuturesSource(session.marketSource) && cmeContractMultiplier(state.symbol) !== undefined &&
           <p className="muted-text">旧会话沿用每张每点 1 的计算口径。新建回放可使用合约乘数。</p>}
       <div className="segmented-control" role="group" aria-label="订单类型">
         <button type="button" aria-pressed={!limit} disabled={selectingOrder} onClick={() => { setExecution('market'); setPreview(null) }}>市价单</button>

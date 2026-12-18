@@ -118,10 +118,11 @@ const visibility: Record<OrderFlowGroup, Readonly<Record<string, (values: Draft)
   effort: {},
 }
 
-export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClose, onSave }: {
+export function OrderFlowSettingsDialog({ group, preferences, cme = false, nt8 = false, onClose, onSave }: {
   group: OrderFlowGroup
   preferences?: OrderFlowPreferences
   cme?: boolean
+  nt8?: boolean
   onClose(): void
   onSave(preferences: OrderFlowPreferences): void
 }) {
@@ -174,7 +175,7 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
     const label = key === band?.distance ? `轨道距离（${values.bandMode === 'percentage' ? '%' : 'σ'}）` : field.label
     const setValue = (value: string | number | boolean) => setValues(current => ({ ...current, [key]: value }))
     const value = values[key]
-    const cmeThreshold = cme && key === 'thresholdUnit'
+    const cmeThreshold = (cme || nt8) && key === 'thresholdUnit'
     if (field.kind === 'color') {
       return <ChartColorField key={key} className="order-flow-color-field" label={field.label} value={String(value)} onChange={setValue} />
     }
@@ -182,9 +183,9 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
       <span>{label}</span>
       {field.kind === 'select' ? (
         <select aria-label={field.label} value={String(value)} onChange={event => setValue(event.target.value)}>
-          {Object.entries(cmeThreshold ? { ...field.options, quantity: '成交数量（张）', contracts: 'CME 期货张数（张）' }
+          {Object.entries(cmeThreshold ? { ...field.options, quantity: cme ? '成交数量（张）' : '成交数量', contracts: 'CME 期货张数（张）' }
             : field.options).map(([option, label]) =>
-            <option key={option} value={option} disabled={cmeThreshold && (option === 'notional' || option === 'lots')}>{label}</option>)}
+            <option key={option} value={option} disabled={cmeThreshold && (option === 'notional' || option === 'lots' || (!cme && option === 'contracts'))}>{label}</option>)}
         </select>
       ) : field.kind === 'boolean' ? (
         <input type="checkbox" checked={value === true} onChange={event => setValue(event.target.checked)} />
@@ -234,9 +235,9 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, onClo
             {open && <>
               <div className="order-flow-fields">{section.fields.map(renderField)}</div>
               {group === 'bubbles' && index === 0 && (cme || unit === 'contracts') && <p className="order-flow-hint">
-                {cme ? 'CME 期货张数直接使用 Databento 日档的成交张数。' : '张数筛选适用于 OKX 成交。'}
+                {nt8 ? '按 NT8 逐笔成交数量筛选。' : cme ? 'CME 期货张数直接使用 Databento 日档的成交张数。' : '张数筛选适用于 OKX 成交。'}
               </p>}
-              {group === 'bubbles' && index === 0 && !cme && unit === 'lots' && <p className="order-flow-hint">手数按当前 cTrader 品种规格换算，ETF 代理成交无法换算为该品种手数。</p>}
+              {group === 'bubbles' && index === 0 && !cme && !nt8 && unit === 'lots' && <p className="order-flow-hint">手数按当前 cTrader 品种规格换算，ETF 代理成交无法换算为该品种手数。</p>}
             </>}
           </div>
         </section>

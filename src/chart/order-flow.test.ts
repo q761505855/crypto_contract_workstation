@@ -527,6 +527,9 @@ describe('Bybit 成交指标', () => {
     const first = { open: 0, high: 4, low: -5, close: 2 }
     const second = { open: 2, high: 6, low: -3, close: 4 }
     expect([...cumulativeVolumeDelta(candles, read, true).values()]).toEqual([first, second, first, first])
+    expect([...cumulativeVolumeDelta(candles, read, true, undefined, 2).values()]).toEqual([
+      second, { open: 4, high: 8, low: -1, close: 6 }, first, first,
+    ])
     expect([...cumulativeVolumeDelta(candles, read, false).values()]).toEqual([
       first, second, { open: 4, high: 8, low: -1, close: 6 }, first,
     ])

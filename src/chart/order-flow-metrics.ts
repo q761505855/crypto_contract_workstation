@@ -139,13 +139,13 @@ export function volumeDelta(bar: TradeBar): number | undefined {
 
 export function cumulativeVolumeDelta(candles: readonly Pick<KLineData, 'timestamp'>[],
   read: (timestamp: number) => TradeBar | undefined, daily: boolean,
-  dayOf = (timestamp: number) => Math.floor(timestamp / BYBIT_DAY_MS)): Map<number, CvdCandle> {
+  dayOf = (timestamp: number) => Math.floor(timestamp / BYBIT_DAY_MS), initial = 0): Map<number, CvdCandle> {
   const values = new Map<number, CvdCandle>()
-  let delta = 0
+  let delta = initial
   let lastDay: number | undefined
   for (const { timestamp } of candles) {
     const day = dayOf(timestamp)
-    if (daily && day !== lastDay) delta = 0
+    if (daily && lastDay !== undefined && day !== lastDay) delta = 0
     lastDay = day
     const bar = read(timestamp)
     if (!bar?.complete) {

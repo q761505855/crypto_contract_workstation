@@ -47,9 +47,9 @@ function SessionDetails({ session, replay, source, cloudBusy, onLoaded, onOpenLo
       <div><dt>当前进度</dt><dd>{time(session.currentTime)} · 第 {session.currentIndex + 1} 步</dd></div>
       <div><dt>最后更新</dt><dd>{time(session.updatedAt)}</dd></div>
     </dl>
-    {isLocalPriceSource(session.marketSource) && (session.archiveDays?.length
+    {(isLocalPriceSource(session.marketSource) || session.marketSource === 'nt8') && (session.archiveDays?.length
       ? <details className="replay-session-archives">
-        <summary>已记录 {session.archiveDays.length} 个本地日档</summary>
+        <summary>已记录 {session.archiveDays.length} 个{session.marketSource === 'nt8' ? ' NT8 交易日' : '本地日档'}</summary>
         <p>{session.archiveDays.join('、')}</p>
       </details>
       : <p className="muted-text">加载时按保存的回放区间查找本地日档。</p>)}

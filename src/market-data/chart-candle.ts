@@ -28,7 +28,7 @@ export function toChartCandle(candle: MarketCandle): RangeChartCandle {
     low: Number(low),
     close: Number(close),
     ...(range && { range: range.range, rangeLastTime: range.closeTime }),
-    ...(source === 'databento-cme' && { databentoClosed: candle.isClosed }),
+    ...((source === 'databento-cme' || source === 'nt8') && { databentoClosed: candle.isClosed }),
     ...(candle.isClosed && candle.effort && { candleEffort: candle.effort, effortTimeframe: candle.timeframe }),
     ...(candle.isClosed && candle.cashPrices !== undefined && { cashPrices: candle.cashPrices }),
     ...(source === 'ctrader'

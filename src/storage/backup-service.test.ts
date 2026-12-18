@@ -14,7 +14,7 @@ import {
   type JsonValue,
 } from '../chart/indicator-preferences'
 import type { MarketCandle, MarketSymbol } from '../market-data/models'
-import { DATABENTO_SYMBOL_STORAGE_KEY, OKX_SYMBOL_STORAGE_KEY, SELECTED_SYMBOL_STORAGE_KEY } from '../market-data/symbol-preferences'
+import { NT8_SYMBOL_STORAGE_KEY, readSelectedNt8Symbol, saveSelectedSymbol, DATABENTO_SYMBOL_STORAGE_KEY, OKX_SYMBOL_STORAGE_KEY, SELECTED_SYMBOL_STORAGE_KEY } from '../market-data/symbol-preferences'
 import { PRICE_SOURCE_KEY, readPriceSource } from '../market-data/price-source-preferences'
 import type { ReplaySession } from '../replay/models'
 import { readReplayTradingDefaults, saveReplayTradingDefaults } from '../replay/trading-defaults'
@@ -205,6 +205,30 @@ it('restores drawings from a complete backup and preserves them when an old back
   expect(targetDrawings.forScope(drawing.scope)).toEqual(drawings)
   await target.import({ ...backup, data: { ...backup.data, drawings: [] } })
   expect(targetDrawings.forScope(drawing.scope)).toEqual([])
+})
+
+it('restores NT8 selection across JSON exports, retaining absent keys and rejecting invalid values atomically', async () => {
+  const source = new MemoryPreferences()
+  const target = new MemoryPreferences()
+  source.setItem(PRICE_SOURCE_KEY, '"nt8"')
+  saveSelectedSymbol({ exchange: 'NT8', ticker: 'NQ 03-27' }, source)
+  const backups = new WorkstationBackupService('nt8-source', source)
+  const restores = new WorkstationBackupService('nt8-target', target)
+  for (const envelope of [await backups.exportPreferences(), await backups.exportAll()]) {
+    expect(envelope.data.preferences).toMatchObject({ priceSource: 'nt8', nt8SelectedSymbol: 'NQ 03-27' })
+    await restores.import(envelope)
+    expect((await restores.exportPreferences()).data.preferences).toEqual(envelope.data.preferences)
+    const { nt8SelectedSymbol: _removed, priceSource: _source, ...legacy } = envelope.data.preferences!
+    await restores.import({ ...envelope, data: { ...envelope.data, preferences: legacy } })
+    expect(readSelectedNt8Symbol(target)).toBe('NQ 03-27')
+    for (const invalid of ['', null, 0, false, {}, 'NQ ##-##', '../NQ', ' NQ', 'NQ\n03-27']) {
+      await expect(restores.import({ ...envelope, data: { ...envelope.data,
+        preferences: { ...legacy, priceSource: 'ctrader', nt8SelectedSymbol: invalid } } })).rejects.toThrow('NT8')
+      expect(readPriceSource(target)).toBe('nt8')
+    }
+    target.setItem(NT8_SYMBOL_STORAGE_KEY, 'null')
+    expect(readSelectedNt8Symbol(target)).toBeNull()
+  }
 })
 
 it('restores the Databento source and product, keeps legacy omissions, and rejects invalid settings before writes', async () => {
@@ -529,13 +553,15 @@ it('round-trips Databento playback, details and local archive dates in session a
   }
 })
 
-it('round-trips CME session fees and multipliers and validates both snapshots before import', async () => {
+it.each(['databento-cme', 'nt8'] as const)('round-trips %s session fees and multipliers and validates both snapshots before import', async marketSource => {
   const db = `cme-fees-${crypto.randomUUID()}`
   const source = new WorkstationBackupService(db, new MemoryPreferences())
   const target = new WorkstationBackupService(`${db}-restored`, new MemoryPreferences())
   const original = session()
-  const replay: ReplaySession = { ...original, marketSource: 'databento-cme', cursorTimeframe: '1m', visibleUntil: 60_000,
-    symbol: { exchange: 'CME', ticker: 'NQ.FUT', type: 'FUTURES', pricePrecision: 9, volumePrecision: 0 },
+  const replay: ReplaySession = { ...original, marketSource, cursorTimeframe: '1m', visibleUntil: 60_000,
+    archiveDays: ['1970-01-01'],
+    symbol: marketSource === 'nt8' ? { exchange: 'NT8', market: 'NT8-CME', ticker: 'NQ 03-27', type: 'FUTURES', pricePrecision: 2, volumePrecision: 0 }
+      : { exchange: 'CME', ticker: 'NQ.FUT', type: 'FUTURES', pricePrecision: 9, volumePrecision: 0 },
     tradingConfig: { ...original.tradingConfig, liquidationFeeRate: '0', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 } }
   await new IndexedDbReplaySessionStore(db).put(replay)
   const engine = SimulationEngine.create(replay)
@@ -547,6 +573,13 @@ it('round-trips CME session fees and multipliers and validates both snapshots be
     const before = (await target.exportAll()).data
     expect(before.sessions).toEqual([replay])
     expect(before.simulations).toEqual([engine.snapshot()])
+    if (marketSource === 'nt8') {
+      for (const invalid of [{ archiveDays: [] }, { archiveDays: undefined }, { symbol: { ...replay.symbol, ticker: '../NQ' } },
+        { symbol: { ...replay.symbol, exchange: 'CME' } }]) {
+        await expect(target.import({ ...archive, data: { ...archive.data, sessions: [{ ...replay, ...invalid }] } })).rejects.toThrow()
+        expect((await target.exportAll()).data).toEqual(before)
+      }
+    }
     const [pending] = before.simulations![0].pendingLimitOrders!
     for (const pendingLimitOrders of [null, [pending, pending], [{ ...pending, quantity: '0.5' }],
       [{ ...pending, stopLossPrice: '101' }], [{ ...pending, placedAt: 60_000 }]]) {

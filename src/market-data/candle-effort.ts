@@ -1,7 +1,7 @@
 export const NQ_TICK_SIZE = 0.25
 
 export function isNqEffortSymbol(symbol: string): boolean {
-  return /^NQ(?:\.FUT|[FGHJKMNQUVXZ]\d{1,4})?$/i.test(symbol)
+  return /^NQ(?:\.FUT|[FGHJKMNQUVXZ]\d{1,4}| \d{2}-\d{2})?$/i.test(symbol)
 }
 
 interface EffortSide { volume: number; poc: number }

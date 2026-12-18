@@ -16,7 +16,7 @@ import type { DrawingPoint } from './drawings'
 import { drawingIndexAt } from './drawing-coordinates'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, bigTradeThreshold, bubblePreferenceDefaults, orderFlowSettings, withoutBubbleDefaults, type OrderFlowPreferences } from './order-flow-preferences'
 import { calculateFootprint, cumulativeVolumeDelta, dailyTradeVwap, tradeBarProfileLevels, tradeDay, visibleVolumeProfile, volumeDelta, type FootprintRow } from './order-flow-metrics'
-import { BubbleWorkerResults, CandleWorkerResults, orderFlowWorkers, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
+import { BubbleWorkerResults, GrowingCandleResults, orderFlowWorkers, parallelFootprint, WORKER_TRADE_THRESHOLD } from './order-flow-workers'
 import { runOrderFlowTask, type TradeColumns } from './order-flow-worker-tasks'
 import type { CandleProfileDisplay, CvdDisplay, FootprintDisplay, VisibleProfileDisplay, VolumeDeltaDisplay, VwapDisplay } from './order-flow-indicators'
 import { cashTradeEnd, cashTradeRanges, displayCandles, isCashChart, readCashTradeBar } from './new-york-cash'
@@ -105,7 +105,7 @@ export class OrderFlowChart {
   private vwapSettings = orderFlowSettings('vwap')
   private footprintRows = new WeakMap<TradeBar, { open: number; precision: number; projected: boolean; targetRows: number; rows: FootprintRow[] }>()
   private candleProfiles = new WeakMap<VolumeProfileLevels, VolumeProfileBounds & { profile?: VolumeProfile }>()
-  private readonly footprintWorkers = new CandleWorkerResults<FootprintRow[]>(() => this.schedule())
+  private readonly footprintWorkers = new GrowingCandleResults<FootprintRow[]>(() => this.schedule())
   private readonly bubbleWorkers = new BubbleWorkerResults(() => this.schedule())
   private previousBarSpace?: number
   private orderFlowBarSpace?: number
@@ -263,7 +263,9 @@ export class OrderFlowChart {
         this.showVisibleProfile()
         this.showVwap()
       }
-      if (affected?.replaceArchive || !this.replayFlow || !this.feed.replaying || this.flowSource !== this.feed.archiveCacheKey) this.cancelFlow()
+      const liveCorrection = affected && !affected.replaceArchive && this.feed.nt8 && !this.feed.replaying
+      if (this.flowSource !== this.feed.archiveCacheKey || affected?.replaceArchive ||
+          (!liveCorrection && (!this.replayFlow || !this.feed.replaying))) this.cancelFlow()
       this.invalidateProfiles(affected)
     }
     this.schedule()
@@ -343,7 +345,7 @@ export class OrderFlowChart {
     this.flowPending = false
     this.flowInvalidations.length = 0
     this.updating = undefined
-    this.footprintWorkers.retain(new Set())
+    this.footprintWorkers.retain()
     this.bubbleWorkers.retain()
   }
 
@@ -415,7 +417,7 @@ export class OrderFlowChart {
 
   private cachedProfileLevels(fromUs: number, untilUs: number): VolumeProfileLevels | undefined {
     if (this.cashOnly || isRangePeriod(this.timeframe())) return
-    const flow = this.feed.replaying && !this.feed.localArchive ? this.replayFlow : this.flow
+    const flow = this.feed.replaying && !this.feed.localArchive && !this.feed.nt8 ? this.replayFlow : this.flow
     if (flow?.key !== JSON.stringify([this.feed.archiveCacheKey, 0]) ||
         this.flowInvalidations.some(range => range.fromUs < untilUs && range.untilUs > fromUs)) return
     const projected = this.feed.mapping?.relation === 'etf'
@@ -591,7 +593,7 @@ export class OrderFlowChart {
   private showBubbles(display: BubbleDisplay): void {
     const indicator = this.bubbleIndicator()
     const activeBars = indicator?.visible && display.mode ? display.bars : undefined
-    const replaying = this.feed.replaying
+    const growing = this.feed.replaying || !!this.feed.nt8
     if (!indicator) {
       this.bubbleWorkers.retain()
       return
@@ -616,15 +618,17 @@ export class OrderFlowChart {
       const { contractValue, lotSize, projectToCandle } = display
       const filter = { contractValue, lotSize, projectToCandle, ...bigTradeThreshold(this.bubbleSettings, minimumNotional) }
       const limit = this.bubbleSettings.maxBubbles
-      const key = JSON.stringify([mode, filter, limit])
+      const key = JSON.stringify([display.timeframe, mode, filter, limit])
       const input = { mode, filter, limit }
       const cursor = this.feed.tradeCursorUs
       const timeframe = display.timeframe
       points = (sameSelection && previous?.points) || selectVisibleTradeBubbles(activeBars, mode, filter, limit, (bar, timestamp) =>
         this.bubbleWorkers.get(timestamp, bar, key, input,
-          replaying && timeframe !== undefined && (isRangePeriod(timeframe) || cursor < nextOpenTime(timestamp, timeframe) * 1000)))
+          this.feed.nt8 && !this.feed.replaying ? 'live'
+            : this.feed.replaying && timeframe !== undefined && (isRangePeriod(timeframe) || cursor < nextOpenTime(timestamp, timeframe) * 1000)
+              ? 'replay' : 'static'))
     }
-    this.bubbleWorkers.retain(activeBars, replaying)
+    this.bubbleWorkers.retain(activeBars, growing)
     if (sameSelection && previous?.points === points && previous?.message === display.message && previous?.updating === display.updating) return
     if (previous?.points !== points) this.hideTooltip()
     this.displayedBubbleCount = count
@@ -856,11 +860,12 @@ export class OrderFlowChart {
     const footprints = new Map<number, FootprintRow[]>()
     const candleProfiles = new Map<number, VolumeProfile>()
     const footprintEnabled = this.footprint()?.visible
+    const liveNt8 = !!this.feed.nt8 && !this.feed.replaying
     const candleProfileEnabled = allTrades && this.mainIndicator(CANDLE_VOLUME_PROFILE)?.visible
     const profileEnabled = allTrades && this.mainIndicator(VISIBLE_VOLUME_PROFILE)?.visible
     const projected = this.feed.mapping?.relation === 'etf'
-    const cme = this.feed.localArchive?.source === 'databento-cme'
-    const precision = cme ? DATABENTO_PRICE_PRECISION : this.chart.getPriceVolumePrecision().price
+    const cme = this.feed.localArchive?.source === 'databento-cme' || !!this.feed.nt8
+    const precision = cme && !this.feed.nt8 ? DATABENTO_PRICE_PRECISION : this.chart.getPriceVolumePrecision().price
     const readCurrent = (candle: Pick<RangeChartCandle, 'timestamp' | 'range'>) => {
       const { fromUs, untilUs } = chartCandleBounds(candle, timeframe)
       const target = Math.min(cursor, untilUs)
@@ -902,28 +907,35 @@ export class OrderFlowChart {
         }
         let cached = this.footprintRows.get(bar)
         if (!cached || cached.open !== open || cached.precision !== precision || cached.projected !== projected || cached.targetRows !== targetRows) {
-          const key = JSON.stringify([open, precision, projected, targetRows])
-          const computed = this.footprintWorkers.get(bar, key, signal => parallelFootprint(bar,
-            { open, firstBybitPrice: bar.firstBybitPrice, projected, precision, settings }, targetRows, signal))
+          // Zoom and new highs/lows can change grouping without changing the candle.
+          const displayKey = JSON.stringify([timeframe, open, precision, projected])
+          const key = displayKey + ':' + targetRows
+          const calculate = (snapshot: TradeBar) => calculateFootprint(snapshot, settings, precision,
+            trade => tradeBubblePrice(trade, snapshot, open, projected), targetRows)
+          const computed = this.footprintWorkers.resolve(timestamp, bar, key, liveNt8 ? 'live' : 'static',
+            (snapshot, signal) => parallelFootprint(snapshot,
+              { open, firstBybitPrice: snapshot.firstBybitPrice, projected, precision, settings }, targetRows, signal), calculate, displayKey)
           if (computed === null) { footprintPending = true; continue }
-          const rows = computed ?? calculateFootprint(bar, settings, precision, trade => tradeBubblePrice(trade, bar, open, projected), targetRows)
+          const rows = computed ?? calculate(bar)
           cached = { open, precision, projected, targetRows, rows }
-          this.footprintRows.set(bar, cached)
+          // A live worker may still be showing the preceding snapshot.
+          if (!liveNt8) this.footprintRows.set(bar, cached)
         }
         footprints.set(timestamp, cached.rows)
       }
     }
-    this.footprintWorkers.retain(new Set(footprintEnabled ? bars.values() : undefined))
+    this.footprintWorkers.retain(footprintEnabled ? bars : undefined, liveNt8)
     const previous = this.displayedVolumes
     const volumeChanged = previous?.size !== volumes.size || [...volumes].some(([start, volume]) => previous?.get(start) !== volume)
     this.showVolume(volumeChanged ? volumes : previous)
-    const missingHistory = cme ? '请通过「按锚点加载」补齐本地逐笔日档'
+    const missingHistory = this.feed.nt8 ? '部分时段缺少 NT8 逐笔，可通过「下载成交数据」补齐' : cme ? '请通过「按锚点加载」补齐本地逐笔日档'
       : this.feed.localArchive ? '请通过「下载成交数据」补齐本地逐笔归档' : '历史逐笔可通过「下载成交数据」载入'
     const status = message ?? (this.updating ? '正在计算逐笔成交…' : partial ? missingHistory : undefined)
     const unit = this.bubbleSettings.thresholdUnit
     const contractValue = this.feed.mapping?.okx?.contractValue
     const lotSize = unit === 'lots' ? this.getLotSize() : undefined
-    const unitMessage = cme && (unit === 'notional' || unit === 'lots') ? '请在大单气泡设置中选择 CME 期货张数'
+    const unitMessage = this.feed.nt8 && (unit === 'notional' || unit === 'lots') ? '请按 NT8 成交数量筛选'
+      : cme && (unit === 'notional' || unit === 'lots') ? '请在大单气泡设置中选择 CME 期货张数'
       : unit === 'contracts' && !contractValue && !cme ? '此品种暂无 OKX 合约张数'
       : unit === 'lots' && !lotSize ? '此品种暂无可用于换算手数的 cTrader 规格'
         : unit === 'lots' && projected && !contractValue ? 'ETF 代理成交无法换算为当前品种手数' : undefined
@@ -969,7 +981,8 @@ export class OrderFlowChart {
         const bar = read(from, end)
         if (!bar?.complete) missingPrefix = true
         return bar
-      }, !!dayOf, dayOf)
+      }, !!dayOf, dayOf, !this.cashOnly && flowCandles.length
+        ? this.feed.nt8Ticks?.deltaBefore(flowCandles[0].timestamp, !!dayOf) : 0)
       this.showCvd(values, message ?? (this.updating ? '正在计算逐笔成交…' : missingPrefix ? missingHistory : undefined))
     }
   }
@@ -986,7 +999,7 @@ export class OrderFlowChart {
     this.syncOrderFlowSpacing(this.supported && profileSpacing ? profileSpacing : undefined, this.supported && !!footprint && !candleProfile)
     this.syncCandleProfileGap(this.supported && !!candleProfile)
     if (!indicator?.visible) this.bubbleWorkers.retain()
-    if (!footprint) this.footprintWorkers.retain(new Set())
+    if (!footprint) this.footprintWorkers.retain()
     if (!this.supported) {
       this.showVolume()
       if (indicator?.visible) this.showBubbles({ message: '此品种暂无成交量' })
@@ -1002,7 +1015,7 @@ export class OrderFlowChart {
     const showVolume = this.showVolume(this.displayedVolumes)
     const visible = this.visibleCandles()
     if (!visible.length) {
-      this.footprintWorkers.retain(new Set())
+      this.footprintWorkers.retain()
       this.showBubbles({})
       this.showFootprint()
       this.showCvd()
@@ -1021,7 +1034,7 @@ export class OrderFlowChart {
     const sampleMinimum = mode === 'aggregate' || footprint || cvd || delta || profile || candleProfile || vwap || quantityThreshold ? 0 : minimum
     const source = this.feed.archiveCacheKey
     const key = JSON.stringify([source, sampleMinimum])
-    const replaying = this.feed.replaying && !this.feed.localArchive
+    const replaying = this.feed.replaying && !this.feed.localArchive && !this.feed.nt8
     if ((replaying ? this.replayFlow : this.flow)?.key !== key) {
       this.cancelFlow()
       this.flowSource = source
@@ -1034,7 +1047,10 @@ export class OrderFlowChart {
     const cursor = this.feed.tradeCursorUs
     const readRaw = (start: number, until: number) => replay?.read(start, until, this.feed) ?? flow?.read(start, until, this.feed)
     const read = this.cashOnly ? (start: number, until: number) => readCashTradeBar(start, until, readRaw) : readRaw
-    this.displayFlow(timeframe, mode, read, sampleMinimum === 0)
+    // A live correction can temporarily remove an hour from the scan cache.
+    // Keep the last painted frame until all its replacements are available.
+    const liveNt8 = !!this.feed.nt8 && !this.feed.replaying
+    if (!liveNt8) this.displayFlow(timeframe, mode, read, sampleMinimum === 0)
     if (this.flowOperation) {
       this.flowPending = true
       return
@@ -1042,7 +1058,7 @@ export class OrderFlowChart {
     const operation = new AbortController()
     this.flowOperation = operation
     const update = (range?: TradeRange) => {
-      if (operation.signal.aborted) return
+      if (liveNt8 || operation.signal.aborted) return
       this.updating = range
       if (this.flowPaint !== undefined) return
       this.flowPaint = requestAnimationFrame(() => {
@@ -1059,6 +1075,9 @@ export class OrderFlowChart {
           ? [[Math.floor(candle.range.startUs / 1000), chartCandleBounds(candle, timeframe).untilUs] as const] : [])) : undefined
         await flow?.load(rangeEnds ? [...rangeEnds.keys()] : candles.map(bar => bar.timestamp), timeframe, cursor, this.feed,
           operation.signal, update, this.cashOnly, rangeEnds ? start => rangeEnds.get(start)! : undefined)
+        if (liveNt8 && !operation.signal.aborted && this.hasCurrentCandles() && this.timeframe() === timeframe) {
+          this.displayFlow(timeframe, mode, read, sampleMinimum === 0)
+        }
       }
     } catch (error) {
       if (!operation.signal.aborted) {
@@ -1129,8 +1148,8 @@ export class OrderFlowChart {
     else if (threshold.unit === 'contracts' || threshold.unit === 'lots') {
       quantity = `${amount.toLocaleString('zh-CN', { maximumSignificantDigits: 10 })} ${bigTradeThresholdUnits[threshold.unit]} · ${quantity}`
     }
-    const suffix = trade.venue === 'CME' ? '' : ` · ${notional(trade).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} USDT`
-    const price = trade.venue === 'CME' ? trade.price.toFixed(DATABENTO_CHART_PRICE_PRECISION) : trade.price
+    const suffix = this.feed.nt8 || trade.venue === 'CME' ? '' : ` · ${notional(trade).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} USDT`
+    const price = this.feed.nt8 ? trade.price.toFixed(this.chart.getPriceVolumePrecision().price) : trade.venue === 'CME' ? trade.price.toFixed(DATABENTO_CHART_PRICE_PRECISION) : trade.price
     const priceText = sweep ? ` · 扫至 ${price}` : ` @ ${price}`
     this.tooltip.textContent = `${trade.venue ?? 'Bybit'} ${trade.side === 'buy' ? '主动买入' : '主动卖出'}${aggregation} · ${quantity}${priceText}${suffix}`
     this.tooltip.style.left = `${Math.max(4, Math.min(width - 260, cursorX + 12))}px`

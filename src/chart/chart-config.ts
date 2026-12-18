@@ -71,7 +71,7 @@ const CME_RANGE_PERIODS: readonly Period[] = Object.entries(RANGE_PERIODS).map((
 const CME_CHART_PERIODS = [...CTRADER_PERIODS, ...CME_RANGE_PERIODS]
 
 export function chartPeriods(symbol: SymbolInfo): readonly Period[] {
-  return symbol.exchange === 'CME' && cmeRangeTickSize(symbol.ticker) !== undefined ? CME_CHART_PERIODS : CTRADER_PERIODS
+  return (symbol.exchange === 'CME' && cmeRangeTickSize(symbol.ticker) !== undefined) || symbol.exchange === 'NT8' && !!symbol.ticker ? CME_CHART_PERIODS : CTRADER_PERIODS
 }
 
 export function chartPeriodForSymbol(symbol: SymbolInfo, period: Period): Period {

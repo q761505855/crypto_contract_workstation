@@ -459,6 +459,14 @@ export class OrderFlowBars {
     for (const day of source.downloadedDays) {
       for (let hour = day; hour < day + BYBIT_DAY_MS; hour += BYBIT_HOUR_MS) requested.add(hour)
     }
+    // NT8 keeps compact day data for revisits. Discard expanded prints outside the current scan.
+    if (source.nt8) {
+      for (const hour of this.hours.keys()) {
+        if (requested.has(hour)) continue
+        this.hours.delete(hour)
+        this.invalidateBars({ fromUs: hour * 1000, untilUs: (hour + BYBIT_HOUR_MS) * 1000 })
+      }
+    }
     const pending = [...requested].filter(hour => source.isArchiveRequested(hour) && !this.checked.has(hour)).sort((a, b) => a - b)
     if (pending.length) {
       await this.restore(pending, source, signal)

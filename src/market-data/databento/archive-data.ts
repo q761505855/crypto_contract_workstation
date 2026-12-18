@@ -1,11 +1,8 @@
 import { readDatabentoTrades } from './dbn'
 import { cmeTradingBounds } from './trading-day'
 import { BYBIT_DAY_MS as DAY } from '../bybit/trades'
-import { aggregateLocalBars, type LocalBar } from '../local-bars'
-import { alignOpenTime } from '../intervals'
+import { aggregateFuturesDay, type ArchiveBarPeriod, type BarResult } from '../futures-bars'
 import { buildLocalTradeIndex, type LocalTradeIndex } from '../okx/local-trade-index'
-import { EffortLevels } from '../candle-effort'
-import { newYorkCashWindows } from '../../chart/market-session-times'
 
 export interface ArchiveTask {
   file: File
@@ -18,29 +15,11 @@ export interface ArchiveSummary {
   volumes: [Map<string, number>, Map<string, number>]
 }
 
-type ArchiveBars = Record<'15s' | '1m' | '1h' | '1d', LocalBar[]>
-export type ArchiveBarPeriod = keyof ArchiveBars
-type PackedEffortLevels = Map<number, Float64Array<ArrayBuffer>>
-interface ArchiveEffort {
-  levels: PackedEffortLevels
-  cashBars: LocalBar[]
-}
 type ArchiveContracts = [string | undefined, string | undefined]
 export type ArchiveRead = { kind: 'summary' } | { kind: 'trades'; contracts: ArchiveContracts } |
   { kind: 'bars'; contracts: ArchiveContracts; effortPeriod?: ArchiveBarPeriod }
 export type ArchiveResult = { kind: 'summary'; summary: ArchiveSummary } |
-  { kind: 'bars'; bars: ArchiveBars; effort?: ArchiveEffort } | { kind: 'trades'; index: LocalTradeIndex }
-type TradeBar = LocalBar & { first: number; last: number }
-
-function addEffort(levels: Map<number, EffortLevels>, open: number, price: number, size: number, side?: 'buy' | 'sell') {
-  let group = levels.get(open)
-  if (!group) levels.set(open, group = new EffortLevels())
-  group.add(price, size, side)
-}
-
-function packEffort(levels: Map<number, EffortLevels>): PackedEffortLevels {
-  return new Map([...levels].map(([open, group]) => [open, group.pack()]))
-}
+  BarResult | { kind: 'trades'; index: LocalTradeIndex }
 
 export async function readArchive(task: ArchiveTask, request: ArchiveRead, signal?: AbortSignal): Promise<ArchiveResult> {
   const start = Date.parse(task.day)
@@ -70,40 +49,9 @@ export async function readArchive(task: ArchiveTask, request: ArchiveRead, signa
     }))!
     return { kind: 'trades', index }
   }
-  const bars = new Map<number, TradeBar>()
-  const { effortPeriod } = request
-  const cash = effortPeriod ? [...newYorkCashWindows(start, start + DAY)][0] : undefined
-  const effortLevels = new Map<number, EffortLevels>()
-  scan((contract, trade) => {
-    if (!isSelected(contract, trade.time)) return
-    const openTime = alignOpenTime(trade.time, '15s', 'floor')
-    const { price, size, time, side } = trade
-    if (effortPeriod) {
-      const effortOpen = alignOpenTime(time, effortPeriod, 'floor')
-      const direction = side === 'Buy' ? 'buy' : side === 'Sell' ? 'sell' : undefined
-      addEffort(effortLevels, effortOpen, price, size, direction)
-    }
-    const bar = bars.get(openTime)
-    if (!bar) {
-      bars.set(openTime, { openTime, open: price, high: price, low: price, close: price,
-        tradeCount: 1, volume: size, quoteVolume: price * size, first: time, last: time })
-      return
-    }
-    if (time < bar.first) { bar.first = time; bar.open = price }
-    if (time >= bar.last) { bar.last = time; bar.close = price }
-    bar.high = Math.max(bar.high, price)
-    bar.low = Math.min(bar.low, price)
-    bar.volume += size
-    bar.quoteVolume += price * size
-    bar.tradeCount++
+  return aggregateFuturesDay(start, request.effortPeriod, accept => {
+    scan((contract, trade) => {
+      if (isSelected(contract, trade.time)) accept(trade)
+    })
   })
-  const secondBars = [...bars.values()].sort((a, b) => a.openTime - b.openTime).map(({ first: _first, last: _last, ...bar }) => bar)
-  const minuteBars = aggregateLocalBars(secondBars, '1m')
-  const hours = aggregateLocalBars(minuteBars, '1h')
-  return { kind: 'bars', bars: { '15s': secondBars, '1m': minuteBars, '1h': hours, '1d': aggregateLocalBars(hours, '1d') },
-    ...(effortPeriod && { effort: {
-      levels: packEffort(effortLevels),
-      cashBars: cash ? aggregateLocalBars(secondBars.filter(bar => bar.openTime >= cash.open && bar.openTime < cash.close), effortPeriod) : [],
-    } }),
-  }
 }

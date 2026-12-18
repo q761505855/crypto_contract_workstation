@@ -23,7 +23,8 @@ export function SymbolPicker({
   onSelect,
   orderFlowAvailable,
 }: SymbolPickerProps) {
-  const [tab, setTab] = useState<SymbolPickerTab>(currentSymbol.exchange === 'CME' ? 'all' : 'favorites')
+  const [tab, setTab] = useState<SymbolPickerTab>(currentSymbol.exchange === 'CME' || currentSymbol.exchange === 'NT8' ? 'all' : 'favorites')
+  const [limit, setLimit] = useState(150)
   const [search, setSearch] = useState('')
   const [symbols, setSymbols] = useState<SymbolInfo[]>([])
   const [favorites, setFavorites] = useState(readFavoriteSymbols)
@@ -83,6 +84,7 @@ export function SymbolPicker({
   )
 
   useEffect(() => {
+    setLimit(150)
     if (listRef.current !== null) listRef.current.scrollTop = 0
   }, [search, tab])
 
@@ -124,7 +126,7 @@ export function SymbolPicker({
             type="button"
           >
             收藏
-            <small aria-hidden="true">{favorites.filter(ticker => ticker.endsWith('-USDT-SWAP') === (currentSymbol.exchange === 'OKX')).length}</small>
+            <small aria-hidden="true">{currentSymbol.exchange === 'NT8' ? symbols.filter(item => favoriteSet.has(item.ticker)).length : favorites.filter(ticker => ticker.endsWith('-USDT-SWAP') === (currentSymbol.exchange === 'OKX')).length}</small>
           </button>
           <button
             aria-selected={tab === 'all'}
@@ -160,7 +162,7 @@ export function SymbolPicker({
             </p>
           ) : null}
           {!loading &&
-            visibleSymbols.map((item) => {
+            (currentSymbol.exchange === 'NT8' ? visibleSymbols.slice(0, limit) : visibleSymbols).map((item) => {
               const favorite = favoriteSet.has(item.ticker)
               const mapping = orderFlowAvailable && orderFlowMapping(item)
               return (
@@ -184,7 +186,7 @@ export function SymbolPicker({
                       <strong>{item.shortName ?? item.ticker}</strong>
                       {item.name ? <small>{item.name}</small> : null}
                     </span>
-                    {orderFlowAvailable ? <small className="symbol-volume-status" data-supported={!!mapping}
+                    {item.exchange === 'NT8' ? <small>按上游权限订阅</small> : orderFlowAvailable ? <small className="symbol-volume-status" data-supported={!!mapping}
                       title={mapping ? `${orderFlowLabel(mapping)}${mapping.relation === 'direct' ? '' : '（代理）'}` : undefined}>
                       {mapping ? `${mapping.relation === 'direct' ? '支持成交量' : '支持代理成交量'} · ${mapping.symbol}` : '暂无成交量'}
                     </small> : <small>{item.exchange ?? ''}</small>}
@@ -206,6 +208,8 @@ export function SymbolPicker({
                 </div>
               )
             })}
+          {currentSymbol.exchange === 'NT8' && visibleSymbols.length > limit &&
+            <button type="button" onClick={() => setLimit(current => current + 150)}>显示更多产品</button>}
         </div>
       </div>
     </div>

@@ -1,0 +1,438 @@
+import { expect, test, type WebSocketRoute } from '@playwright/test'
+import { connectFixture } from './ctrader-fixture'
+import { installViewportProbe } from './viewport-probe'
+
+test('NT8 live AddOn loads NQ history, pages backwards and switches periods', async ({ page }) => {
+  test.skip(process.env.NT8_LIVE !== '1', 'Requires a running NT8 AddOn and a connected data feed')
+  test.setTimeout(90000)
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto('/')
+  const history = page.waitForResponse(response => response.url().startsWith('http://127.0.0.1:18765/history?'))
+  await page.getByLabel('行情来源').selectOption('nt8')
+  const response = await history
+  expect(response.ok()).toBeTruthy()
+  const data = await response.json()
+  expect(data).toMatchObject({ mode: 'nt8', symbol: expect.stringMatching(/^NQ /), seconds: 60 })
+  await expect.poll(async () => (await chart()).timestamps.length).toBeGreaterThan(400)
+  const initial = await chart()
+  const closed = data.rows.at(-2)
+  expect(initial.timestamps).toContain(closed[0])
+  if (initial.previous?.timestamp === closed[0]) {
+    expect(initial.previous).toMatchObject({ open: closed[1], high: closed[2], low: closed[3], close: closed[4], volume: closed[5] })
+  }
+  await expect(page.getByTestId('nt8-strip')).toContainText('上游已连接')
+  await expect(page.getByTestId('nt8-strip')).toContainText(/实时成交 [1-9]/)
+  await page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    coreChart.scrollToDataIndex(0, 0)
+  })
+  await expect.poll(async () => (await chart()).timestamps[0]).toBeLessThan(initial.timestamps[0])
+  const older = await chart()
+  expect(older.timestamps.every((t, i, times) => !i || times[i - 1] < t)).toBeTruthy()
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 5m', exact: true }).click()
+  await expect.poll(async () => {
+    const view = await chart()
+    return view.period === '5m' && view.timestamps.length > 200 && view.timestamps.every(time => time % 300000 === 0)
+  }).toBeTruthy()
+  console.log('NT8', data.symbol, '1m bars', initial.timestamps.length, 'after paging', older.timestamps.length, '5m bars', (await chart()).timestamps.length)
+  expect(errors).toEqual([])
+})
+
+test('NT8 live ticks drive historical Footprint, Delta and CVD and only fetch more by request', async ({ page }) => {
+  test.skip(process.env.NT8_LIVE !== '1', 'Needs real NQ history on the local NT8 gateway')
+  test.setTimeout(105000)
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  const ticks = 'http://127.0.0.1:18765/ticks?'
+  const requests: string[] = []
+  page.on('request', r => { if (r.url().startsWith(ticks)) requests.push(r.url()) })
+  await page.goto('/')
+  const automatic = page.waitForResponse(r => r.url().startsWith(ticks))
+  await page.getByLabel('行情来源').selectOption('nt8')
+  const response = await automatic
+  expect(response.ok()).toBeTruthy()
+  const values = new Float64Array(new Uint8Array(await response.body()).buffer)
+  expect(values[0]).toBe(81001)
+  const host = page.getByTestId('chart-host')
+  await host.getByText('指标', { exact: true }).click()
+  const indicators = page.locator('.klinecharts-pro-indicator-modal-list')
+  for (const name of ['足迹图（Footprint）', '成交量 Delta', '累计成交量差（CVD）']) {
+    await indicators.getByRole('button', { name, exact: true }).click()
+  }
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const at = (await chart()).timestamps.at(-4)!
+  let buy = 0, sell = 0, cumulative = 0
+  const midnight = Math.floor(at / 86400000) * 86400000
+  for (let i = 4; i < values.length; i += 5) {
+    if (values[i] < midnight * 1000 || values[i] >= (at + 60000) * 1000) continue
+    const price = values[i + 1], bid = values[i + 3], ask = values[i + 4]
+    if (bid && ask && bid < ask) {
+      if (price >= ask) cumulative += values[i + 2]
+      else if (price <= bid) cumulative -= values[i + 2]
+      if (values[i] < at * 1000) continue
+      if (price >= ask) buy += values[i + 2]
+      else if (price <= bid) sell += values[i + 2]
+    }
+  }
+  expect(buy + sell).toBeGreaterThan(0)
+  const inspect = (time: number) => page.evaluate(time => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const panes = coreChart.getIndicatorByPaneId() as Map<string, Map<string, import('klinecharts').Indicator>>
+    const get = (name: string) => [...panes.values()].find(pane => pane.has(name))?.get(name)?.extendData
+    const foot = get('FOOTPRINT') as import('../src/chart/order-flow-indicators').FootprintDisplay
+    const rows = foot?.rows?.get(time)
+    const delta = (get('VOLUME_DELTA') as import('../src/chart/order-flow-indicators').VolumeDeltaDisplay)?.values?.get(time)
+    const cvd = (get('CVD') as import('../src/chart/order-flow-indicators').CvdDisplay)?.values?.get(time)
+    return { buy: rows?.reduce((n, r) => n + r.buy, 0), sell: rows?.reduce((n, r) => n + r.sell, 0),
+      delta, change: cvd && cvd.close - cvd.open, cumulative: cvd?.close }
+  }, time)
+  await expect.poll(() => inspect(at)).toEqual({ buy, sell, delta: buy - sell, change: buy - sell, cumulative })
+  // Observe a closed, visible candle across fresh real prints, not just at
+  // polling intervals. A blank between two identical results is still a flash.
+  const continuity = await page.evaluate(({ at, buy, sell, cumulative }) => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const last = () => coreChart.getDataList().at(-1)
+    const before = { ...last() }
+    const began = performance.now()
+    let frames = 0, missing = 0, updated = false
+    return new Promise<{ frames: number; missing: number; updated: boolean }>(resolve => {
+      const sample = () => {
+        const panes = coreChart.getIndicatorByPaneId() as Map<string, Map<string, import('klinecharts').Indicator>>
+        const get = (name: string) => [...panes.values()].find(pane => pane.has(name))?.get(name)?.extendData
+        const rows = (get('FOOTPRINT') as import('../src/chart/order-flow-indicators').FootprintDisplay)?.rows?.get(at)
+        const delta = (get('VOLUME_DELTA') as import('../src/chart/order-flow-indicators').VolumeDeltaDisplay)?.values?.get(at)
+        const cvd = (get('CVD') as import('../src/chart/order-flow-indicators').CvdDisplay)?.values?.get(at)
+        if (rows?.reduce((sum, r) => sum + r.buy + r.sell, 0) !== buy + sell || delta !== buy - sell || cvd?.close !== cumulative) missing++
+        frames++
+        updated ||= last()?.timestamp !== before.timestamp || last()?.volume !== before.volume
+        const elapsed = performance.now() - began
+        if ((elapsed > 4000 && updated) || elapsed > 15000) resolve({ frames, missing, updated })
+        else requestAnimationFrame(sample)
+      }
+      sample()
+    })
+  }, { at, buy, sell, cumulative })
+  console.log('NQ live indicator frames', continuity)
+  expect(continuity).toMatchObject({ updated: true, missing: 0 })
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 5m', exact: true }).click()
+  await expect.poll(async () => (await chart()).period).toBe('5m')
+  const button = page.getByRole('button', { name: '下载成交数据', exact: true })
+  await button.click()
+  const dialog = page.getByRole('dialog', { name: '下载成交数据' })
+  const anchor = dialog.getByLabel('锚点日期')
+  const previousDate = new Date(await anchor.inputValue())
+  do { previousDate.setUTCDate(previousDate.getUTCDate() - 1) } while ([0, 6].includes(previousDate.getUTCDay()))
+  await anchor.fill(previousDate.toISOString().slice(0, 10))
+  expect(requests).toHaveLength(1)
+  const manual = page.waitForResponse(r => r.url().startsWith(ticks))
+  await dialog.getByRole('button', { name: '下载', exact: true }).click()
+  expect((await manual).ok()).toBeTruthy()
+  await expect(button).toHaveAttribute('title', /2 天 ·/)
+  const previous = (await chart()).timestamps.filter(t => t < values[1]).at(-6)!
+  await page.evaluate(t => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    coreChart.scrollToTimestamp(t, 0)
+  }, previous)
+  await expect.poll(async () => (await inspect(previous)).buy).toBeGreaterThan(0)
+  const older = await inspect(previous)
+  expect(older.change).toBe(older.delta)
+  expect(older.delta).toBe(older.buy! - older.sell!)
+  console.log('NT8 NQ tick count', values[3], 'older 5m', older, 'initial 1m', { buy, sell, delta: buy - sell, cumulative })
+  expect(requests).toHaveLength(2)
+  const controls = page.getByTestId('replay-controls')
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const jump = page.getByRole('dialog', { name: '图表时间定位' })
+  const display = await page.evaluate(t => new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16), previous)
+  await jump.getByLabel('图表跳转时间').fill(display)
+  await jump.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect.poll(async () => (await chart()).rightmost).toBe(previous)
+  await controls.getByRole('button', { name: '创建回放', exact: true }).click()
+  await expect(controls).toContainText('第 1 步')
+  await expect.poll(async () => (await chart()).last?.timestamp).toBe(previous)
+  await expect.poll(() => inspect(previous)).toEqual(older)
+  expect(requests).toHaveLength(2)
+  expect(errors).toEqual([])
+})
+
+for (const [root, multiplier, range] of [['NQ', 20, 40], ['MNQ', 2, 80]] as const) {
+test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restores a session and returns to live', async ({ page }) => {
+  test.skip(root === 'MNQ' && process.env.NT8_MNQ !== '1', 'Optional second contract')
+  test.skip(process.env.NT8_LIVE !== '1', 'Needs real NQ history on the local NT8 gateway')
+  test.setTimeout(110000)
+  page.setDefaultTimeout(8000)
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  if (root === 'MNQ') {
+    await page.getByTestId('chart-host').getByText(/^NQ \d\d-\d\d$/).first().click()
+    const picker = page.getByTestId('symbol-picker')
+    await picker.getByLabel('搜索交易对').fill(root)
+    await picker.getByRole('button', { name: /^选择 MNQ \d\d-\d\d$/ }).first().click()
+    await expect(page.getByTestId('nt8-strip')).toContainText('MNQ ')
+  }
+  const ready = page.getByTitle(/NT8 历史逐笔 · 1 天/)
+  await expect(ready).toBeVisible({ timeout: 30000 })
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 ' + range + ' Range', exact: true }).click()
+  await expect.poll(async () => (await chart()).period).toBe(range + 'r')
+  await expect.poll(async () => (await chart()).last).toHaveProperty('range')
+  await expect.poll(async () => (await chart()).timestamps.length).toBeGreaterThan(5)
+  const live = await chart()
+  expect(live.previous!.high - live.previous!.low).toBeLessThanOrEqual(range * 0.25)
+  await expect.poll(async () => {
+    const latest = (await chart()).last
+    return latest && (latest.timestamp > live.last!.timestamp || latest.volume! > live.last!.volume!)
+  }).toBeTruthy()
+  expect(live.timestamps.every((time, i) => !i || time > live.timestamps[i - 1])).toBeTruthy()
+  const controls = page.getByTestId('replay-controls')
+  await controls.getByRole('button', { name: '时间定位', exact: true }).click()
+  const jump = page.getByRole('dialog', { name: '图表时间定位' })
+  const target = live.timestamps[Math.floor(live.timestamps.length / 2)]
+  const date = await page.evaluate(time => new Date(time - new Date(time).getTimezoneOffset() * 60000).toISOString().slice(0, 16), target)
+  await jump.getByLabel('图表跳转时间').fill(date)
+  await jump.getByRole('button', { name: '跳转', exact: true }).click()
+  await expect.poll(async () => (await chart()).rightmost).toBeLessThan(live.timestamps.at(-2)!)
+  await controls.getByLabel('回放模式').selectOption('tick')
+  await controls.getByRole('button', { name: '回放设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '回放会话设置' })
+  await expect(settings).toContainText('每张每点 ' + multiplier + ' USD')
+  await settings.getByLabel('初始资金').fill('100000')
+  await settings.getByRole('button', { name: '开始历史回放', exact: true }).click()
+  await expect(controls).toContainText('第 1 步')
+  await expect.poll(async () => (await chart()).last?.timestamp).toBeLessThan(live.timestamps.at(-2)!)
+  await expect(page.getByTestId('nt8-strip')).toBeHidden()
+  const order = page.getByRole('complementary', { name: '模拟下单面板' })
+  await order.getByRole('spinbutton', { name: '合约张数' }).fill('1')
+  await order.getByRole('button', { name: '开多', exact: true }).click()
+  await expect(page.getByTestId('position-long')).toBeVisible()
+  await controls.getByRole('button', { name: '播放', exact: true }).click()
+  await expect(controls).not.toContainText('第 1 步')
+  await controls.getByRole('button', { name: '暂停', exact: true }).click()
+  await controls.getByLabel('回放模式').selectOption('kline')
+  await controls.getByLabel('步进周期').selectOption('15s')
+  const step = async () => Number((await controls.innerText()).match(/第 (\d+) 步/)?.[1])
+  const previous = await step()
+  await controls.getByRole('button', { name: '下一根', exact: true }).click()
+  await expect.poll(step).toBe(previous + 1)
+  await page.reload()
+  await expect(ready).toBeVisible({ timeout: 30000 })
+  await controls.getByRole('button', { name: '会话管理', exact: true }).click()
+  const manager = page.getByRole('dialog', { name: '会话管理' })
+  await expect(manager).toContainText('已记录 1 个 NT8 交易日')
+  await manager.getByRole('button', { name: '加载会话', exact: true }).click()
+  await expect.poll(step).toBe(previous + 1)
+  await expect(page.getByTestId('position-long')).toBeVisible()
+  await controls.getByRole('button', { name: '回放设置', exact: true }).click()
+  await page.getByRole('button', { name: '结束会话', exact: true }).click()
+  await expect(page.getByTestId('nt8-strip')).toContainText('上游已连接')
+  console.log('NT8', root, range, 'Range bars', live.timestamps.length, 'replay start', date)
+  expect(errors).toEqual([])
+})
+}
+
+test('NT8 keeps live trades on a history error and retries the snapshot without double counting', async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const at = Math.floor(Date.now() / 60000) * 60000
+  let attempts = 0
+  await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', history: true, symbols: [{ symbol, tickSize: 0.25, description: 'NQ', currency: 'USD', kind: 'Future' }] } }))
+  await page.route('http://127.0.0.1:18765/history?*', route => {
+    if (++attempts === 1) return route.fulfill({ headers, status: 504 })
+    return route.fulfill({ headers, json: { v: 1, mode: 'nt8', symbol, seconds: 60, streamId: 'a', resume: 0, through: 1,
+      rows: Array.from({ length: 300 }, (_, i) => [at - (299 - i) * 60000, 99, 103, 98, 101, 12]) } })
+  })
+  const sockets: WebSocketRoute[] = []
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect.poll(() => sockets.length).toBe(1)
+  const send = (seq: number) => sockets[0].send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8', symbol,
+    streamId: 'a', subscribed: true, upstream: 'connected', gap: false,
+    events: [{ type: 'trade', seq, price: 101, size: 3, timeUs: at * 1000, capturedUs: at * 1000,
+      bid: 100, ask: 101, side: 'buy', sideSource: 'quote' }] }))
+  send(1)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(3)
+  await page.getByRole('button', { name: '重试历史' }).click()
+  await expect.poll(async () => (await chart()).timestamps.length).toBe(300)
+  expect((await chart()).last).toMatchObject({ open: 99, volume: 12 })
+  send(2)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(15)
+  expect(sockets).toHaveLength(1)
+})
+
+test('NT8 discovers instruments, feeds candles and order flow, switches, and restores the selected contract', async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  const synthetic = process.env.NT8_SYNTHETIC === '1'
+  if (!synthetic) {
+    await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { v: 1, mode: 'synthetic', symbols: ['ES 03-27', 'NQ 03-27', 'GC 02-27'].map(symbol => ({
+        symbol, tickSize: symbol.startsWith('GC') ? 0.1 : 0.25, kind: 'Future', currency: 'USD', description: 'Test',
+      })) } }))
+    await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => {
+      const symbol = new URL(socket.url()).searchParams.get('symbol')!
+      const price = symbol.startsWith('GC') ? 3500 : 22000
+      const timeUs = (Date.now() - 1000) * 1000
+      const trade = { type: 'trade', timeUs, capturedUs: timeUs, bid: price - 1, ask: price, price, size: 2, side: 'buy', sideSource: 'quote' }
+      socket.send(JSON.stringify({ v: 1, type: 'status', mode: 'synthetic', symbol, streamId: 'sample', gap: false,
+        subscribed: true, upstream: 'connected', events: [
+          { ...trade, seq: 1 }, { ...trade, seq: 2 }, { ...trade, seq: 2 },
+          { ...trade, seq: 3, price: price - 0.5, side: null, sideSource: 'unknown' },
+        ] }))
+    })
+  }
+  await page.goto('/')
+  const source = page.getByLabel('行情来源')
+  await source.selectOption('nt8')
+  const strip = page.getByTestId('nt8-strip')
+  await expect(strip).toContainText('NQ 03-27')
+  await expect(strip).toContainText('合成行情')
+  await expect.poll(async () => (await chart()).last?.close).toBeGreaterThan(21000)
+  expect((await chart()).period).toBe('1m')
+  if (!synthetic) expect((await chart()).last).toMatchObject({ volume: 6, open: 22000, close: 21999.5 })
+  const host = page.getByTestId('chart-host')
+  await host.getByText('指标', { exact: true }).click()
+  const indicators = page.locator('.klinecharts-pro-indicator-modal-list')
+  for (const name of ['足迹图（Footprint）', '成交量 Delta', '累计成交量差（CVD）']) {
+    await indicators.getByRole('button', { name, exact: true }).click()
+  }
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const flows = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const panes = coreChart.getIndicatorByPaneId() as Map<string, Map<string, import('klinecharts').Indicator>>
+    const get = (name: string) => [...panes.values()].find(pane => pane.has(name))?.get(name)
+    const foot = get('FOOTPRINT')?.extendData as { rows?: Map<number, unknown[]> }
+    return { delta: get('VOLUME_DELTA')?.result.at(-1)?.delta, cvd: get('CVD')?.result.at(-1)?.close,
+      footprint: (foot?.rows?.size ?? 0) > 0 }
+  })
+  await expect.poll(flows).toMatchObject({ delta: synthetic ? expect.any(Number) : 4, cvd: synthetic ? expect.any(Number) : 4, footprint: true })
+  await host.getByText('NQ 03-27', { exact: true }).first().click()
+  const picker = page.getByTestId('symbol-picker')
+  await picker.getByLabel('搜索交易对').fill('gc')
+  await picker.getByRole('button', { name: '选择 GC 02-27' }).click()
+  await expect(strip).toContainText('GC 02-27')
+  await expect.poll(async () => (await chart()).last?.close).toBeLessThan(3600)
+  await page.reload()
+  await expect(source).toHaveValue('nt8')
+  await expect(strip).toContainText('GC 02-27')
+  await expect.poll(async () => (await chart()).last?.close).toBeLessThan(3600)
+  await source.selectOption('databento-cme')
+  await expect(strip).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('NT8 keeps indicators painted through delayed, tied and out-of-order live prints', async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = 'NQ 03-27'
+  const sockets: WebSocketRoute[] = []
+  await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { v: 1, mode: 'synthetic', symbols: [{ symbol, tickSize: 0.25, description: 'NQ', currency: 'USD', kind: 'Future', cme: true }] } }))
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect.poll(() => sockets.length).toBe(1)
+  const start = Math.floor(Date.now() / 3600000) * 3600000 - 180000
+  let seq = 0
+  const send = (offsets: number[], price = 101) => sockets[0].send(JSON.stringify({ v: 1, type: 'status', mode: 'synthetic',
+    symbol, streamId: 'one', subscribed: true, upstream: 'connected', gap: false, events: offsets.map(offset => ({
+      type: 'trade', seq: ++seq, timeUs: (start + offset) * 1000, capturedUs: Date.now() * 1000, bid: 100, ask: 101,
+      price, size: 1, side: 'buy', sideSource: 'quote' })) }))
+  send([0, 60000])
+  await expect.poll(async () => (await chart()).timestamps).toEqual([start, start + 60000])
+  await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
+  const indicators = page.locator('.klinecharts-pro-indicator-modal-list')
+  for (const name of ['足迹图（Footprint）', '成交量 Delta', '累计成交量差（CVD）']) {
+    await indicators.getByRole('button', { name, exact: true }).click()
+  }
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const observe = (begin = false) => page.evaluate(({ start, begin }) => {
+    const w = window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart }
+      flowWatch: { frames: number; missing: string[] } }
+    const read = () => {
+      const panes = w.__viewportTestAdapter.coreChart.getIndicatorByPaneId() as Map<string, Map<string, import('klinecharts').Indicator>>
+      const get = (name: string) => [...panes.values()].find(pane => pane.has(name))?.get(name)?.extendData
+      const footprint = get('FOOTPRINT') as import('../src/chart/order-flow-indicators').FootprintDisplay
+      const delta = get('VOLUME_DELTA') as import('../src/chart/order-flow-indicators').VolumeDeltaDisplay
+      const cvd = get('CVD') as import('../src/chart/order-flow-indicators').CvdDisplay
+      return [start, start + 60000].map(t => [footprint?.rows?.get(t)?.reduce((sum, r) => sum + r.buy, 0), delta?.values?.get(t), cvd?.values?.get(t)?.close])
+    }
+    if (begin) {
+      w.flowWatch = { frames: 0, missing: [] }
+      const frame = () => {
+        const values = read()
+        w.flowWatch.frames++
+        if (values.flat().some(x => !x) && w.flowWatch.missing.length < 5) w.flowWatch.missing.push(JSON.stringify(values))
+        requestAnimationFrame(frame)
+      }
+      frame()
+    }
+    return { values: read(), ...w.flowWatch }
+  }, { start, begin })
+  await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [1, 1, 2]])
+  await observe(true)
+  for (const offset of [60100, 60100, 60050]) {
+    send([offset])
+    await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [seq - 1, seq - 1, seq]])
+  }
+  // Pass the worker threshold on the open candle, then grow it again.
+  for (let i = 0; i < 4; i++) send(Array.from({ length: 512 }, (_, j) => 61000 + i * 512 + j))
+  await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [seq - 1, seq - 1, seq]])
+  send([65000])
+  await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [seq - 1, seq - 1, seq]])
+  send([64000])
+  await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [seq - 1, seq - 1, seq]])
+  send([66000], 110)
+  await expect.poll(async () => (await observe()).values).toEqual([[1, 1, 1], [seq - 1, seq - 1, seq]])
+  const report = await observe()
+  expect(report.frames).toBeGreaterThan(2)
+  expect(report.missing).toEqual([])
+})
+
+test('NT8 requests a contiguous replay and clears stale candles on upstream reset', async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = 'ES 06-27'
+  const sockets: WebSocketRoute[] = []
+  await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { v: 1, mode: 'synthetic', symbols: [{ symbol, tickSize: 0.25, description: 'S&P', currency: 'USD', kind: 'Future' }] } }))
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect.poll(() => sockets.length).toBe(1)
+  const timeUs = Date.now() * 1000
+  const trade = { type: 'trade', seq: 1, timeUs, capturedUs: timeUs, bid: 100, ask: 101,
+    price: 101, size: 3, side: 'buy', sideSource: 'quote' }
+  const batch = { v: 1, type: 'status', mode: 'synthetic', symbol, streamId: 'one', gap: false,
+    subscribed: true, upstream: 'connected', events: [trade] }
+  sockets[0].send(JSON.stringify(batch))
+  await expect.poll(async () => (await chart()).last?.volume).toBe(3)
+  await sockets[0].close()
+  await expect.poll(() => sockets.length).toBe(2)
+  const resume = new URL(sockets[1].url()).searchParams
+  expect(resume.get('streamId')).toBe('one')
+  expect(resume.get('after')).toBe('1')
+  sockets[1].send(JSON.stringify({ ...batch, events: [trade, { ...trade, seq: 2 }] }))
+  await expect.poll(async () => (await chart()).last?.volume).toBe(6)
+  sockets[1].send(JSON.stringify({ ...batch, streamId: 'two', gap: true, upstream: 'disconnected', events: [] }))
+  await expect(page.getByRole('contentinfo')).toContainText('上游已断开')
+  await expect.poll(async () => (await chart()).timestamps).toEqual([])
+  sockets[1].send(JSON.stringify({ ...batch, streamId: 'three', gap: true, events: [{ ...trade, seq: 88, size: 7 }] }))
+  await expect.poll(async () => (await chart()).last?.volume).toBe(7)
+  await expect(page.getByRole('contentinfo')).toContainText('存在缺口')
+})

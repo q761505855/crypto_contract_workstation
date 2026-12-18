@@ -20,6 +20,7 @@ import { OkxMarketService } from './okx/market'
 import { OkxLocalMarket } from './okx/local-market'
 import { okxLocalFiles } from './okx/local-files'
 import type { PriceSource } from './price-source-preferences'
+import { Nt8Market } from './nt8/market'
 import { DatabentoFiles } from './databento/files'
 import { DatabentoMarket } from './databento/market'
 
@@ -28,7 +29,7 @@ export interface MarketDataRuntime {
   datafeed: CTraderDatafeed
   replayDatafeed: CTraderReplayDatafeed
   replayTicks: CTraderReplayTicks
-  service: CTraderMarketService | OkxMarketService | OkxLocalMarket | DatabentoMarket
+  service: CTraderMarketService | OkxMarketService | OkxLocalMarket | DatabentoMarket | Nt8Market
   forPriceSource(source: PriceSource): MarketDataRuntime
   replaySessions: IndexedDbReplaySessionStore
   simulationStates: IndexedDbSimulationStateStore
@@ -70,13 +71,15 @@ export function createMarketDataRuntime(cloudToken?: string): MarketDataRuntime 
     drawingSync: new DrawingAutoSync(drawings, defaultGitHubClient),
     forPriceSource: source => {
       if (source === 'ctrader') return runtime
-      const market = source === 'databento-cme' ? (databento ??= new DatabentoMarket(new DatabentoFiles()))
+      const market = source === 'nt8' ? new Nt8Market()
+        : source === 'databento-cme' ? (databento ??= new DatabentoMarket(new DatabentoFiles()))
         : source === 'okx-local' ? new OkxLocalMarket(okxLocalFiles, okx ??= new OkxMarketService())
         : (okx ??= new OkxMarketService())
       const live = new CTraderDatafeed(market)
-      const ticks = new CTraderReplayTicks(market)
+      const history = market instanceof Nt8Market ? market.replay : market
+      const ticks = new CTraderReplayTicks(history)
       return { ...runtime, service: market, datafeed: live, replayTicks: ticks,
-        replayDatafeed: new CTraderReplayDatafeed(live, market, ticks) }
+        replayDatafeed: new CTraderReplayDatafeed(live, history, ticks) }
     },
     disposeMarketConnection: () => { service.dispose(); okx?.dispose() },
   }

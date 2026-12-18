@@ -1,3 +1,4 @@
+import type { Nt8Market } from '../nt8/market'
 import type { SymbolInfo } from '@klinecharts/pro'
 import type { GitHubContentsClient } from '../../github-sync/github-client'
 import { replayConfirmedUntil, type ReplayContext } from '../../replay/models'
@@ -84,9 +85,17 @@ export class CombinedBybitSource {
 
   constructor(private readonly cloud: GitHubContentsClient, private readonly changed: (reset?: boolean, affected?: TradeRange) => void,
     private readonly archive = new BybitArchive(cloud), private readonly now = Date.now,
-    private readonly okxArchive = new OkxArchive(cloud, fetch, now), readonly localArchive?: LocalArchiveMarket) {
-    this.stopLocalUpdates = localArchive?.subscribeArchives(() => this.updateLocalDays())
+    private readonly okxArchive = new OkxArchive(cloud, fetch, now), readonly localArchive?: LocalArchiveMarket, readonly nt8?: Nt8Market) {
+    this.stopLocalUpdates = localArchive?.subscribeArchives(() => this.updateLocalDays()) ?? nt8?.onFlow((symbol, reset, invalidateFrom) => {
+      if (symbol !== this.active?.symbol || this.context && invalidateFrom !== 0) return
+      if (invalidateFrom === 0) this.changed(true, { fromUs: 0, untilUs: Infinity, replaceArchive: true })
+      else if (reset) this.changed(true)
+      else this.liveChanged(invalidateFrom)
+    })
   }
+
+  get nt8Ticks() { return this.active ? this.nt8?.ticks(this.active.symbol) : undefined }
+  private get nt8Stream() { return this.active && !this.context ? this.nt8?.stream(this.active.symbol) : undefined }
 
   get mapping(): OrderFlowMapping | undefined { return this.active }
   get replaying(): boolean { return this.context !== null }
@@ -101,6 +110,7 @@ export class CombinedBybitSource {
   }
 
   get archiveCacheKey(): string {
+    if (this.nt8) return JSON.stringify(['nt8', this.active?.symbol, this.nt8Stream?.streamId, this.nt8Stream?.revision, this.nt8Ticks?.revision])
     if (this.localArchive) return JSON.stringify([this.localArchive.source, this.active?.symbol, this.localArchive.historyRevision])
     const { owner, repository, branch, root } = this.cloud.getTarget()
     const primary = this.active?.okx
@@ -109,7 +119,7 @@ export class CombinedBybitSource {
   }
   get tradeCursorUs(): number {
     if (this.context) return this.replayTradeCursor(this.context)
-    return (this.now() - liveSettlementMs) * 1000
+    return Math.min((this.now() - liveSettlementMs) * 1000, this.nt8 ? this.capturedUntilUs : Infinity)
   }
 
   private replayTradeCursor(context: ReplayContext): number {
@@ -121,10 +131,11 @@ export class CombinedBybitSource {
   }
 
   shouldScanTradeHour(hour: number): boolean {
+    if (this.nt8Ticks?.overlaps(hour * 1000, (hour + BYBIT_HOUR_MS) * 1000)) return true
     if (this.localArchive) return this.localDays.has(this.localArchive.archiveDay(hour))
     return this.isArchiveRequested(hour) ||
       ((hour + BYBIT_HOUR_MS) * 1000 > this.liveStartUs &&
-        Math.max(this.okxLive?.lastTradeUs ?? -1, this.live?.lastTradeUs ?? -1) >= hour * 1000)
+        this.capturedUntilUs > hour * 1000)
   }
 
   private get activeHistory(): Map<number, OkxTradePage[]> | undefined {
@@ -132,6 +143,7 @@ export class CombinedBybitSource {
   }
 
   private get liveStartUs(): number {
+    if (this.nt8) return this.nt8Stream?.trades[0]?.timeUs ?? Infinity
     return Math.min(this.okxLive?.firstTradeUs ?? Infinity, this.live?.firstTradeUs ?? Infinity)
   }
 
@@ -153,6 +165,9 @@ export class CombinedBybitSource {
   }
 
   hasCapturedCoverage(fromUs: number, untilUs: number): boolean {
+    if (this.nt8Ticks) return this.nt8Ticks.covers(fromUs, untilUs, this.nt8Stream)
+    // The first partial bar is calculated from the visible subscription start, including its Delta.
+    if (this.nt8) return untilUs > this.capturedFromUs && untilUs <= this.capturedUntilUs
     let cursor = fromUs
     for (const page of this.historyPages(hourStart(fromUs / 1000))) {
       if (page.untilUs <= cursor) continue
@@ -184,6 +199,7 @@ export class CombinedBybitSource {
   }
 
   readSocketTrades(fromUs: number, untilUs: number): BybitTrade[] {
+    if (this.nt8) return this.nt8Stream?.read(fromUs, untilUs) ?? []
     const primary = this.okxLive?.read(fromUs, untilUs) ?? []
     const fallback = this.live?.read(fromUs, untilUs) ?? []
     if (!fallback.length || !this.okxLive) return primary.length ? primary : fallback
@@ -211,10 +227,11 @@ export class CombinedBybitSource {
   }
 
   get capturedFromUs(): number {
-    return this.liveStartUs
+    return Math.min(this.liveStartUs, this.nt8Ticks?.fromUs ?? Infinity)
   }
 
   get capturedUntilUs(): number {
+    if (this.nt8) return Math.max(this.nt8Ticks?.untilUs ?? 0, (this.nt8Stream?.trades.at(-1)?.timeUs ?? -1) + 1)
     return Math.max(this.okxLive?.lastTradeUs ?? -1, this.live?.lastTradeUs ?? -1) + 1
   }
 
@@ -236,7 +253,7 @@ export class CombinedBybitSource {
       this.active = mapping
       if (symbolChanged && this.localArchive) this.updateLocalDays()
     }
-    if (!this.localArchive && !context && this.active) this.startRealtime(this.active)
+    if (!this.nt8 && !this.localArchive && !context && this.active) this.startRealtime(this.active)
     this.changed(reset)
   }
 
@@ -282,7 +299,9 @@ export class CombinedBybitSource {
       const archived = primary ?? (this.isArchiveRequested(hour) && this.active.bybit
         ? await this.archive.loadHour(this.active.bybit.symbol, hour).catch(() => null) : null)
       signal.throwIfAborted()
-      const rows = archived ?? (includeHistory ? this.readCapturedHour(hour, start, stop) : this.readSocketTrades(start, stop))
+      const rows = this.nt8Ticks ? await this.nt8Ticks.readHour(start, stop, this.nt8Stream)
+        : archived ?? (includeHistory ? this.readCapturedHour(hour, start, stop) : this.readSocketTrades(start, stop))
+      signal.throwIfAborted()
       const last = archived ? lowerBound(rows, stop) : rows.length
       for (let index = archived ? lowerBound(rows, start) : 0; index < last; index++) {
         const backpressure = accept(rows[index])
@@ -348,6 +367,11 @@ export class CombinedBybitSource {
     const first = start || end
     const last = end || start
     if (!first) throw new Error('请选择开始或结束日期')
+    if (this.nt8) {
+      const book = this.nt8Ticks
+      if (!book) throw new Error('NT8 历史逐笔不可用，请更新插件并编译')
+      return book.download(first, last)
+    }
     const from = bybitDayStart(first)
     const to = bybitDayStart(last)
     if (from > to) throw new Error('开始日期不能晚于结束日期')

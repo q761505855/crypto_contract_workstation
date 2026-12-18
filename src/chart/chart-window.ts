@@ -36,6 +36,7 @@ export interface ChartWindowConnection {
   liveDatafeed: CTraderDatafeed
   initialPeriod: Period
   localArchives?: boolean
+  nt8?: import('../market-data/nt8/market').Nt8Market
   setPeriod(period: Period): void
   saveDefaultSize(size: ChartWindowSize): void
   subscribe(listener: () => void): () => void
@@ -117,6 +118,7 @@ export class ChartWindowHost {
       initialPeriod,
       datafeed,
       liveDatafeed,
+      nt8: this.runtime.service.source === 'nt8' ? this.runtime.service : undefined,
       localArchives: this.runtime.service.source === 'okx-local' || this.runtime.service.source === 'databento-cme',
       setPeriod(next: Period) { period = next },
       saveDefaultSize(size: ChartWindowSize) { saveChartWindowSize(size) },

@@ -12,16 +12,20 @@ import { DEFAULT_TRADING_CONFIG, isTickSpeed, sessionPlaybackMode, sessionVisibl
 import { isCTraderReplayStepPeriod, isFineStepPeriod, type CTraderReplayStepPeriod, type ReplayStepPeriod } from './step-periods'
 import type { ReplayCandleEvent, ReplayCandleListener, ReplayController } from './useReplayController'
 import type { MarketCandle } from '../market-data/models'
-import { isLocalPriceSource, isOkxPriceSource, isPriceSource, priceSourceLabel } from '../market-data/price-source-preferences'
+import { isFuturesSource, isLocalPriceSource, isOkxPriceSource, isPriceSource, priceSourceLabel } from '../market-data/price-source-preferences'
 import type { SimulationStateStore } from '../storage/simulation-state-store'
 import type { ReplayCloudStorage } from '../github-sync/replay-cloud-storage'
 import type { LocalArchiveMarket } from '../market-data/local-archive-market'
 
-type ReplayArchives = Pick<LocalArchiveMarket, 'historyRevision' | 'activeDays' | 'availableArchiveDays' | 'setActiveDays' | 'archiveDay'>
+type ReplayArchives = Pick<LocalArchiveMarket, 'historyRevision' | 'activeDays' | 'setActiveDays'> & (
+  Pick<LocalArchiveMarket, 'availableArchiveDays' | 'archiveDay'> |
+  { restoreDays(symbol: string, days: readonly string[], signal: AbortSignal): Promise<boolean> }
+)
 
 interface CTraderReplayRuntime {
   service: CTraderReplayMarket & {
     getReplayTradingTerms(symbol: string, start: number, signal?: AbortSignal): Promise<ReplayTradingTerms | undefined>
+    prepareReplay?(symbol: string, time: number, signal: AbortSignal): Promise<void>
     contractAt?(symbol: string, timestamp: number, signal?: AbortSignal): Promise<string | undefined>
     getReplayRisk?(candle: MarketCandle, from: number, signal: AbortSignal): Promise<OkxReplayRisk>
   }
@@ -269,7 +273,7 @@ export function useCTraderReplayController(
       const saved = await replaySessions.list()
       signal.throwIfAborted()
       setSessions(saved)
-      if (isLocalPriceSource(source)) return
+      if (source === 'nt8' || isLocalPriceSource(source)) return
       const active = saved.find(item => item.active && item.status !== 'completed' && item.marketSource === source)
       if (active !== undefined) {
         const cursor = await hydrate(active, signal)
@@ -309,6 +313,7 @@ export function useCTraderReplayController(
   const createSession = useCallback((input: CreateReplaySessionInput) => run(
     '创建回放失败',
     async signal => {
+      await service.prepareReplay?.(input.symbol.ticker, input.startTime, signal)
       const revision = service.historyRevision
       const bounds = await service.historyBounds?.(input.symbol.ticker, signal)
       if (service.historyBounds && !bounds) throw new Error('请先在本地数据管理中添加此品种的逐笔成交归档。')
@@ -319,7 +324,7 @@ export function useCTraderReplayController(
       pause()
       const candle = await history.find(input.symbol.ticker, input.period.text, input.startTime, endTime, 1, signal)
       if (candle === undefined) throw new Error('所选区间没有已收盘的 K 线，请将图表移到更早的时间。')
-      const terms = source === 'databento-cme' ? undefined : await service.getReplayTradingTerms(input.symbol.ticker, candle.openTime, signal)
+      const terms = isFuturesSource(source) ? undefined : await service.getReplayTradingTerms(input.symbol.ticker, candle.openTime, signal)
       const preferred = input.preferredLeverage
       const economics = !terms ? {
         leverage: input.leverage ?? preferred ?? DEFAULT_TRADING_CONFIG.leverage,
@@ -332,12 +337,13 @@ export function useCTraderReplayController(
         leverage: input.leverage ?? Math.min(preferred ?? cTraderLeverage(terms), cTraderLeverage(terms)),
         feeRate: '0', maintenanceMarginRate: '0', liquidationFeeRate: '0', ctrader: terms,
       }
-      const multiplier = source === 'databento-cme' ? cmeContractMultiplier(input.symbol.ticker) : undefined
+      const cme = source === 'databento-cme' || source === 'nt8' && input.symbol.market === 'NT8-CME'
+      const multiplier = cme ? cmeContractMultiplier(input.symbol.ticker) : undefined
       const tradingConfig = {
         initialBalance: input.initialBalance ?? DEFAULT_TRADING_CONFIG.initialBalance,
         slippageRate: input.slippageRate ?? '0', ...economics,
-        ...(source === 'databento-cme' && {
-          cmeFeePerContractSide: defaultCmeFeePerContractSide(input.symbol.ticker) ?? input.cmeFeePerContractSide ?? null,
+        ...(isFuturesSource(source) && {
+          cmeFeePerContractSide: cme ? defaultCmeFeePerContractSide(input.symbol.ticker) ?? input.cmeFeePerContractSide ?? null : null,
         }),
         ...(multiplier === undefined ? {} : { cmeContractMultiplier: multiplier }),
       }
@@ -371,10 +377,10 @@ export function useCTraderReplayController(
         updatedAt: now,
       }
       await activate({ session: next, candle, initial: candle,
-        ...(source === 'databento-cme' && bounds && { archiveEnd: { revision, time: endTime } }),
+        ...(isFuturesSource(source) && bounds && { archiveEnd: { revision, time: endTime } }),
       }, signal, true)
     },
-    source === 'databento-cme' ? '正在准备 CME 历史回放…'
+    isFuturesSource(source) ? '正在准备逐笔历史回放…'
       : `正在准备回放行情和 ${isOkxPriceSource(source) ? 'OKX' : 'IC Markets'} 交易规格…`,
   ), [activate, history, localArchives, pause, run, service, source, supportsTicks])
 
@@ -388,7 +394,9 @@ export function useCTraderReplayController(
     const previous = archives?.activeDays(symbol)
     let days = saved.archiveDays
     let selectionRevision: number | undefined
-    if (archives) {
+    if (archives && 'restoreDays' in archives) {
+      if (await archives.restoreDays(symbol, days ?? [], signal)) selectionRevision = archives.historyRevision
+    } else if (archives) {
       const available = new Set(await archives.availableArchiveDays(symbol, signal))
       signal.throwIfAborted()
       if (days === undefined) {
@@ -486,7 +494,7 @@ export function useCTraderReplayController(
     for (;;) {
       signal.throwIfAborted()
       const revision = service.historyRevision
-      if (source === 'databento-cme' && service.historyBounds &&
+      if (isFuturesSource(source) && service.historyBounds &&
           (!cursor.archiveEnd || cursor.archiveEnd.revision !== revision)) {
         const bounds = await service.historyBounds(saved.symbol.ticker, signal)
         if (revision !== service.historyRevision) continue

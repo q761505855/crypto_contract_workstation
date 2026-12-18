@@ -16,8 +16,9 @@ const FEES = new Map(Object.entries({
 
 const CONTRACT_MULTIPLIERS = new Map([['NQ', 20], ['MNQ', 2]])
 
-function cmeProductRoot(ticker: string): string {
+export function cmeProductRoot(ticker: string): string {
   const symbol = ticker.toUpperCase()
+  if (/ \d{2}-\d{2}$/.test(symbol)) return symbol.slice(0, -6)
   return symbol.endsWith('.FUT') ? symbol.slice(0, -4) : symbol.replace(/[FGHJKMNQUVXZ]\d{1,4}$/, '')
 }
 

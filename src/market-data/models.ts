@@ -8,11 +8,13 @@ export const DATABENTO_CHART_PRICE_PRECISION = 2
 export type CandleKind = 'trade' | 'mark'
 
 export interface MarketSymbol {
-  exchange?: 'OKX' | 'CME'
+  exchange?: 'OKX' | 'CME' | 'NT8'
+  cme?: boolean
+  preferred?: boolean
   symbol: string
   baseAsset: string
   quoteAsset: string
-  contractType: 'PERPETUAL' | 'CFD' | 'FUTURES'
+  contractType: 'PERPETUAL' | 'CFD' | 'FUTURES' | 'Stock' | 'Index' | 'Option' | 'Forex' | 'Cfd' | 'Spread' | 'CryptoCurrency'
   status: 'TRADING'
   onboardDate: number
   pricePrecision: number
@@ -35,7 +37,7 @@ export interface MarketCandle {
   quoteVolume: string
   tradeCount: number
   isClosed: boolean
-  source: 'binance' | 'ctrader' | 'okx' | 'okx-local' | 'databento-cme'
+  source: 'binance' | 'ctrader' | 'okx' | 'okx-local' | 'databento-cme' | 'nt8'
   /** Quote tick count reported by cTrader. It is not exchange trade volume. */
   tickVolume?: number
   effort?: CandleEffort
@@ -80,6 +82,10 @@ export function normalizeMarketTicker(value: unknown): string | undefined {
 }
 
 export function toSymbolInfo(symbol: MarketSymbol): SymbolInfo {
+  if (symbol.exchange === 'NT8') return {
+    ticker: symbol.symbol, shortName: symbol.symbol, name: symbol.description, exchange: 'NT8', market: symbol.cme ? 'NT8-CME' : 'NT8',
+    type: symbol.contractType, priceCurrency: symbol.quoteAsset, pricePrecision: symbol.pricePrecision, volumePrecision: 0,
+  }
   if (symbol.exchange === 'CME') return {
     ticker: symbol.symbol, shortName: symbol.symbol, name: symbol.symbol, exchange: 'CME', market: 'Databento-CME',
     type: 'FUTURES', pricePrecision: symbol.pricePrecision, volumePrecision: 0,

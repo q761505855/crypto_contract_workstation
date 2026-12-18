@@ -14,6 +14,7 @@ export interface OrderFlowMapping {
   okx?: OkxInstrument
   bybit?: BybitMapping
   cme?: true
+  nt8?: true
 }
 
 const okxInstruments = new Map<string, OkxInstrument>()
@@ -23,6 +24,7 @@ export function rememberOkxInstrument(instrument: OkxInstrument): void {
 }
 
 export function orderFlowMapping(symbol: Pick<SymbolInfo, 'ticker' | 'exchange'>): OrderFlowMapping | undefined {
+  if (symbol.exchange === 'NT8' && symbol.ticker) return { symbol: symbol.ticker, relation: 'direct', nt8: true }
   if (symbol.exchange === 'CME' && symbol.ticker) return { symbol: symbol.ticker, relation: 'direct', cme: true }
   if (symbol.exchange === 'OKX') {
     const instrument = okxInstruments.get(symbol.ticker)
@@ -45,6 +47,7 @@ export function orderFlowMapping(symbol: Pick<SymbolInfo, 'ticker' | 'exchange'>
 }
 
 export function orderFlowLabel(mapping: OrderFlowMapping): string {
+  if (mapping.nt8) return `NT8 ${mapping.symbol}`
   if (mapping.cme) return `CME ${mapping.symbol}`
   return [mapping.okx && `OKX ${mapping.okx.symbol}`, mapping.bybit && `Bybit ${mapping.bybit.symbol}`].filter(Boolean).join(' / ')
 }

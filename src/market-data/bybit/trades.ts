@@ -11,7 +11,7 @@ export interface BybitTrade {
   side: 'buy' | 'sell'
   price: number
   size: number
-  venue?: 'OKX' | 'CME'
+  venue?: 'OKX' | 'CME' | 'NT8'
   eventTimeNs?: bigint
 }
 

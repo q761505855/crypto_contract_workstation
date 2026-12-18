@@ -12,6 +12,19 @@ export interface LiveMarketStatus {
   lastPrice: string | null
   reconnectAttempt: number
   warning: string
+  nt8?: {
+    mode?: 'synthetic' | 'nt8'
+    upstream: 'waiting' | 'connected' | 'disconnected' | 'unavailable'
+    subscribed: boolean
+    bid?: number | null
+    ask?: number | null
+    bidSize?: number
+    askSize?: number
+    unknown: number
+    count: number
+    since: number | null
+    tradingDay?: string
+  }
 }
 
 export const INITIAL_LIVE_STATUS: LiveMarketStatus = {

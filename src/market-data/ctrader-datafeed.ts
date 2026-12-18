@@ -17,7 +17,11 @@ interface ChartSubscription {
 }
 
 export interface ChartPriceMarket extends RangeHistoryMarket {
+  readonly supportsLiveRange?: boolean
   historyBounds?(symbol: string, signal?: AbortSignal): Promise<{ from: number; to: number } | undefined>
+  /** Sources that hand off a historical snapshot to their own live stream. */
+  loadLatestCandles?(symbol: string, timeframe: string, to: number, options: { signal?: AbortSignal }):
+    Promise<{ candles: MarketCandle[]; warning?: string }>
   historyPageSize?(timeframe: string): number
   getSymbols(options?: { forceRefresh?: boolean; signal?: AbortSignal }): Promise<MarketSymbol[]>
   loadCandles(kind: 'trade', symbol: string, timeframe: string, start: number, end: number, options?: { signal?: AbortSignal }): Promise<MarketCandle[]>
@@ -25,7 +29,7 @@ export interface ChartPriceMarket extends RangeHistoryMarket {
   loadRecentCandlesPage(symbol: string, timeframe: string, to: number, options: { signal?: AbortSignal }):
     Promise<{ candles: MarketCandle[]; nextTo: number }>
   subscribe(input: { symbol: string; timeframe: string; getHistoryCandle: () => MarketCandle | undefined;
-    onCandle: (candle: MarketCandle) => void; onStatus: (status: LiveMarketStatus) => void }): () => void
+    onReset?: () => void; onCandle: (candle: MarketCandle) => void; onStatus: (status: LiveMarketStatus) => void }): () => void
 }
 
 export class CTraderDatafeed implements Datafeed {
@@ -142,6 +146,16 @@ export class CTraderDatafeed implements Datafeed {
       if (notifySelection && sequence === this.historySequence && !signal?.aborted) this.onWarning?.(message)
     }
     try {
+      if (notifySelection && this.service.loadLatestCandles && end >= alignOpenTime(Date.now(), timeframe, 'floor')) {
+        publish('正在加载历史 K 线…')
+        const latest = await this.service.loadLatestCandles(symbol.ticker, timeframe, Date.now(), { signal })
+        signal?.throwIfAborted()
+        if (sequence !== this.historySequence) return []
+        this.detachedHistoryKey = undefined
+        this.historyCandle = this.latestLiveCandle = undefined
+        publish(latest.warning ?? '')
+        return latest.candles.map(toChartCandle)
+      }
       if (this.service.historyBounds) publish('正在读取并聚合本地逐笔成交…')
       let candles = notifySelection && this.initialArchiveOnly
         ? await this.service.loadRecentCandles(symbol.ticker, timeframe, end, { signal })
@@ -247,7 +261,7 @@ export class CTraderDatafeed implements Datafeed {
 
   subscribe(symbol: SymbolInfo, period: Period, callback: DatafeedSubscribeCallback): void {
     this.unsubscribe(symbol, period)
-    if (isRangePeriod(period.text)) return
+    if (isRangePeriod(period.text) && !this.service.supportsLiveRange) return
     const key = this.selectionKey(symbol, period)
     const subscription = { symbol, period, callback }
     this.subscriptions.set(key, subscription)
@@ -270,6 +284,11 @@ export class CTraderDatafeed implements Datafeed {
         const candle = this.historyCandle
         return candle && this.selectionKey(subscription.symbol, subscription.period) === `${candle.symbol.toUpperCase()}:${candle.timeframe}`
           ? candle : undefined
+      },
+      onReset: () => {
+        if (!active()) return
+        this.latestLiveCandle = this.historyCandle = undefined
+        this.onReconnect?.()
       },
       onCandle: candle => {
         if (!active()) return

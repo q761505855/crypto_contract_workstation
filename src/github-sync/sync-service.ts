@@ -366,7 +366,7 @@ export class GitHubSyncService {
       const value = parseJson(file.bytes, entry.path) as Record<string, unknown> | null
       if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) throw new Error(`${entry.path} 格式无效`)
       if (entry.path === 'config/favorites.json') preferences.favoriteSymbols = value.favoriteSymbols
-      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'replayTradingDefaults', 'fixedRiskOrder', 'showTradeOverlays', 'tradeMarkerStyle', 'chartWindowSize']) {
+      else for (const key of ['binanceRestBaseUrl', 'chartIndicators', 'riskReward', 'selectedSymbol', 'okxSelectedSymbol', 'databentoSelectedSymbol', 'nt8SelectedSymbol', 'ctraderAccount', 'priceSource', 'pinnedPeriods', 'workspace', 'candleType', 'candleUpColor', 'candleDownColor', 'candleTransparency', 'showCandleHoverDetails', 'replayStepPeriod', 'replayTradingDefaults', 'fixedRiskOrder', 'showTradeOverlays', 'tradeMarkerStyle', 'chartWindowSize']) {
         if (value[key] !== undefined) preferences[key] = value[key]
       }
     }
@@ -760,6 +760,7 @@ export class GitHubSyncService {
           selectedSymbol?: unknown
           okxSelectedSymbol?: unknown
           databentoSelectedSymbol?: unknown
+          nt8SelectedSymbol?: unknown
           ctraderAccount?: unknown
           priceSource?: unknown
           pinnedPeriods?: unknown
@@ -833,6 +834,9 @@ export class GitHubSyncService {
         }
         if (value.okxSelectedSymbol !== undefined) {
           preferences.okxSelectedSymbol = value.okxSelectedSymbol as BackupPreferences['okxSelectedSymbol']
+        }
+        if (value.nt8SelectedSymbol !== undefined) {
+          preferences.nt8SelectedSymbol = value.nt8SelectedSymbol as BackupPreferences['nt8SelectedSymbol']
         }
         if (value.databentoSelectedSymbol !== undefined) {
           preferences.databentoSelectedSymbol = value.databentoSelectedSymbol as BackupPreferences['databentoSelectedSymbol']

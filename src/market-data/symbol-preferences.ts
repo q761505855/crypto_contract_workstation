@@ -5,6 +5,23 @@ import { normalizeMarketTicker } from './models'
 
 export const SELECTED_SYMBOL_STORAGE_KEY = 'marketData.selectedSymbol'
 export const OKX_SYMBOL_STORAGE_KEY = 'marketData.okxSelectedSymbol.v1'
+export const NT8_SYMBOL_STORAGE_KEY = 'marketData.nt8SelectedSymbol.v1'
+
+export function validateSelectedNt8Symbol(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 128 || value !== value.trim() ||
+      /[\p{Cc}\p{Cf}\\/]|\.\.|##/u.test(value) || !/[\p{L}\p{N}]/u.test(value)) {
+    throw new Error('NT8 品种名称无效')
+  }
+  return value
+}
+
+export function readSelectedNt8Symbol(storage: Pick<Storage, 'getItem'> = ctraderStorage): string | null {
+  try {
+    const saved = storage.getItem(NT8_SYMBOL_STORAGE_KEY)
+    return saved === null ? null : validateSelectedNt8Symbol(JSON.parse(saved))
+  } catch { return null }
+}
+
 export const DATABENTO_SYMBOL_STORAGE_KEY = 'marketData.databentoSelectedSymbol.v1'
 
 export function validateSelectedDatabentoSymbol(value: unknown): string {
@@ -35,12 +52,21 @@ export function validateDatabentoReplaySymbol(value: unknown): SymbolInfo {
   return validateProduct(value, 'cme')
 }
 
-function validateProduct(value: unknown, source: 'okx' | 'cme' | 'ctrader'): SymbolInfo {
+export function validateNt8ReplaySymbol(value: unknown): SymbolInfo {
+  const symbol = validateProduct(value, 'nt8')
+  if (symbol.exchange !== 'NT8' || !(symbol.market === 'NT8' || symbol.market === 'NT8-CME' && symbol.type === 'FUTURES')) {
+    throw new Error('NT8 回放品种无效')
+  }
+  return symbol
+}
+
+function validateProduct(value: unknown, source: 'okx' | 'cme' | 'ctrader' | 'nt8'): SymbolInfo {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('当前交易对配置无效')
   }
   const item = value as Record<string, unknown>
-  const ticker = source === 'cme' ? validateSelectedDatabentoSymbol(item.ticker) : validateSymbolTicker(item.ticker)
+  const ticker = source === 'nt8' ? validateSelectedNt8Symbol(item.ticker)
+    : source === 'cme' ? validateSelectedDatabentoSymbol(item.ticker) : validateSymbolTicker(item.ticker)
   if (source === 'cme' && (item.exchange !== 'CME' || item.type !== 'FUTURES')) throw new Error('Databento 回放产品必须是 CME 期货')
   if (source === 'okx' && !/^[A-Z0-9]+-USDT-SWAP$/.test(ticker) ||
     source === 'ctrader' && (item.exchange === 'OKX' || item.exchange === 'CME' ||
@@ -92,7 +118,8 @@ export function readSelectedSymbol(storage: Pick<Storage, 'getItem'> = ctraderSt
 
 export function saveSelectedSymbol(symbol: SymbolInfo, storage: Pick<Storage, 'setItem'> = ctraderStorage): void {
   try {
-    if (symbol.exchange === 'OKX') writePreference(storage, OKX_SYMBOL_STORAGE_KEY, JSON.stringify(validateSelectedOkxSymbol(symbol)))
+    if (symbol.exchange === 'NT8') writePreference(storage, NT8_SYMBOL_STORAGE_KEY, JSON.stringify(validateSelectedNt8Symbol(symbol.ticker)))
+    else if (symbol.exchange === 'OKX') writePreference(storage, OKX_SYMBOL_STORAGE_KEY, JSON.stringify(validateSelectedOkxSymbol(symbol)))
     else if (symbol.exchange === 'CME') writePreference(storage, DATABENTO_SYMBOL_STORAGE_KEY, JSON.stringify(validateSelectedDatabentoSymbol(symbol.ticker)))
     else writePreference(storage, SELECTED_SYMBOL_STORAGE_KEY, JSON.stringify(validateSelectedSymbol(symbol)))
   } catch {

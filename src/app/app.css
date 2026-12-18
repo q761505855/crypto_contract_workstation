@@ -1689,6 +1689,9 @@ button:disabled {
 .panel-toggle[data-direction=right][data-expanded=false] svg { transform: rotate(90deg); }
 .workspace-shell .collapsed-panel-handle { display: flex; width: 100%; min-height: 28px; padding: 3px 10px; justify-content: flex-start; border: 0; border-top: 1px solid #29364a; border-bottom: 1px solid #29364a; border-radius: 0; background: #111d2b; font-size: 12px; }
 .replay-content { position: relative; }
+.nt8-strip { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px 12px; color: #b9c8da; font-size: 12px; font-variant-numeric: tabular-nums; background: #141e2c; border-top: 1px solid #2a3749; }
+.nt8-strip strong { color: #f2c983; }
+.nt8-strip button { margin-left: auto; color: #bcdcff; background: #21354b; border: 1px solid #344c68; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
 .order-expander { grid-area: order; display: flex; border-left: 1px solid #29364a; background: #111d2b; }
 .order-expander > .panel-toggle { display: flex; width: 32px; flex-direction: column; border: 0; border-radius: 0; padding: 10px 4px; }
 .order-expander .panel-toggle-label { writing-mode: vertical-rl; letter-spacing: 4px; font-size: 12px; }

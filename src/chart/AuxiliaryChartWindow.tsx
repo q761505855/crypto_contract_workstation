@@ -57,7 +57,8 @@ function ConnectedChart({ connection, period, onSelection }: {
 
   if (snapshot === null) return <p className="auxiliary-chart-status" role="status">正在等待主窗口连接…</p>
   const replayTime = snapshot.visibleUntil === null ? null : formatDisplayTime(snapshot.visibleUntil, 'Asia/Shanghai')
-  const source = snapshot.symbol.exchange === 'CME' ? 'Databento-CME' : connection.localArchives ? 'OKX-本地'
+  const source = snapshot.symbol.exchange === 'NT8' ? (liveStatus.nt8?.mode === 'synthetic' ? 'NT8 合成' : 'NT8')
+    : snapshot.symbol.exchange === 'CME' ? 'Databento-CME' : connection.localArchives ? 'OKX-本地'
     : snapshot.symbol.exchange === 'OKX' ? 'OKX' : 'cTrader'
   return (
     <>
@@ -78,6 +79,7 @@ function ConnectedChart({ connection, period, onSelection }: {
       </header>
       <ChartWorkspace
         auxiliary
+        nt8={connection.nt8}
         key={`${snapshot.chartRevision}:${snapshot.configRevision}`}
         datafeed={connection.datafeed}
         symbol={snapshot.symbol}

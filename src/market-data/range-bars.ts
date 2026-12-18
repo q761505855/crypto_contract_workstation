@@ -9,7 +9,7 @@ export function isRangePeriod(period: string): period is RangePeriod {
 }
 
 export function cmeRangeTickSize(symbol: string): number | undefined {
-  if (/^(?:MNQ|NQ|MES|ES)(?:\.FUT|[FGHJKMNQUVXZ]\d{1,4})?$/i.test(symbol)) return 0.25
+  if (/^(?:MNQ|NQ|MES|ES)(?:\.FUT|[FGHJKMNQUVXZ]\d{1,4}| \d{2}-\d{2})?$/i.test(symbol)) return 0.25
 }
 
 export interface RangeCandle extends MarketCandle {
@@ -56,7 +56,7 @@ export class RangeBarBuilder {
   private readonly collectEffort: boolean
 
   constructor(private readonly symbol: string, private readonly period: RangePeriod, private readonly tickSize: number,
-    private readonly cashWindow?: { open: number; close: number }) {
+    private readonly cashWindow?: { open: number; close: number }, private readonly source: MarketCandle['source'] = 'databento-cme') {
     this.collectEffort = isNqEffortSymbol(symbol)
   }
 
@@ -105,7 +105,7 @@ export class RangeBarBuilder {
     const low = bar.lowTick * this.tickSize
     const high = bar.highTick * this.tickSize
     const effort = endUs === undefined ? undefined : bar.levels?.summarize(low, high)
-    return { symbol: this.symbol, timeframe: this.period, source: 'databento-cme', openTime: bar.openTime,
+    return { symbol: this.symbol, timeframe: this.period, source: this.source, openTime: bar.openTime,
       closeTime: bar.last.timeUs / 1000, isClosed: endUs !== undefined, open: String(bar.first.price),
       high: String(high), low: String(low), close: String(bar.last.price),
       volume: String(bar.volume), quoteVolume: String(bar.turnover), tradeCount: bar.count,

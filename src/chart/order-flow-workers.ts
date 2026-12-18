@@ -183,7 +183,7 @@ async function packCandleTrades(ranges: ReturnType<typeof candleRanges>, first: 
       values[index++] = trade.price
       values[index++] = trade.side === 'buy' ? trade.size : -trade.size
       values[index++] = trade.timeUs
-      values[index++] = trade.venue === 'CME' ? 2 : Number(trade.venue === 'OKX')
+      values[index++] = trade.venue === 'NT8' ? 3 : trade.venue === 'CME' ? 2 : Number(trade.venue === 'OKX')
     }
   }
   return { values, eventTimes }
@@ -288,10 +288,14 @@ function isCandleTradePrefix(previous: TradeBar, current: TradeBar): boolean {
   })
 }
 
-export class BubbleWorkerResults {
-  private readonly workers: CandleWorkerResults<DisplayedTradeBubble[]>
+type CandleUpdates = 'static' | 'replay' | 'live'
+
+// For a growing candle, let one snapshot finish while new trades arrive.
+// Publish the last completed result until the next one is ready.
+export class GrowingCandleResults<Result> {
+  private readonly workers: CandleWorkerResults<Result>
   private readonly snapshots = new Map<number, {
-    bar: TradeBar; key: string; pending: boolean; points?: DisplayedTradeBubble[]
+    bar: TradeBar; key: string; displayKey: string; pending: boolean; value?: Result
   }>()
 
   constructor(changed: () => void) {
@@ -300,26 +304,24 @@ export class BubbleWorkerResults {
 
   get version(): number { return this.workers.version }
 
-  get(timestamp: number, bar: TradeBar, key: string, input: BubbleWorkerInput, growing: boolean): readonly DisplayedTradeBubble[] | undefined {
-    const read = (snapshot: TradeBar) => this.workers.get(snapshot, key, signal => parallelBubbles(snapshot, input, signal))
+  resolve(timestamp: number, bar: TradeBar, key: string, updates: CandleUpdates,
+    task: (snapshot: TradeBar, signal: AbortSignal) => Promise<Result>,
+    calculate: (snapshot: TradeBar) => Result, displayKey = key): Result | null | undefined {
+    const read = (snapshot: TradeBar) => this.workers.get(snapshot, key, signal => task(snapshot, signal))
     const saved = this.snapshots.get(timestamp)
-    if (!growing && !saved) {
-      const result = read(bar)
-      return result === null ? [] : result
-    }
+    const growing = updates !== 'static'
+    if (!growing && !saved) return read(bar)
 
-    const calculate = (snapshot: TradeBar) => largestTradeAmounts(filteredTradeBubbles(snapshot, input.mode, input.filter), input.limit)
     const previous = saved?.key === key && isCandleTradePrefix(saved.bar, bar) ? saved : undefined
     if (previous?.pending) {
-      // Let one revealed snapshot finish while the candle grows, then start from the latest trades.
       const result = read(previous.bar)
-      if (result === null) return previous.points ?? []
-      previous.points = result ?? calculate(previous.bar)
+      if (result === null) return previous.value ?? null
+      previous.value = result ?? calculate(previous.bar)
       previous.pending = false
     }
     if (previous?.bar === bar) {
       if (!growing) this.snapshots.delete(timestamp)
-      return previous.points
+      return previous.value
     }
 
     const result = read(bar)
@@ -327,16 +329,19 @@ export class BubbleWorkerResults {
       this.snapshots.delete(timestamp)
       return result
     }
-    const points = result === undefined ? calculate(bar) : result ?? previous?.points
-    this.snapshots.set(timestamp, { bar, key, pending: result === null, points })
-    return points ?? []
+    // A late print rebuilds the backing array. Keep the same live candle's
+    // last value during that replacement, never across a replay rewind.
+    const fallback = updates === 'live' && saved?.displayKey === displayKey && saved.bar.cursor <= bar.cursor ? saved : previous
+    const value = result === undefined ? calculate(bar) : result ?? fallback?.value
+    this.snapshots.set(timestamp, { bar, key, displayKey, pending: result === null, value })
+    return value ?? null
   }
 
-  retain(visible?: ReadonlyMap<number, TradeBar>, replaying = false): void {
+  retain(visible?: ReadonlyMap<number, TradeBar>, growing = false): void {
     const retained = new Set(visible?.values())
     for (const [timestamp, snapshot] of this.snapshots) {
       const bar = visible?.get(timestamp)
-      if (replaying && bar && isCandleTradePrefix(snapshot.bar, bar)) retained.add(snapshot.bar)
+      if (growing && bar && isCandleTradePrefix(snapshot.bar, bar)) retained.add(snapshot.bar)
       else this.snapshots.delete(timestamp)
     }
     this.workers.retain(retained)
@@ -345,5 +350,14 @@ export class BubbleWorkerResults {
   clear(): void {
     this.snapshots.clear()
     this.workers.clear()
+  }
+}
+
+export class BubbleWorkerResults extends GrowingCandleResults<DisplayedTradeBubble[]> {
+  get(timestamp: number, bar: TradeBar, key: string, input: BubbleWorkerInput, updates: CandleUpdates): readonly DisplayedTradeBubble[] | undefined {
+    const result = this.resolve(timestamp, bar, key, updates,
+      (snapshot, signal) => parallelBubbles(snapshot, input, signal),
+      snapshot => largestTradeAmounts(filteredTradeBubbles(snapshot, input.mode, input.filter), input.limit))
+    return result === null ? [] : result
   }
 }

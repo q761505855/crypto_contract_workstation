@@ -18,7 +18,7 @@ interface SourceDefaults {
 }
 
 export interface ReplayTradingDefaults {
-  sources: Record<PriceSource, SourceDefaults>
+  sources: Record<typeof sources[number], SourceDefaults>
   cmeFeeOverrides: SymbolValue<string>[]
 }
 
@@ -114,7 +114,7 @@ function setOverride<Value>(items: SymbolValue<Value>[], symbol: string, value: 
   return value === null ? remaining : [...remaining, { symbol, value }]
 }
 
-export function saveReplayTradingDefaults(source: PriceSource, ticker: string, update: TradingDefaultsUpdate,
+export function saveReplayTradingDefaults(source: typeof sources[number], ticker: string, update: TradingDefaultsUpdate,
   storage: Pick<Storage, 'getItem' | 'setItem'> = ctraderStorage): ReplayTradingDefaults {
   const saved = readReplayTradingDefaults(storage) ?? DEFAULT_REPLAY_TRADING_DEFAULTS
   const current = saved.sources[source]

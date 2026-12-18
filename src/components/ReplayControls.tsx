@@ -17,7 +17,7 @@ import { DEFAULT_REPLAY_TRADING_DEFAULTS, isReplayDefaultLeverage, isReplayIniti
 import { PREFERENCES_RESTORED } from '../storage/preference-events'
 import { cTraderLeverage, type CTraderTradingTerms } from '../simulation/ctrader-trading'
 import { OKX_SIMULATION_TAKER_FEE, okxMaximumLeverage, type ReplayTradingTerms as TradingTerms } from '../simulation/okx-trading'
-import { cmeContractMultiplier, defaultCmeFeePerContractSide, isCmeFeePerContractSide } from '../simulation/cme-fees'
+import { cmeProductRoot, cmeContractMultiplier, defaultCmeFeePerContractSide, isCmeFeePerContractSide } from '../simulation/cme-fees'
 import { MAX_ADJUSTABLE_LEVERAGE, minimumContractLeverage } from '../simulation/models'
 import type { SimulationController } from '../simulation/useSimulationController'
 import { WorkspaceDialog } from './WorkspaceDialog'
@@ -212,11 +212,14 @@ export function ReplayControls({
   const [viewportPlaying, setViewportPlaying] = useState(false)
   const [initialMode, setInitialMode] = useState<ReplayMode>(() => stepPeriod === 'tick' ? 'tick' : 'kline')
   const ticker = selection.symbol.ticker
-  const sourceDefaults = tradingDefaults.sources[priceSource]
-  const savedLeverage = sourceDefaults.leverageOverrides.find(entry => entry.symbol === ticker)?.value
+  const defaultsSource = priceSource === 'nt8' ? 'databento-cme' : priceSource
+  const priceOnly = priceSource === 'nt8' && selection.symbol.market !== 'NT8-CME'
+  const defaultsTicker = priceSource === 'nt8' ? cmeProductRoot(ticker) + '.FUT' : ticker
+  const sourceDefaults = tradingDefaults.sources[defaultsSource]
+  const savedLeverage = priceOnly ? undefined : sourceDefaults.leverageOverrides.find(entry => entry.symbol === defaultsTicker)?.value
   const initialBalance = setupDraft.initialBalance ?? sourceDefaults.initialBalance
   const slippageRate = setupDraft.slippageRate ?? sourceDefaults.slippageRate
-  const cmeFee = setupDraft.cmeFee ?? tradingDefaults.cmeFeeOverrides.find(entry => entry.symbol === ticker)?.value ?? ''
+  const cmeFee = setupDraft.cmeFee ?? tradingDefaults.cmeFeeOverrides.find(entry => entry.symbol === defaultsTicker)?.value ?? ''
   const session = replay.session
   const playbackMode = session === null ? (replay.supportsTicks ? initialMode : 'kline') : replay.mode
   const tickMode = playbackMode === 'tick'
@@ -235,24 +238,24 @@ export function ReplayControls({
   const state = session !== null && simulation.state?.sessionId === session.id ? simulation.state : null
   const config = state?.config ?? session?.tradingConfig
   const displayedTerms = session === null ? terms : config?.okx ?? config?.ctrader
-  const cme = priceSource === 'databento-cme'
-  const defaultCmeMultiplier = cme ? cmeContractMultiplier(ticker) : undefined
+  const cme = defaultsSource === 'databento-cme'
+  const defaultCmeMultiplier = cme && !priceOnly ? cmeContractMultiplier(ticker) : undefined
   const defaultCmeFee = cme ? defaultCmeFeePerContractSide(ticker) : null
-  const needsCmeFee = cme && defaultCmeFee === null
+  const needsCmeFee = cme && !priceOnly && defaultCmeFee === null
   const validCmeFee = !needsCmeFee || cmeFee === '' || isCmeFeePerContractSide(cmeFee)
   const okx = displayedTerms && 'tickSize' in displayedTerms ? displayedTerms : undefined
   const minimumLeverage = session !== null && !config?.ctrader && state ? minimumContractLeverage(state) : 1
   const sourceMaximum = displayedTerms ? ('tickSize' in displayedTerms ? okxMaximumLeverage(displayedTerms) : cTraderLeverage(displayedTerms)) : undefined
   const defaultLeverage = okx ? Math.min(DEFAULT_TRADING_CONFIG.leverage, okxMaximumLeverage(okx))
-    : priceSource === 'databento-cme' ? DEFAULT_TRADING_CONFIG.leverage : sourceMaximum
-  const maximumLeverage = session === null && priceSource !== 'databento-cme' ? sourceMaximum : sourceMaximum ?? MAX_ADJUSTABLE_LEVERAGE
+    : cme ? DEFAULT_TRADING_CONFIG.leverage : sourceMaximum
+  const maximumLeverage = session === null && !cme ? sourceMaximum : sourceMaximum ?? MAX_ADJUSTABLE_LEVERAGE
   const setupLeverage = setupDraft.leverage === undefined ? savedLeverage?.toString() : setupDraft.leverage
   const leverageText = session === null ? setupLeverage ?? (defaultLeverage?.toString() ?? '')
     : activeLeverage ?? (config?.leverage.toString() ?? '')
   const slippageText = session === null ? slippageRate : activeSlippage ?? config?.slippageRate ?? '0'
   const leverage = Number(leverageText)
   const validLeverage = (session === null && setupDraft.leverage == null) || leverage === config?.leverage ||
-    (isReplayDefaultLeverage(priceSource, leverage) && leverage >= minimumLeverage && (maximumLeverage === undefined || leverage <= maximumLeverage))
+    (isReplayDefaultLeverage(defaultsSource, leverage) && leverage >= minimumLeverage && (maximumLeverage === undefined || leverage <= maximumLeverage))
   const validSlippage = slippageText === config?.slippageRate || isReplaySlippage(slippageText)
   const validSetup = validLeverage && validSlippage && validCmeFee && isReplayInitialBalance(initialBalance)
   const validCreation = chartStartTime !== null && validSetup
@@ -314,7 +317,7 @@ export function ReplayControls({
       ...(needsCmeFee && draftFee !== undefined ? { cmeFee: draftFee === '' ? null : draftFee } : {}),
     }
     try {
-      if (Object.keys(update).length) setTradingDefaults(saveReplayTradingDefaults(priceSource, ticker, update))
+      if (Object.keys(update).length) setTradingDefaults(saveReplayTradingDefaults(defaultsSource, defaultsTicker, update))
       return true
     } catch (error) {
       setSetupError(error instanceof Error ? error.message : '无法保存回放设置')
@@ -353,7 +356,7 @@ export function ReplayControls({
     }
   }
 
-  const orderFields = <>
+  const orderFields = !priceOnly && <>
     <div className="replay-leverage-setting">
       <label className="panel-field">模拟杠杆（×）
         <input aria-label="杠杆倍率（×）" type="number" inputMode="numeric" step="1" min={minimumLeverage}
@@ -418,7 +421,7 @@ export function ReplayControls({
     return <section className="replay-controls replay-setup" data-testid="replay-controls">
       <TimeJumpControl compact disabled={interactionLocked}
         showSeconds={range || selection.period.text === '15s'}
-        defaultTimestamp={isLocalPriceSource(priceSource) ? chartStartTime ?? undefined : undefined}
+        defaultTimestamp={isLocalPriceSource(defaultsSource) ? chartStartTime ?? undefined : undefined}
         onJump={timestamp => { pauseViewport(); onJumpToTime(timestamp) }}
         onLocateLatest={() => { pauseViewport(); onLocateLatest() }} />
       {!tickMode && <>
@@ -439,7 +442,7 @@ export function ReplayControls({
       {!settingsOpen && replay.error && <span className="replay-error" role="alert">{replay.error}</span>}
       <WorkspaceDialog open={settingsOpen} title="回放会话设置" onClose={closeSetup}>
         <p className="muted-text">{selection.symbol.ticker} · {chartPeriodLabel(selection.period.text)} · 起点：{startLabel}</p>
-        <label className="panel-field">
+        {!priceOnly && <label className="panel-field">
           初始资金{cme ? '（USD）' : terms ? '（' + terms.accountCurrency + '）' : ''}
           <input
             aria-label="初始资金"
@@ -453,12 +456,15 @@ export function ReplayControls({
             type="number"
             value={initialBalance}
           />
-        </label>
+        </label>}
         {orderFields}
         {defaultCmeMultiplier !== undefined && <p className="muted-text">
           每张每点 {defaultCmeMultiplier} USD。模拟保证金按合约名义价值除以模拟杠杆计算。
         </p>}
-        {cme ? defaultCmeFee !== null
+        {cme && !priceOnly && defaultCmeMultiplier === undefined && <p className="muted-text">
+          未内置该合约乘数，模拟盈亏按每张每点 1 USD 估算。
+        </p>}
+        {priceOnly ? <p className="muted-text">该 NT8 产品仅回放行情，暂不支持模拟下单。</p> : cme ? defaultCmeFee !== null
           ? <p className="muted-text">NinjaTrader Free 总手续费 {defaultCmeFee} USD / 张 / 单边</p>
           : <label className="panel-field">单边手续费（USD / 张）
               <input aria-label="单边手续费（USD / 张）" type="number" inputMode="decimal" min="0" step="any" value={cmeFee}
@@ -485,7 +491,7 @@ export function ReplayControls({
     <section className="replay-controls" data-testid="replay-controls">
       <TimeJumpControl compact
         showSeconds={selection.period.text === '15s' || isRangePeriod(selection.period.text)}
-        defaultTimestamp={isLocalPriceSource(priceSource) ? session.currentTime : undefined}
+        defaultTimestamp={isLocalPriceSource(defaultsSource) ? session.currentTime : undefined}
         disabled={interactionLocked}
         onJump={onJumpToTime}
         onLocateLatest={onLocateLatest}
@@ -540,7 +546,7 @@ export function ReplayControls({
           <div><dt>初始资金</dt><dd>{session.tradingConfig.initialBalance} {config?.cmeFeePerContractSide !== undefined ? 'USD' : displayedTerms?.accountCurrency ?? session.symbol.priceCurrency}</dd></div>
           <div><dt>当前进度</dt><dd>{formatDisplayTime(currentTime, undefined, precision)}</dd></div>
         </dl>
-        <div className="replay-wallet-setting">
+        {!priceOnly && <><div className="replay-wallet-setting">
           <label className="panel-field">钱包余额{displayedTerms ? `（${displayedTerms.accountCurrency}）` : ''}
             <input type="number" inputMode="decimal" min="0" step="any" aria-label="钱包余额" disabled={!state}
               value={walletDraft ?? state?.account.walletBalance ?? ''} onChange={event => setWalletDraft(event.target.value)} />
@@ -551,7 +557,7 @@ export function ReplayControls({
         <p className="muted-text">余额差额计入账户流水，复盘收益与回撤按交易表现计算。</p>
         {orderFields}
         <button type="button" disabled={interactionLocked || !state || !validLeverage || !validSlippage ||
-          (activeLeverage === null && activeSlippage === null)} onClick={() => void applyOrderSettings()}>应用交易参数</button>
+          (activeLeverage === null && activeSlippage === null)} onClick={() => void applyOrderSettings()}>应用交易参数</button></>}
         {simulation.error && <p className="panel-error" role="alert">{simulation.error}</p>}
         {replay.error && <p className="replay-error" role="alert">{replay.error}</p>}
         {config?.cmeFeePerContractSide !== undefined ? <p className="muted-text">{config.cmeFeePerContractSide === null

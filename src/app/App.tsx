@@ -11,6 +11,7 @@ import Decimal from 'decimal.js'
 import { formatDisplayTime } from '../format-display-time'
 import {
   DEFAULT_CTRADER_SYMBOL,
+  CTRADER_PERIODS,
   DEFAULT_CTRADER_PERIOD,
   DEFAULT_OKX_SYMBOL,
   DEFAULT_CHART_TIMEZONE,
@@ -41,7 +42,8 @@ import { loadWorkspacePreferences, saveWorkspacePreferences, DEFAULT_WORKSPACE_P
 import type { MarketSelection } from '../market-data/models'
 import { isRangePeriod } from '../market-data/range-bars'
 import { OkxLocalDownloads } from '../market-data/okx/local-downloads'
-import { readSelectedDatabentoSymbol, readSelectedOkxSymbol, readSelectedSymbol, saveSelectedSymbol } from '../market-data/symbol-preferences'
+import { defaultNt8Product } from '../market-data/nt8/market'
+import { readSelectedNt8Symbol, readSelectedDatabentoSymbol, readSelectedOkxSymbol, readSelectedSymbol, saveSelectedSymbol } from '../market-data/symbol-preferences'
 import { isOkxPriceSource, priceSourceLabel, readPriceSource, savePriceSource, validatePriceSource, type PriceSource } from '../market-data/price-source-preferences'
 import { DATABENTO_PRICE_PRECISION, toSymbolInfo } from '../market-data/models'
 import {
@@ -84,6 +86,7 @@ function simulationPriceText(price: number, precision: number): string {
 }
 
 function activeSymbol(source: PriceSource): MarketSelection['symbol'] {
+  if (source === 'nt8') return { ticker: '', exchange: 'NT8', market: 'NT8', pricePrecision: 2, volumePrecision: 0 }
   if (isOkxPriceSource(source)) return readSelectedOkxSymbol() ?? DEFAULT_OKX_SYMBOL
   if (source === 'databento-cme') return { ticker: readSelectedDatabentoSymbol() ?? '', exchange: 'CME', type: 'FUTURES', market: 'Databento-CME', volumePrecision: 0, pricePrecision: DATABENTO_PRICE_PRECISION }
   const saved = readSelectedSymbol()
@@ -138,9 +141,12 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const sourceLabel = priceSourceLabel(source)
   const okxLocalMarket = source === 'okx-local' && marketRuntime.service.source === 'okx-local' ? marketRuntime.service : undefined
   const databento = source === 'databento-cme' && marketRuntime.service.source === 'databento-cme' ? marketRuntime.service : undefined
+  const nt8 = source === 'nt8' && marketRuntime.service.source === 'nt8' ? marketRuntime.service : undefined
+  const [catalogStatus, setCatalogStatus] = useState('')
   const localMarket = okxLocalMarket ?? databento
-  const subscribeArchives = useCallback((listener: () => void) => localMarket?.subscribeArchives(listener) ?? (() => {}), [localMarket])
-  const localDataRevision = useSyncExternalStore(subscribeArchives, () => localMarket?.historyRevision)
+  const archives = localMarket ?? nt8?.replay
+  const subscribeArchives = useCallback((listener: () => void) => archives?.subscribeArchives(listener) ?? (() => {}), [archives])
+  const localDataRevision = useSyncExternalStore(subscribeArchives, () => archives?.historyRevision)
   const localDownloads = useMemo(() => okxLocalMarket && new OkxLocalDownloads(okxLocalMarket.files), [okxLocalMarket])
   useEffect(() => {
     void localMarket?.files.restore().catch(() => undefined)
@@ -207,7 +213,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const [configEpoch, setConfigEpoch] = useState(0)
   const [liveSelection, setLiveSelection] = useState<MarketSelection>(() => ({
     symbol: activeSymbol(source),
-    period: DEFAULT_CTRADER_PERIOD,
+    period: nt8 ? CTRADER_PERIODS.find(p => p.text === '1m')! : DEFAULT_CTRADER_PERIOD,
   }))
   const [replayPeriod, setReplayPeriod] = useState<{ sessionId: string; period: MarketSelection['period'] } | null>(null)
   const [marketWarning, setMarketWarning] = useState('')
@@ -225,7 +231,8 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
   const previousReplayContextRef = useRef<ReplayContext | null>(null)
   const [stepPeriod, setStepPeriod] = useState(() => activeStepPeriod(source))
   const [showTradeOverlays, setShowTradeOverlays] = useState(readShowTradeOverlays)
-  const replay = useCTraderReplayController(marketRuntime, stepPeriod, localDataRevision, localMarket)
+  const replayRuntime = useMemo(() => nt8 ? { ...marketRuntime, service: nt8.replay } : marketRuntime, [marketRuntime, nt8])
+  const replay = useCTraderReplayController(replayRuntime, stepPeriod, localDataRevision, archives)
   const { saveSessionArchiveDays } = replay
   const mode = replay.session === null ? 'live' : 'history'
   const sessionId = replay.session?.id
@@ -238,9 +245,17 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     return { symbol: sessionSymbol, period: replayPeriod && replayPeriod.sessionId === sessionId ? replayPeriod.period : fallback }
   }, [liveSelection, replayPeriod, sessionId, sessionPeriod, sessionSymbol])
   const ticker = marketSelection.symbol.ticker
+  const previousNt8Revision = useRef(localDataRevision)
+  useEffect(() => {
+    const changed = previousNt8Revision.current !== localDataRevision
+    previousNt8Revision.current = localDataRevision
+    if (!nt8 || !changed || !nt8.ticks(ticker)?.untilUs) return
+    if (sessionId && !replay.preparationStatus) void saveSessionArchiveDays(ticker).catch(error => setMarketWarning(String(error)))
+    if (sessionId || isRangePeriod(marketSelection.period.text)) setChartReloadKey(current => current + 1)
+  }, [localDataRevision, marketSelection.period.text, nt8, replay.preparationStatus, saveSessionArchiveDays, sessionId, ticker])
   const replayTradingConfig = replay.session?.tradingConfig
   const loadRiskRewardContract = useCallback(async (signal: AbortSignal) => {
-    if (source === 'databento-cme') {
+    if (source === 'databento-cme' || source === 'nt8' && marketSelection.symbol.market === 'NT8-CME') {
       const multiplier = replayTradingConfig?.cmeContractMultiplier ?? cmeContractMultiplier(ticker)
       return multiplier === undefined ? undefined : cmeRiskRewardContract(multiplier)
     }
@@ -248,7 +263,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       ? replayTradingConfig.ctrader ?? replayTradingConfig.okx
       : await marketRuntime.service.getReplayTradingTerms(ticker, Date.now(), signal)
     return terms && riskRewardContract(terms)
-  }, [marketRuntime, replayTradingConfig, source, ticker])
+  }, [marketRuntime, replayTradingConfig, source, ticker, marketSelection.symbol.market])
   const databentoRevision = databento?.files.revision
   const databentoTime = replay.session ? sessionVisibleUntil(replay.session) - 1 : chartReplayStartTime
   useEffect(() => {
@@ -365,6 +380,30 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     return () => window.removeEventListener(PREFERENCES_RESTORED, restored)
   }, [source, cancelOrderSelection])
   useEffect(() => {
+    if (!nt8) return
+    const request = new AbortController()
+    let retry: ReturnType<typeof setTimeout>
+    const load = async () => {
+      try {
+        const items = await nt8.getSymbols({ signal: request.signal })
+        if (request.signal.aborted) return
+        const saved = readSelectedNt8Symbol()
+        const chosen = defaultNt8Product(items, saved ?? '')
+        setCatalogStatus(saved && chosen.symbol !== saved ? '目录中找不到 ' + saved + '，暂用 ' + chosen.symbol : '')
+        setLiveSelection(current => ({ ...current, symbol: toSymbolInfo(chosen) }))
+      } catch (e) {
+        if (request.signal.aborted) return
+        setCatalogStatus(e instanceof Error ? e.message : '无法连接 NT8 网关。')
+        retry = setTimeout(load, 3000)
+      }
+    }
+    setCatalogStatus('正在读取 NT8 产品目录…')
+    void load()
+    return () => { request.abort(); clearTimeout(retry) }
+  }, [nt8, configEpoch])
+
+  useEffect(() => () => nt8?.dispose(), [nt8])
+  useEffect(() => {
     if (source !== 'okx' && source !== 'databento-cme') return
     const request = new AbortController()
     void marketRuntime.service.getSymbols({ signal: request.signal }).then(symbols => {
@@ -450,7 +489,10 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       )
       return
     }
-    if (userSelectedSymbol) saveSelectedSymbol(next.symbol)
+    if (userSelectedSymbol) {
+      saveSelectedSymbol(next.symbol)
+      if (next.symbol.exchange === 'NT8') setCatalogStatus('')
+    }
     setLiveSelection((current) =>
       !userSelectedSymbol && current.symbol.ticker === next.symbol.ticker &&
       current.period.text === next.period.text
@@ -580,6 +622,10 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
     }
     if (previous !== null && nextContext === null) {
       setMarketWarning('')
+      // The live connection was suspended. Restore the current day before joining its new tail.
+      const book = nt8?.ticks(marketSelection.symbol.ticker)
+      book?.selectDays()
+      void book?.refreshToday()
     }
     const needsReload =
       reloadAfterStep || (previous === null) !== (nextContext === null) ||
@@ -591,7 +637,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       setChartReloadKey((current) => current + 1)
     }
     previousReplayContextRef.current = nextContext
-  }, [chartReloadKey, chartWindows, configEpoch, localDataRevision, localMarket, marketRuntime, marketSelection, replay.busy, replay.preparationStatus, replay.session, replay.tradeUntilUs, simulationOverlays])
+  }, [chartReloadKey, chartWindows, configEpoch, localDataRevision, localMarket, marketRuntime, marketSelection, nt8, replay.busy, replay.preparationStatus, replay.session, replay.tradeUntilUs, simulationOverlays])
 
   useLayoutEffect(() => {
     const shell = shellRef.current
@@ -663,6 +709,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
               <option value="okx">OKX</option>
               <option value="okx-local">OKX-本地</option>
               <option value="databento-cme">Databento-CME</option>
+              <option value="nt8">NT8</option>
             </select>
           </div>
           {localMarket && <button className="market-local-data-button" type="button" onClick={() => setLocalDataOpen(true)}>本地数据管理</button>}
@@ -693,7 +740,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
                 <span>{marketSelection.symbol.ticker}</span>
                 {localMarket ? <span>本地历史逐笔 · 实时行情已停止</span> : <>
                   <span>最新价格 <strong>{liveStatus.lastPrice ?? '—'}</strong></span>
-                  <span>{connectionLabels[liveStatus.connection]} · 实时只读</span>
+                  <span>{connectionLabels[liveStatus.connection]} · {liveStatus.nt8?.mode === 'synthetic' ? '合成只读' : '实时只读'}</span>
                 </>}
                 <PanelToggle label="账户摘要" expanded controls="workspace-account-content" onToggle={() => setPanel('account', false)} className="panel-close" />
               </section>}
@@ -706,6 +753,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
             datafeed={marketRuntime.replayDatafeed}
             orderFlowCloud={marketRuntime.defaultGitHubClient}
             localTradeMarket={localMarket}
+            nt8={nt8}
             localDownloads={localDownloads}
             onLocalFolderChange={refreshLocalFolder}
             onLoadLocalArchives={loadLocalArchives}
@@ -732,6 +780,17 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
           />
           <div className="replay-region">
             <div id="workspace-replay-content" className="replay-content">
+              {nt8 && mode === 'live' && <div className="nt8-strip" data-testid="nt8-strip">
+                <strong>{liveStatus.nt8?.mode === 'synthetic' ? '合成行情' : 'NT8'} · 只读</strong>
+                <span>{catalogStatus || ticker}</span>
+                {ticker && <>
+                  <span>{liveStatus.connection === 'connected' ? liveStatus.nt8?.upstream === 'connected' ? '上游已连接' : '上游未就绪' : connectionLabels[liveStatus.connection]}</span>
+                  <span>买一 {liveStatus.nt8?.bid ?? '—'} × {liveStatus.nt8?.bidSize ?? '—'}</span>
+                  <span>卖一 {liveStatus.nt8?.ask ?? '—'} × {liveStatus.nt8?.askSize ?? '—'}</span>
+                  <span>实时成交 {liveStatus.nt8?.count ?? 0} 笔</span>
+                  {marketWarning.startsWith('NT8 历史') && <button type="button" onClick={() => setChartReloadKey(current => current + 1)}>重试历史</button>}
+                </>}
+              </div>}
               <ReplayControls
                 priceSource={source}
                 chartStartTime={chartReplayStartTime}
@@ -774,7 +833,7 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
       {mobile && mobilePanel && <div className="mobile-panel-backdrop" onClick={closeMobilePanel} aria-hidden="true" />}
       <footer className="status-footer" role="contentinfo">
         <span id="workspace-status-content" title={currentLocalLoad?.message}>{marketSelection.symbol.ticker} · {marketSelection.period.text}{databentoContract && ` · 实际合约 ${databentoContract}`}{replay.session !== null ? ` · 回放第 ${replay.session.currentIndex + 1} 步` : ''}<span role="status">{statusMessages.map(message => ` · ${message}`).join('')}</span></span>
-        <span>{mode === 'history' ? '历史回放' : databento ? '本地行情' : '实时行情'}</span>
+        <span>{mode === 'history' ? '历史回放' : databento ? '本地行情' : liveStatus.nt8?.mode === 'synthetic' ? '合成行情' : '实时行情'}</span>
       </footer>
       <nav className="mobile-workspace-nav" aria-label="工作台快捷操作">
         <button type="button" aria-pressed={mobilePanel === null} onClick={closeMobilePanel}>看图</button>

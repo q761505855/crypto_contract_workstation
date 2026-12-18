@@ -17,6 +17,7 @@ import {
 import type { GitHubContentsClient } from '../github-sync/github-client'
 import type { TradeDownloadChoice, TradeDownloadDay } from '../market-data/bybit/combined-source'
 import { bybitDay } from '../market-data/bybit/trades'
+import { tickDay, type TickStatus } from '../market-data/nt8/ticks'
 import { orderFlowLabel, orderFlowMapping } from '../market-data/okx/trades'
 import type { OkxLocalMarket } from '../market-data/okx/local-market'
 import type { DatabentoMarket } from '../market-data/databento/market'
@@ -81,6 +82,7 @@ export interface ChartWorkspaceProps {
   drawingStore?: DrawingStore
   drawingScope?: string | null
   orderFlowCloud?: GitHubContentsClient
+  nt8?: import('../market-data/nt8/market').Nt8Market
   localTradeMarket?: OkxLocalMarket | DatabentoMarket
   localDownloads?: OkxLocalDownloads
   onLocalFolderChange?: (replaced: boolean) => void
@@ -157,7 +159,7 @@ export function ChartWorkspace({
   drawingStore,
   drawingScope = null,
   orderFlowCloud,
-  localTradeMarket,
+  localTradeMarket, nt8,
   localDownloads,
   onLocalFolderChange,
   onLoadLocalArchives,
@@ -190,6 +192,19 @@ export function ChartWorkspace({
   const [dayDownloadReview, setDayDownloadReview] = useState<DayDownloadReview | 'checking' | null>(null)
   const dayDownloadReviewAbort = useRef<AbortController | null>(null)
   const dayDownloadRequest = useRef(0)
+  const [ticks, setTicks] = useState<TickStatus>()
+  const cmeTicks = !!nt8 && symbol.market === 'NT8-CME'
+  useEffect(() => {
+    if (!nt8 || !symbol.ticker) return
+    dayDownloadRequest.current++
+    setDayDownloadSelection(null)
+    setDayDownloadMessage('')
+    setTicks(undefined)
+    return nt8.watchTicks(symbol.ticker, status => {
+      setTicks(status)
+      setDayDownloadMessage(status.message)
+    })
+  }, [nt8, symbol.ticker])
   const symbolLockedRef = useRef(symbolLocked)
   symbolLockedRef.current = symbolLocked
   const [priceRangeAuto, setPriceRangeAuto] = useState(true)
@@ -268,7 +283,7 @@ export function ChartWorkspace({
         symbol,
         period,
         initialIndicatorPreferences,
-      ), orderFlowCloud, localTradeMarket, getOrderFlowLotSize, onOrderFlowSettings: setOrderFlowDialog,
+      ), orderFlowCloud, localTradeMarket, nt8, getOrderFlowLotSize, onOrderFlowSettings: setOrderFlowDialog,
     })
     if (initialIndicatorPreferences !== null) {
       adapter?.applyIndicatorPreferences?.(
@@ -747,7 +762,8 @@ export function ChartWorkspace({
       return
     }
     try {
-      const day = adapterRef.current?.getVisibleBybitDay?.() ?? ''
+      const day = nt8 ? tickDay(adapterRef.current?.getRightmostVisibleCandleTime?.() ?? Date.now(), cmeTicks)
+        : adapterRef.current?.getVisibleBybitDay?.() ?? ''
       setDayDownloadSelection({ anchor: day, before: '0', after: '0' })
     } catch (error) {
       setDayDownloadMessage(error instanceof Error ? error.message : '当前图表暂无可见 K 线')
@@ -756,7 +772,7 @@ export function ChartWorkspace({
 
   function downloadBybitDays(): void {
     if (!dayDownloadSelection) return
-    const range = resolveDayDownloadRange(dayDownloadSelection, bybitDay(Date.now()))
+    const range = resolveDayDownloadRange(dayDownloadSelection, today)
     if (range.error !== undefined) {
       setDayDownloadSelection({ ...dayDownloadSelection, error: range.error })
       return
@@ -815,12 +831,12 @@ export function ChartWorkspace({
     setDayDownloadSelection(null)
   }
 
-  const today = bybitDay(Date.now())
+  const today = tickDay(Date.now(), cmeTicks)
   const databento = localTradeMarket?.source === 'databento-cme' ? localTradeMarket : undefined
   const dayDownload = (
     <>
-      <button className="chart-day-download" type="button" disabled={!localTradeMarket && !mapping}
-        title={databento ? '按锚点日期加载磁盘里的 Databento 日档'
+      <button className="chart-day-download" type="button" disabled={(!localTradeMarket && !mapping) || ticks?.busy}
+        title={ticks?.summary ? 'NT8 历史逐笔 · ' + ticks.summary : databento ? '按锚点日期加载磁盘里的 Databento 日档'
           : localTradeMarket ? `下载 ${symbol.ticker} 官方逐笔归档到本地目录`
           : mapping ? `选择 ${orderFlowLabel(mapping)} 逐笔成交的下载日期` : '当前品种暂无成交量'}
         onClick={openTradeDownload}>
@@ -832,7 +848,8 @@ export function ChartWorkspace({
       {dayDownloadMessage && (
         <div className="chart-day-download-status">
           <span role="status">{dayDownloadMessage}</span>
-          <button type="button" aria-label="关闭下载提示" onClick={() => {
+          <button type="button" aria-label={ticks?.busy ? '取消逐笔下载' : '关闭下载提示'} title={ticks?.busy ? '取消逐笔下载' : '关闭下载提示'} onClick={() => {
+            if (ticks?.busy) { nt8?.ticks(symbol.ticker)?.cancel(); return }
             dayDownloadRequest.current++
             setDayDownloadMessage('')
           }}>×</button>
@@ -934,7 +951,7 @@ export function ChartWorkspace({
         />
       ) : null}
       {orderFlowDialog && <OrderFlowSettingsDialog key={orderFlowDialog} group={orderFlowDialog}
-        preferences={orderFlowSettings} cme={symbol.exchange === 'CME'}
+        preferences={orderFlowSettings} cme={symbol.exchange === 'CME' || symbol.market === 'NT8-CME'} nt8={!!nt8}
         onClose={() => setOrderFlowDialog(null)} onSave={preferences => {
           const adapter = adapterRef.current
           adapter?.setOrderFlowPreferences?.(preferences)
@@ -973,7 +990,11 @@ export function ChartWorkspace({
           event.preventDefault()
           downloadBybitDays()
         }}>
-          <p>{mapping && orderFlowLabel(mapping)} · UTC 日期</p>
+          <p>{mapping && orderFlowLabel(mapping)} · {cmeTicks ? 'CME 交易日（芝加哥时间 17 点换日）' : 'UTC 日期'}</p>
+          {nt8 && <>
+            <p>默认加载 1 天。可选任意日期范围，每批下载 1 天，完成后自动继续。切换品种或刷新后释放。</p>
+            {ticks?.summary && <p>已加载 {ticks.summary}</p>}
+          </>}
           <TradeDownloadRange selection={dayDownloadSelection} onChange={setDayDownloadSelection} today={today} />
           {mapping && mapping.okx && <p>选择范围后可查看逐日归档状态。</p>}
           {dayDownloadSelection.error && <p role="alert">{dayDownloadSelection.error}</p>}

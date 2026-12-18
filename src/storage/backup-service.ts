@@ -37,13 +37,16 @@ import {
   SELECTED_SYMBOL_STORAGE_KEY,
   OKX_SYMBOL_STORAGE_KEY,
   DATABENTO_SYMBOL_STORAGE_KEY,
+  NT8_SYMBOL_STORAGE_KEY,
   readSelectedSymbol,
   readSelectedOkxSymbol,
   readSelectedDatabentoSymbol,
+  readSelectedNt8Symbol,
   validateSelectedSymbol,
   validateSelectedOkxSymbol,
   validateSelectedDatabentoSymbol,
-  validateDatabentoReplaySymbol,
+  validateSelectedNt8Symbol,
+  validateDatabentoReplaySymbol, validateNt8ReplaySymbol,
 } from '../market-data/symbol-preferences'
 import type { SymbolInfo } from '@klinecharts/pro'
 import type {
@@ -96,6 +99,7 @@ export interface BackupPreferences {
   selectedSymbol?: SymbolInfo
   okxSelectedSymbol?: SymbolInfo
   databentoSelectedSymbol?: string
+  nt8SelectedSymbol?: string
   ctraderAccount?: string
   priceSource?: PriceSource
   chartIndicators?: ChartIndicatorPreferences
@@ -258,6 +262,7 @@ function validatePreferences(value: unknown, currentIndicators?: ChartIndicatorP
     ...(item.priceSource === undefined ? {} : { priceSource: validatePriceSource(item.priceSource) }),
     ...(item.okxSelectedSymbol === undefined ? {} : { okxSelectedSymbol: validateSelectedOkxSymbol(item.okxSelectedSymbol) }),
     ...(item.databentoSelectedSymbol === undefined ? {} : { databentoSelectedSymbol: validateSelectedDatabentoSymbol(item.databentoSelectedSymbol) }),
+    ...(item.nt8SelectedSymbol === undefined ? {} : { nt8SelectedSymbol: validateSelectedNt8Symbol(item.nt8SelectedSymbol) }),
     ...(item.chartIndicators === undefined
       ? {}
       : {
@@ -401,17 +406,17 @@ function validateSession(value: unknown, index: number): ReplaySession {
   const details = validateReplayDetails(item.name, item.notes)
   const archiveDays = item.archiveDays
   if (archiveDays !== undefined) {
-    if (!isLocalPriceSource(marketSource) || !Array.isArray(archiveDays) || !archiveDays.length ||
+    if ((!isLocalPriceSource(marketSource) && marketSource !== 'nt8') || !Array.isArray(archiveDays) || !archiveDays.length ||
         new Set(archiveDays).size !== archiveDays.length || archiveDays.some(day => {
           if (typeof day !== 'string') return true
           try { bybitDayStart(day); return false } catch { return true }
         })) throw new Error(`${field}.archiveDays 必须包含不重复的有效本地日档日期`)
   }
   const cmeSource = marketSource === 'databento-cme'
-  const nativeSymbol = cmeSource
+  const nativeSymbol = marketSource === 'nt8' ? validateNt8ReplaySymbol(symbol) : cmeSource
     ? validateDatabentoReplaySymbol(symbol)
     : okxSource ? validateSelectedOkxSymbol(symbol) : native ? validateSelectedSymbol(symbol) : undefined
-  if (native ? nativeSymbol?.exchange !== (cmeSource ? 'CME' : okxSource ? 'OKX' : 'CTRADER') || !isWorkstationTimeframe(timeframe)
+  if (native ? nativeSymbol?.exchange !== (marketSource === 'nt8' ? 'NT8' : cmeSource ? 'CME' : okxSource ? 'OKX' : 'CTRADER') || !isWorkstationTimeframe(timeframe)
     : !ticker.endsWith('USDT') || !SUPPORTED_TIMEFRAMES.includes(timeframe)) {
     throw new Error(`${field} 的交易对或周期无效`)
   }
@@ -483,7 +488,10 @@ function validateSession(value: unknown, index: number): ReplaySession {
   const cmeContractMultiplier = tradingConfig.cmeContractMultiplier
   validateCmeFeePerContractSide(cmeFeePerContractSide)
   validateCmeContractMultiplier(cmeContractMultiplier, ticker)
-  if (cmeFeePerContractSide !== undefined && !cmeSource) throw new Error('CME 手续费要求 Databento-CME 会话')
+  if (marketSource === 'nt8') {
+    if (!archiveDays || cmeFeePerContractSide === undefined || (nativeSymbol?.market !== 'NT8-CME' && cmeFeePerContractSide !== null))
+      throw new Error('NT8 回放日期或 CME 模拟手续费无效')
+  } else if (cmeFeePerContractSide !== undefined && !cmeSource) throw new Error('CME 手续费要求 CME 会话')
   if (okxSource) validateOkxTradingTerms(okx)
   else if (okx !== undefined) throw new Error(`${field}.tradingConfig.okx 要求 OKX 会话`)
   if (ctrader !== undefined) {
@@ -1033,6 +1041,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
   const ctraderAccount = readCTraderAccount(storage)
   const okxSelectedSymbol = readSelectedOkxSymbol(storage)
   const databentoSelectedSymbol = readSelectedDatabentoSymbol(storage)
+  const nt8SelectedSymbol = readSelectedNt8Symbol(storage)
   const replayTradingDefaults = readReplayTradingDefaults(storage)
   const fixedRiskOrder = readFixedRiskOrderPreferences(storage)
   return {
@@ -1058,6 +1067,7 @@ function defaultPreferences(storage: StorageLike): BackupPreferences {
     ...(ctraderAccount === undefined ? {} : { ctraderAccount }),
     ...(okxSelectedSymbol === null ? {} : { okxSelectedSymbol }),
     ...(databentoSelectedSymbol === null ? {} : { databentoSelectedSymbol }),
+    ...(nt8SelectedSymbol === null ? {} : { nt8SelectedSymbol }),
     ...(chartIndicators === null ? {} : { chartIndicators }),
   }
 }
@@ -1261,6 +1271,7 @@ export class WorkstationBackupService {
       selectedSymbol: SELECTED_SYMBOL_STORAGE_KEY,
       okxSelectedSymbol: OKX_SYMBOL_STORAGE_KEY,
       databentoSelectedSymbol: DATABENTO_SYMBOL_STORAGE_KEY,
+      nt8SelectedSymbol: NT8_SYMBOL_STORAGE_KEY,
       ctraderAccount: CTRADER_ACCOUNT_KEY,
       priceSource: PRICE_SOURCE_KEY,
       pinnedPeriods: PINNED_PERIODS_KEY,

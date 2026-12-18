@@ -85,6 +85,7 @@ function backup(): BackupEnvelope {
     priceSource: 'okx-local',
     okxSelectedSymbol: { ticker: 'ETH-USDT-SWAP', exchange: 'OKX', priceCurrency: 'USDT', type: 'PERPETUAL', pricePrecision: 2, volumePrecision: 3 },
     databentoSelectedSymbol: 'NQ.FUT',
+    nt8SelectedSymbol: 'NQ 03-27',
     pinnedPeriods: ['15s', '1m', '1d', '40r', '80r'],
     replayStepPeriod: '1M',
     replayTradingDefaults: {
@@ -544,6 +545,17 @@ describe('GitHubSyncService', () => {
     }
     expect(JSON.parse(targetStorage.getItem('workspace.layout.v1')!)).toEqual(complete.workspace)
 
+    sourceStorage.setItem('marketData.nt8SelectedSymbol.v1', '"ES 03-27"')
+    await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
+    sourceStorage.setItem('marketData.priceSource.v1', '"nt8"')
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+    expect((await targetBackups.exportPreferences()).data.preferences).toEqual({ ...complete, priceSource: 'nt8', nt8SelectedSymbol: 'ES 03-27' })
+    sourceStorage.setItem('marketData.nt8SelectedSymbol.v1', JSON.stringify(complete.nt8SelectedSymbol))
+    sourceStorage.setItem('marketData.priceSource.v1', JSON.stringify(complete.priceSource))
+    await source.upload(client(remote), 'stop', selection)
+    await target.pull(client(remote))
+
     const tradeMarkerStyle = { ...complete.tradeMarkerStyle!, transparency: 100, showAmount: true }
     saveTradeMarkerStyle(tradeMarkerStyle, sourceStorage)
     await expect(source.compare(client(remote), selection)).resolves.toMatchObject({ changedFiles: 1 })
@@ -675,6 +687,7 @@ describe('GitHubSyncService', () => {
     delete legacy.riskReward
     delete legacy.chartWindowSize
     delete legacy.ctraderAccount
+    delete legacy.nt8SelectedSymbol
     delete legacy.databentoSelectedSymbol
     await rewrite(legacy)
     await target.pull(client(remote))
@@ -692,6 +705,7 @@ describe('GitHubSyncService', () => {
     expect(targetStorage.getItem(TRADE_MARKER_STYLE_KEY)).toBe(JSON.stringify(complete.tradeMarkerStyle))
     expect((await targetBackups.exportPreferences()).data.preferences?.riskReward).toEqual(complete.riskReward)
     expect(targetStorage.getItem('chart.windowSize.v1')).toBe(JSON.stringify(complete.chartWindowSize))
+    expect(targetStorage.getItem('marketData.nt8SelectedSymbol.v1')).toBe('"NQ 03-27"')
     expect(targetStorage.getItem('marketData.databentoSelectedSymbol.v1')).toBe('"NQ.FUT"')
     expect(targetStorage.getItem('marketData.ctraderAccount.v1')).toBe('"live:19"')
 
@@ -746,6 +760,12 @@ describe('GitHubSyncService', () => {
       await expect(target.pull(client(remote))).rejects.toThrow('showCandleHoverDetails')
       expect((await targetBackups.exportAll()).data).toEqual(before)
     }
+    for (const nt8SelectedSymbol of [null, '', '../NQ', false, 0, []]) {
+      await rewrite({ ...legacy, priceSource: 'nt8', nt8SelectedSymbol })
+      await expect(target.readConfig(client(remote))).rejects.toThrow('NT8')
+      await expect(target.pull(client(remote))).rejects.toThrow('NT8')
+      expect((await targetBackups.exportAll()).data).toEqual(before)
+    }
     for (const databentoSelectedSymbol of [null, '', '../NQ.FUT', 0, []]) {
       await rewrite({ ...legacy, binanceRestBaseUrl: 'https://changed.test', databentoSelectedSymbol })
       await expect(target.readConfig(client(remote))).rejects.toThrow('Databento')
@@ -792,16 +812,17 @@ describe('GitHubSyncService', () => {
     }
   })
 
-  it('preserves Databento details, archive dates, fees and contract multipliers in GitHub session sync', async () => {
+  it.each(['databento-cme', 'nt8'] as const)('preserves %s details, archive dates, fees and contract multipliers in GitHub session sync', async marketSource => {
     const sourceDb = `cme-cloud-${crypto.randomUUID()}`
     const storage = { getItem: () => null, setItem: () => undefined }
     const source = new GitHubSyncService(new WorkstationBackupService(sourceDb, storage))
     const targetBackups = new WorkstationBackupService(`${sourceDb}-restored`, storage)
     const target = new GitHubSyncService(targetBackups)
-    const row = { ...candle(0), source: 'databento-cme' as const, symbol: 'NQ.FUT' }
-    const symbol = { ticker: row.symbol, exchange: 'CME', type: 'FUTURES', pricePrecision: 9, volumePrecision: 0 }
+    const nt8 = marketSource === 'nt8'
+    const row = { ...candle(0), source: marketSource, symbol: nt8 ? 'NQ 03-27' : 'NQ.FUT' }
+    const symbol = { ticker: row.symbol, ...(nt8 ? { exchange: 'NT8', market: 'NT8-CME' } : { exchange: 'CME' }), type: 'FUTURES', pricePrecision: 9, volumePrecision: 0 }
     const original = ReplayEngine.create({ symbol, period: SUPPORTED_PERIODS[0], startTime: 0, endTime: 60_000 }, [row], { buffered: true }).snapshot()
-    const replay: ReplaySession = { ...original, marketSource: 'databento-cme', cursorTimeframe: '1m', visibleUntil: 60_000, hasTrades: true,
+    const replay: ReplaySession = { ...original, marketSource, cursorTimeframe: '1m', visibleUntil: 60_000, hasTrades: true,
       name: 'NQ 逐笔复盘', notes: '', archiveDays: ['1970-01-01'],
       tradingConfig: { ...original.tradingConfig, feeRate: '0', liquidationFeeRate: '0', cmeFeePerContractSide: '2.87', cmeContractMultiplier: 20 } }
     await new IndexedDbReplaySessionStore(sourceDb).put(replay)

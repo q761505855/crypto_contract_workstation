@@ -12,18 +12,26 @@ const connectionLabels: Record<
 }
 
 export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStatus; onSwitchAccount?: () => void }) {
+  const nt = status.nt8
   return (
     <aside className="side-panel" data-testid="live-status">
-      <h2>实时行情</h2>
+      <h2>{nt?.mode === 'synthetic' ? '合成行情' : '实时行情'}</h2>
       <p>只读模式</p>
       <dl>
         <div>
-          <dt>连接状态</dt>
+          <dt>{nt ? '本机网关' : '连接状态'}</dt>
           <dd>{connectionLabels[status.connection]}</dd>
         </div>
+        {nt && <>
+          <div><dt>上游</dt><dd>{({ connected: '已连接', waiting: '等待中', disconnected: '已断开', unavailable: '不可用' })[nt.upstream]}</dd></div>
+          <div><dt>订阅</dt><dd>{nt.subscribed ? '已订阅' : '未订阅'}</dd></div>
+          {nt.tradingDay && <div><dt>CME 交易日</dt><dd>{nt.tradingDay}</dd></div>}
+          <div><dt>实时起点</dt><dd>{formatDisplayTime(nt.since, undefined, 'second')}</dd></div>
+          <div><dt>实时推断 / 未知</dt><dd>{nt.count ? ((nt.count - nt.unknown) * 100 / nt.count).toFixed(1) + '% / ' + (nt.unknown * 100 / nt.count).toFixed(1) + '%' : '—'}</dd></div>
+        </>}
         <div>
           <dt>最后消息</dt>
-          <dd>{formatDisplayTime(status.lastMessageTime)}</dd>
+          <dd>{formatDisplayTime(status.lastMessageTime, undefined, nt ? 'millisecond' : 'minute')}</dd>
         </div>
         <div>
           <dt>数据延迟</dt>
@@ -52,6 +60,7 @@ export function LiveStatus({ status, onSwitchAccount }: { status: LiveMarketStat
           </div>
         )}
       </dl>
+      {nt && <p className="muted-text">足迹、Delta 和 CVD 使用 NT8 历史及实时逐笔，按成交时的买卖报价推断方向。无法判向的成交只计入 K 线成交量。</p>}
       {status.warning.length > 0 && (
         <p className="panel-warning">{status.warning}</p>
       )}

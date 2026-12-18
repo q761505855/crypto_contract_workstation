@@ -69,6 +69,7 @@ import { candleIntersectsCash, isCashChart } from './new-york-cash'
 
 type OrderFlowChartOptions = ChartProOptions & {
   orderFlowCloud?: GitHubContentsClient
+  nt8?: import('../market-data/nt8/market').Nt8Market
   localTradeMarket?: LocalArchiveMarket
   getOrderFlowLotSize?: (ticker: string) => number | undefined
   onOrderFlowSettings?: (group: OrderFlowGroup) => void
@@ -277,7 +278,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.datafeed = null
   }
 
-  mount({ orderFlowCloud, localTradeMarket, getOrderFlowLotSize, ...options }: OrderFlowChartOptions): void {
+  mount({ orderFlowCloud, localTradeMarket, nt8, getOrderFlowLotSize, ...options }: OrderFlowChartOptions): void {
     if (this.chart !== null) {
       throw new Error('KLineChart Pro is already mounted.')
     }
@@ -322,9 +323,9 @@ export class ProChartAdapter implements ChartAdapterPort {
         subscribeReplayCursor?(listener: (context: ReplayContext | null) => void): () => void
       }
       this.source = new CombinedBybitSource(orderFlowCloud, (reset, affected) => this.orderFlow?.refresh(reset, affected),
-        undefined, undefined, undefined, localTradeMarket)
+        undefined, undefined, undefined, localTradeMarket, nt8)
       this.orderFlow = new OrderFlowChart(this.coreChart, this.source, () => this.getPeriod().text, () => this.hasCurrentCandles(),
-        options.symbol.exchange === 'OKX', () => getOrderFlowLotSize?.(this.getSymbol().ticker))
+        options.symbol.exchange === 'OKX' || !!nt8, () => getOrderFlowLotSize?.(this.getSymbol().ticker))
       this.source.select(options.symbol, feed.getReplayContext?.() ?? null)
       this.stopCursor = feed.subscribeReplayCursor?.(context => this.source?.select(this.getSymbol(), context))
     }

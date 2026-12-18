@@ -252,6 +252,7 @@ npm run preview
 
 ## 文档
 
+- [NT8 本机行情桥接、Range、回放与模拟交易使用说明](nt8/README.md) · [Rithmic 接入方案](docs/nt8-rithmic-gateway.md)
 - [cTrader 设计](docs/superpowers/specs/2026-11-20-ctrader-only-market-data-design.md)
 - [实现计划](docs/superpowers/plans/2026-11-20-ctrader-only.md)
 

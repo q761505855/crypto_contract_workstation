@@ -43,7 +43,7 @@ function* unpackTrades(values: TradeColumns, eventTimes?: BubbleTask['eventTimes
     const row = i / CANDLE_TRADE_STRIDE
     const eventTimeNs = eventTimes?.[row]
     yield { trade: { id: String(row), price: values[i], size: Math.abs(size),
-      side: size > 0 ? 'buy' : 'sell', timeUs: values[i + 2], venue: values[i + 3] === 2 ? 'CME' : values[i + 3] ? 'OKX' : undefined,
+      side: size > 0 ? 'buy' : 'sell', timeUs: values[i + 2], venue: values[i + 3] === 3 ? 'NT8' : values[i + 3] === 2 ? 'CME' : values[i + 3] ? 'OKX' : undefined,
       ...(eventTimeNs && { eventTimeNs }) } }
   }
 }
