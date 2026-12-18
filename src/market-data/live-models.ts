@@ -14,6 +14,9 @@ export interface LiveMarketStatus {
   warning: string
   nt8?: {
     mode?: 'synthetic' | 'nt8'
+    recovery?: 'delay' | 'duplicate' | 'silent' | null
+    rawLagMs?: number
+    failed?: boolean
     upstream: 'waiting' | 'connected' | 'disconnected' | 'unavailable'
     subscribed: boolean
     bid?: number | null

@@ -24,7 +24,7 @@ test('NT8 live AddOn loads NQ history, pages backwards and switches periods', as
     expect(initial.previous).toMatchObject({ open: closed[1], high: closed[2], low: closed[3], close: closed[4], volume: closed[5] })
   }
   await expect(page.getByTestId('nt8-strip')).toContainText('上游已连接')
-  await expect(page.getByTestId('nt8-strip')).toContainText(/实时成交 [1-9]/)
+  await expect(page.getByTestId('nt8-strip')).toContainText(/实时成交 [1-9]|历史逐笔补数.*补入成交 [1-9]/)
   await page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
     coreChart.scrollToDataIndex(0, 0)
@@ -122,7 +122,12 @@ test('NT8 live ticks drive historical Footprint, Delta and CVD and only fetch mo
   expect(continuity).toMatchObject({ updated: true, missing: 0 })
   await page.getByRole('button', { name: '图表周期', exact: true }).click()
   await page.getByRole('button', { name: '选择周期 5m', exact: true }).click()
-  await expect.poll(async () => (await chart()).period).toBe('5m')
+  // Wait for the asynchronous history page, not just the period selector.
+  await expect.poll(async () => {
+    const view = await chart()
+    return view.period === '5m' && view.timestamps.filter(t => t < values[1]).length >= 6 &&
+      view.timestamps.every(t => t % 300000 === 0)
+  }).toBe(true)
   const button = page.getByRole('button', { name: '下载成交数据', exact: true })
   await button.click()
   const dialog = page.getByRole('dialog', { name: '下载成交数据' })
@@ -239,6 +244,38 @@ test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restore
   expect(errors).toEqual([])
 })
 }
+
+test('NT8 marks delayed recovery, excludes the covered tail and keeps equal fills at the cutoff', async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const before = Date.now() - 2000
+  const at = Math.floor(before / 60000) * 60000
+  await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', history: true, symbols: [{ symbol, tickSize: 0.25, description: 'NQ', currency: 'USD', kind: 'Future' }] } }))
+  await page.route('http://127.0.0.1:18765/history?*', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', symbol, seconds: 60, streamId: 'a', resume: 0, through: 2, before,
+      rows: Array.from({ length: 300 }, (_, i) => [at - (299 - i) * 60000, 99, 103, 98, 101, 12]) } }))
+  const sockets: WebSocketRoute[] = []
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect.poll(() => sockets.length).toBe(1)
+  const frame = { v: 1, type: 'status', mode: 'nt8', symbol, streamId: 'a', subscribed: true, upstream: 'connected',
+    gap: false, recovery: 'duplicate', rawLagMs: 79087,
+    events: [before - 1, before, before].map((time, i) => ({ type: 'trade', seq: i + 1, price: 102, size: 3,
+      timeUs: time * 1000, capturedUs: Date.now() * 1000, bid: 101, ask: 102, side: 'buy', sideSource: 'quote' })) }
+  sockets[0].send(JSON.stringify(frame))
+  sockets[0].send(JSON.stringify(frame))
+  await expect.poll(async () => (await chart()).last).toMatchObject({ volume: 18, close: 102 })
+  const strip = page.getByTestId('nt8-strip')
+  await expect(strip).toContainText('历史逐笔补数')
+  await expect(strip).toContainText('原始延迟 79087 ms')
+  await expect(strip).not.toContainText('买一')
+  sockets[0].send(JSON.stringify({ ...frame, failed: true, events: [] }))
+  await expect(strip).toContainText('补数重试中')
+})
 
 test('NT8 keeps live trades on a history error and retries the snapshot without double counting', async ({ page }) => {
   await connectFixture(page)

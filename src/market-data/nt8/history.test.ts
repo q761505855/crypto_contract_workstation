@@ -61,4 +61,17 @@ describe('NT8 history', () => {
     stream.accept({ ...batch([]), streamId: 'b', gap: true })
     expect(stream.bars('5m')).toEqual([])
   })
+
+  it('uses an exact cutoff for recovered bars even when sequence and capture times overlap', () => {
+    const before = start + minute + 3000
+    const page = parseHistory({ ...frame, before }, symbol, '5m', range)
+    const stream = new Nt8Stream(symbol)
+    stream.seed({ ...page, streamId: 'a', candle: page.candles[0] })
+    const events = batch([before - 1, before, before, before - 2, before + 1])
+    stream.accept(events)
+    stream.accept(events)
+    expect(stream.firstCandleChange('5m', events, 90)).toBe(before * 1000)
+    expect(stream.bars('5m')).toMatchObject([{ volume: '24', tradeCount: 3, close: '110' }])
+    expect(() => parseHistory({ ...frame, before: range.to + 1 }, symbol, '5m', range)).toThrow('格式')
+  })
 })

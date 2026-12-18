@@ -14,6 +14,9 @@ export interface Batch {
   upstream: 'waiting' | 'connected' | 'disconnected' | 'unavailable'
   subscribed: boolean
   gap: boolean
+  recovery?: 'delay' | 'duplicate' | 'silent' | null
+  rawLagMs?: number
+  failed?: boolean
   events: (Quote | Trade)[]
 }
 
@@ -31,6 +34,8 @@ export function parseBatch(raw: string, symbol: string): Batch {
   const b: Batch = JSON.parse(raw)
   if (b?.v !== 1 || b.type !== 'status' || b.symbol !== symbol || typeof b.streamId !== 'string' || !b.streamId ||
       !['nt8', 'synthetic'].includes(b.mode) || typeof b.subscribed !== 'boolean' || typeof b.gap !== 'boolean' ||
+      (b.recovery != null && (!['delay', 'duplicate', 'silent'].includes(b.recovery) || !Number.isSafeInteger(b.rawLagMs))) ||
+      (b.failed !== undefined && typeof b.failed !== 'boolean') ||
       !['waiting', 'connected', 'disconnected', 'unavailable'].includes(b.upstream) ||
       !Array.isArray(b.events) || b.events.length > 512 || !b.events.every(validEvent) ||
       (b.events.length && (!b.subscribed || b.upstream !== 'connected'))) throw new Error('NT8 行情格式错误')
@@ -63,6 +68,7 @@ interface Snapshot {
   resume: number
   through: number
   coveredUntil: number
+  before?: number
 }
 
 export class Nt8Stream {
@@ -98,6 +104,9 @@ export class Nt8Stream {
     const base = this.snapshots.get(timeframe)
     if (!base) return false
     const ms = Math.floor(trade.timeUs / 1000)
+    // Recovered ticks are sequenced when read, potentially seconds after
+    // their exchange time. Only the explicit half-open cutoff owns that seam.
+    if (base.before !== undefined) return ms < base.before
     return ms < base.candle.openTime || (ms < base.coveredUntil && trade.seq <= base.through)
   }
 

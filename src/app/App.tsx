@@ -785,9 +785,15 @@ function MarketWorkspace({ marketRuntime, source, onSourceChange, sourceError }:
                 <span>{catalogStatus || ticker}</span>
                 {ticker && <>
                   <span>{liveStatus.connection === 'connected' ? liveStatus.nt8?.upstream === 'connected' ? '上游已连接' : '上游未就绪' : connectionLabels[liveStatus.connection]}</span>
-                  <span>买一 {liveStatus.nt8?.bid ?? '—'} × {liveStatus.nt8?.bidSize ?? '—'}</span>
-                  <span>卖一 {liveStatus.nt8?.ask ?? '—'} × {liveStatus.nt8?.askSize ?? '—'}</span>
-                  <span>实时成交 {liveStatus.nt8?.count ?? 0} 笔</span>
+                  {liveStatus.nt8?.recovery ? <>
+                    <span>{liveStatus.nt8.failed ? '补数重试中' : '历史逐笔补数'} · {liveStatus.nt8.recovery === 'silent' ? '未收到推送'
+                      : (liveStatus.nt8.recovery === 'duplicate' ? '疑似重复，' : '') + '原始延迟 ' + liveStatus.nt8.rawLagMs + ' ms'}</span>
+                    <span>补入成交 {liveStatus.nt8.count} 笔</span>
+                  </> : <>
+                    <span>买一 {liveStatus.nt8?.bid ?? '—'} × {liveStatus.nt8?.bidSize ?? '—'}</span>
+                    <span>卖一 {liveStatus.nt8?.ask ?? '—'} × {liveStatus.nt8?.askSize ?? '—'}</span>
+                    <span>实时成交 {liveStatus.nt8?.count ?? 0} 笔</span>
+                  </>}
                   {marketWarning.startsWith('NT8 历史') && <button type="button" onClick={() => setChartReloadKey(current => current + 1)}>重试历史</button>}
                 </>}
               </div>}

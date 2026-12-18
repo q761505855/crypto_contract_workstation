@@ -1,6 +1,7 @@
 param(
     [string]$Symbol,
     [switch]$History,
+    [switch]$AllowRecovery,
     [ValidateRange(2,120)] [int]$Seconds = 12
 )
 
@@ -103,8 +104,14 @@ try {
     Symbol = $Symbol; Upstream = $status; Subscribed = $frame.subscribed; Seconds = $Seconds
     Quotes = $quotes; Bid = $bidSeen; Ask = $askSeen; Trades = $trades; Volume = $volume
     UnknownDirection = $unknown; Resets = $resets
+    Recovery = $frame.recovery; RawDelayMs = $frame.rawLagMs; RecoveryFailed = $frame.failed
+    LastCaptureDelayMs = $(if ($last) { [math]::Round(($last.capturedUs - $last.timeUs) / 1000) })
     LastEventUtc = if ($last) { [DateTimeOffset]::FromUnixTimeMilliseconds([long]($last.timeUs / 1000)).UtcDateTime.ToString('o') }
 } | Format-List
-if ($status -ne 'connected' -or !$frame.subscribed -or !$trades -or !$bidSeen -or !$askSeen) {
+if ($frame.recovery) {
+    if (!$AllowRecovery -or $status -ne 'connected' -or !$frame.subscribed -or !$trades -or $frame.failed) {
+        throw 'Live feed degraded. Inspect Recovery and RawDelayMs. Use -AllowRecovery to check historical trade updates without live quotes.'
+    }
+} elseif ($status -ne 'connected' -or !$frame.subscribed -or !$trades -or !$bidSeen -or !$askSeen) {
     throw 'Live Bid, Ask and Last were not all observed. Check NT8 routing, trading hours and data permissions.'
 }

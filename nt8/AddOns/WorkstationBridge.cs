@@ -154,7 +154,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             var end = TimeZoneInfo.ConvertTimeFromUtc(epoch.AddMilliseconds(to), zone).Date.AddDays(1);
             string initialId = null;
             long initialSeq = feed == null ? 0 : feed.Cursor(out initialId);
-            var completion = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            long cutoff = Math.Min(to, Feed.Micros(DateTime.UtcNow) / 1000);
+            var completion = new TaskCompletionSource<List<object[]>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            List<object[]> rows;
+            string streamId = null;
+            long through = 0;
             using (var request = seconds == 15 && feed != null
                 ? new BarsRequest(instrument, 550) : new BarsRequest(instrument, start, end))
             using (token.Register(() => completion.TrySetCanceled()))
@@ -170,32 +174,71 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         if (token.IsCancellationRequested) return;
                         if (error != ErrorCode.NoError) throw new InvalidOperationException(error.ToString());
-                        string streamId = null;
-                        long through = feed == null ? 0 : feed.Cursor(out streamId);
-                        // Replay the request interval too: it may have crossed into a new bar.
-                        long resume = initialId == streamId ? initialSeq : 0;
+                        through = feed == null ? 0 : feed.Cursor(out streamId);
                         var bars = result.Bars;
-                        var rows = new List<object>();
+                        var native = new List<object[]>();
                         for (int i = 0; i < bars.Count; i++)
                         {
                             token.ThrowIfCancellationRequested();
                             long open = Feed.Micros(ToUtc(bars.GetTime(i))) / 1000 - seconds * 1000L;
                             if (open < from || open > to) continue;
-                            rows.Add(new object[] { open, bars.GetOpen(i), bars.GetHigh(i), bars.GetLow(i),
+                            native.Add(new object[] { open, bars.GetOpen(i), bars.GetHigh(i), bars.GetLow(i),
                                 bars.GetClose(i), bars.GetVolume(i) });
                         }
-                        completion.TrySetResult(new { v = 1, mode = "nt8", symbol, seconds, streamId, resume, through, rows });
+                        completion.TrySetResult(native);
                     }
                     catch (Exception ex) { completion.TrySetException(ex); }
                 });
-                return await completion.Task.ConfigureAwait(false);
+                rows = await completion.Task.ConfigureAwait(false);
             }
+            long resume = initialId == streamId ? initialSeq : 0;
+            long? before = null;
+            if (feed != null && feed.Recovering)
+            {
+                // A native open bar can be newer than the recovering feed. Rebuild
+                // just that bar at an exact millisecond boundary shared with /live.
+                long open = cutoff - cutoff % (seconds * 1000L);
+                if (open >= from)
+                {
+                    // A cold stream can supply the entire open minute in its
+                    // first poll. Avoid blocking startup on a second tick read.
+                    if (seconds <= 60 && feed.CoverFrom(open)) cutoff = open;
+                    else feed.CoverFrom(cutoff);
+                    rows.RemoveAll(row => (long)row[0] >= open);
+                    if (open < cutoff)
+                    {
+                        byte[] ticks;
+                        await Gateway.TailSlots.WaitAsync(token).ConfigureAwait(false);
+                        try { ticks = await Ticks(symbol, open, cutoff, token).ConfigureAwait(false); }
+                        finally { Gateway.TailSlots.Release(); }
+                        if (ticks == null) throw new InvalidOperationException("Tick limit");
+                        if (ticks.Length > 32) rows.Add(PartialBar(open, ticks));
+                    }
+                    before = cutoff;
+                }
+            }
+            return new { v = 1, mode = "nt8", symbol, seconds, streamId, resume, through, before, rows };
+        }
+
+        static object[] PartialBar(long open, byte[] ticks)
+        {
+            double first = BitConverter.ToDouble(ticks, 40), high = first, low = first, last = first;
+            long volume = 0;
+            for (int i = 32; i < ticks.Length; i += 40)
+            {
+                last = BitConverter.ToDouble(ticks, i + 8);
+                high = Math.Max(high, last);
+                low = Math.Min(low, last);
+                volume += (long)BitConverter.ToDouble(ticks, i + 16);
+            }
+            return new object[] { open, first, high, low, last, volume };
         }
 
         sealed class Subscription : IDisposable
         {
             readonly Instrument instrument;
             readonly Feed feed;
+            readonly Timer routing;
             bool attached;
             volatile bool disposed;
             volatile Connection connection;
@@ -207,6 +250,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 catch (Exception) { feed.Status("unavailable", false); return; }
                 if (instrument == null || instrument.FullName != symbol)
                 { feed.Status("unavailable", false); return; }
+                // NT can publish Connected before the instrument has been routed
+                // to the replacement connection. No further callback is guaranteed.
+                routing = new Timer(_ => CheckRoute(), null, Timeout.Infinite, Timeout.Infinite);
                 instrument.Dispatcher.InvokeAsync(() => {
                     if (disposed) return;
                     try
@@ -226,7 +272,18 @@ namespace NinjaTrader.NinjaScript.AddOns
                 var next = instrument.GetMarketDataConnection();
                 if (connection != null && next != connection) feed.Status("disconnected", true);
                 connection = next;
-                feed.Status(next != null && next.PriceStatus == ConnectionStatus.Connected ? "connected" : "disconnected", true);
+                bool ready = next != null && next.PriceStatus == ConnectionStatus.Connected;
+                feed.Status(ready ? "connected" : "disconnected", true);
+                if (!disposed) routing.Change(ready ? Timeout.Infinite : 2000, Timeout.Infinite);
+            }
+
+            void CheckRoute()
+            {
+                if (disposed || instrument.Dispatcher.HasShutdownStarted) return;
+                instrument.Dispatcher.InvokeAsync(() => {
+                    try { UpdateConnection(); }
+                    catch (Exception) { feed.Status("unavailable", false); }
+                });
             }
 
             void OnConnection(object sender, ConnectionStatusEventArgs e)
@@ -234,10 +291,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (disposed) return;
                 if (e.Connection == connection && e.PriceStatus != ConnectionStatus.Connected)
                     feed.Status("disconnected", true);
-                instrument.Dispatcher.InvokeAsync(() => {
-                    try { UpdateConnection(); }
-                    catch (Exception) { feed.Status("unavailable", false); }
-                });
+                CheckRoute();
             }
 
             void OnData(object sender, MarketDataEventArgs e)
@@ -248,7 +302,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try
                 {
                     // Routing can finish after the subscription was installed.
-                    if (connection == null) UpdateConnection();
+                    var current = connection;
+                    if (current == null || current.PriceStatus != ConnectionStatus.Connected) UpdateConnection();
                     utc = ToUtc(e.Time);
                 }
                 catch (Exception) { feed.Status("unavailable", false); return; }
@@ -258,6 +313,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public void Dispose()
             {
                 disposed = true;
+                if (routing != null) routing.Dispose();
                 if (instrument == null || instrument.Dispatcher.HasShutdownStarted) return;
                 instrument.Dispatcher.InvokeAsync(() => {
                     Connection.ConnectionStatusUpdate -= OnConnection;

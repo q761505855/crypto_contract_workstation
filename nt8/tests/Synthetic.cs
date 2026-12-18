@@ -45,6 +45,7 @@ class Synthetic : IDisposable
 
     static void Verify()
     {
+        VerifyRecovery();
         foreach (var origin in new[] { "https://q761505855.github.io", "http://localhost:5173",
             "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173" })
             if (!Gateway.AllowsOrigin(origin)) throw new Exception("Blocked workstation origin: " + origin);
@@ -81,5 +82,61 @@ class Synthetic : IDisposable
         dynamic offline = feed.Batch("TEST", "synthetic", ref id, ref after, true);
         if (!offline.gap || after != 0 || offline.streamId == first.streamId) throw new Exception("reset");
         Console.WriteLine("Gateway checks passed.");
+    }
+
+    static void VerifyRecovery()
+    {
+        var health = new FeedHealth();
+        long t = 100000000;
+        for (int i = 0; i < 20; i++)
+        {
+            long at = t + 1000 * i;
+            health.Observe(at, at, 100, 1);
+            health.Observe(at, at + 8000, 100, 1);
+        }
+        health.Observe(t + 2000000, t + 2000000, 101, 1);
+        if (health.Reason != "duplicate") throw new Exception("missed mirrored window");
+        for (int i = 3; i < 15; i++)
+            health.Observe(t + i * 1000000, t + i * 1000000, 101, 1);
+        if (health.Reason != null) throw new Exception("did not return to live");
+
+        var feed = new Feed(true);
+        feed.Status("connected", true);
+        long now = Feed.Micros(DateTime.UtcNow) / 1000;
+        for (int i = 0; i < 8; i++) feed.Push("Last", (now - 80000 + i) * 1000, 100, 1);
+        long from, until, unused;
+        if (!feed.CoverFrom(now - 45000) || !feed.CoverFrom(now - 15000)) throw new Exception("cold recovery");
+        string id = feed.BeginPoll(now, out from, out until);
+        if (from != now - 45000 || feed.CoverFrom(now - 50000)) throw new Exception("lost snapshot tail");
+        if (id == null || feed.BeginPoll(now + 5000, out unused, out unused) != null) throw new Exception("poll sharing");
+        feed.Push("Last", (now - 79000) * 1000, 99, 1);
+        var rows = new double[] { 81001, from, until, 3, from * 1000, 101, 2, 100, 101,
+            from * 1000, 101, 2, 100, 101, (from + 2) * 1000, 100, 1, 100, 101 };
+        var bytes = new byte[rows.Length * 8];
+        Buffer.BlockCopy(rows, 0, bytes, 0, bytes.Length);
+        feed.FinishPoll(id, until, bytes);
+        long after = 0;
+        dynamic batch = feed.Batch("TEST", "nt8", ref id, ref after, true);
+        if (batch.recovery != "delay" || after != 3 || batch.events[0].side != "buy" ||
+            batch.events[1].size != 2 || batch.events[2].side != "sell") throw new Exception("recovery trades");
+        long next;
+        if (feed.BeginPoll(now + 5000, out next, out until) == null || next != from + 3) throw new Exception("overlap");
+        feed.Status("disconnected", true);
+        feed.FinishPoll(id, until, bytes);
+        if (feed.Cursor(out id) != 0 || feed.Recovering) throw new Exception("stale poll");
+        feed.Status("connected", true);
+        id = feed.BeginPoll(now + 11000, out from, out until);
+        if (id == null) throw new Exception("missing silence probe");
+        feed.FinishPoll(id, until, new byte[32]);
+        if (feed.Recovering || feed.BeginPoll(now + 30000, out from, out until) != null) throw new Exception("quiet market");
+        feed.Status("disconnected", true);
+        feed.Status("connected", true);
+        id = feed.BeginPoll(now + 12000, out from, out until);
+        rows[1] = from;
+        rows[2] = until;
+        rows[4] = rows[9] = rows[14] = (until - 1) * 1000;
+        Buffer.BlockCopy(rows, 0, bytes, 0, bytes.Length);
+        feed.FinishPoll(id, until, bytes);
+        if (!feed.Recovering || feed.Cursor(out id) != 3) throw new Exception("silent feed");
     }
 }

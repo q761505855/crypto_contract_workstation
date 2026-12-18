@@ -17,7 +17,58 @@ namespace Workstation.Nt8
         public bool preferred, cme;
     }
 
-    // Only the bounded ring and quote state are touched by NT market data callbacks.
+    // Look for entire duplicated runs, never collapse two equal prints. Allow a
+    // second for the two copies to arrive out of order across a second boundary.
+    internal sealed class FeedHealth
+    {
+        readonly Dictionary<long, Dictionary<Tuple<long, double, long>, int>> windows =
+            new Dictionary<long, Dictionary<Tuple<long, double, long>, int>>();
+        long latest;
+        int stale, clean;
+        public string Reason { get; private set; }
+        public long LagMs { get; private set; }
+        public long LastMs { get; private set; }
+
+        public FeedHealth() { LastMs = Feed.Micros(DateTime.UtcNow) / 1000; }
+        public void Silent() { Reason = "silent"; clean = 0; }
+
+        public void Observe(long time, long captured, double price, long size)
+        {
+            LastMs = captured / 1000;
+            LagMs = (captured - time) / 1000;
+            stale = LagMs >= 5000 ? Math.Min(stale + 1, 8) : 0;
+            if (stale == 8 && Reason != "duplicate") { Reason = "delay"; clean = 0; }
+            long second = time / 1000000;
+            if (second > latest)
+            {
+                latest = second;
+                foreach (long s in windows.Keys.Where(s => s < second - 1).OrderBy(s => s).ToArray())
+                {
+                    var group = windows[s];
+                    windows.Remove(s);
+                    if (group.Count >= 12 && group.Values.All(n => n % 2 == 0) &&
+                        group.Keys.Select(k => k.Item1).Distinct().Take(8).Count() == 8)
+                    {
+                        Reason = "duplicate";
+                        clean = 0;
+                    }
+                    else if (LagMs < 2000 && group.Values.Any(n => n % 2 != 0))
+                    {
+                        if (++clean >= 10) { Reason = null; clean = 0; }
+                    }
+                    else clean = 0;
+                }
+            }
+            if (second < latest - 1) return;
+            Dictionary<Tuple<long, double, long>, int> counts;
+            if (!windows.TryGetValue(second, out counts))
+                windows[second] = counts = new Dictionary<Tuple<long, double, long>, int>();
+            var key = Tuple.Create(time, price, size);
+            int count;
+            if (counts.TryGetValue(key, out count) || counts.Count < 16384) counts[key] = count + 1;
+        }
+    }
+
     public sealed class Feed
     {
         const int Capacity = 16384;
@@ -27,6 +78,22 @@ namespace Workstation.Nt8
         double? bid, ask;
         string upstream = "waiting";
         bool subscribed;
+        FeedHealth health;
+        long nextPoll, fromMs, probedAt;
+        int failures;
+        bool polling, failed;
+        public Feed(bool monitor = false) { if (monitor) health = new FeedHealth(); }
+        public bool Recovering { get { lock (ring) return health != null && health.Reason != null; } }
+
+        public bool CoverFrom(long cutoff)
+        {
+            lock (ring)
+            {
+                if (health == null || health.Reason == null || polling || seq != 0) return false;
+                if (fromMs == 0 || fromMs > cutoff) fromMs = cutoff;
+                return true;
+            }
+        }
 
         public static long Micros(DateTime utc) { return (utc.Ticks - 621355968000000000L) / 10; }
 
@@ -40,13 +107,21 @@ namespace Workstation.Nt8
             lock (ring)
             {
                 if (upstream == state && subscribed == attached) return;
-                if (upstream != "waiting") streamId = Guid.NewGuid().ToString("N");
-                seq = bidTime = askTime = bidSize = askSize = 0;
-                bid = ask = null;
+                Reset(upstream != "waiting");
+                if (health != null) health = new FeedHealth();
                 upstream = state;
                 subscribed = attached;
-                Array.Clear(ring, 0, Capacity);
             }
+        }
+
+        void Reset(bool rotate)
+        {
+            if (rotate) streamId = Guid.NewGuid().ToString("N");
+            seq = bidTime = askTime = bidSize = askSize = nextPoll = fromMs = probedAt = 0;
+            failures = 0;
+            bid = ask = null;
+            polling = failed = false;
+            Array.Clear(ring, 0, Capacity);
         }
 
         public void Push(string kind, long timeUs, double price, long size)
@@ -55,6 +130,16 @@ namespace Workstation.Nt8
             lock (ring)
             {
                 if (!subscribed || upstream != "connected" || timeUs <= 0 || double.IsNaN(price) || double.IsInfinity(price)) return;
+                if (health != null)
+                {
+                    if (kind == "Last" && size > 0)
+                    {
+                        bool recovering = health.Reason != null;
+                        health.Observe(timeUs, capturedUs, price, size);
+                        if (recovering != (health.Reason != null)) Reset(true);
+                    }
+                    if (health.Reason != null) return;
+                }
                 if (kind == "Bid") { bid = price; bidSize = size; bidTime = timeUs; }
                 else if (kind == "Ask") { ask = price; askSize = size; askTime = timeUs; }
                 else if (kind != "Last" || size <= 0) return;
@@ -73,6 +158,78 @@ namespace Workstation.Nt8
             }
         }
 
+        // Shared by all clients of this symbol. Never request history on NT's dispatcher.
+        internal string BeginPoll(long now, out long from, out long until)
+        {
+            lock (ring)
+            {
+                from = until = 0;
+                if (health == null || !subscribed || upstream != "connected" || polling || now < nextPoll) return null;
+                if (health.Reason == null)
+                {
+                    // One check per silence. A quiet/closed market alone is not
+                    // evidence of a broken subscription.
+                    if (now - health.LastMs < 6000 || health.LastMs == probedAt) return null;
+                    probedAt = health.LastMs;
+                    fromMs = 0;
+                }
+                if (fromMs == 0 || (seq == 0 && fromMs > now - 10000)) fromMs = now - 10000;
+                from = fromMs;
+                until = now - 500;
+                if (until <= from) return null;
+                polling = true;
+                nextPoll = now + 4000;
+                return streamId;
+            }
+        }
+
+        internal void FinishPoll(string id, long until, byte[] data)
+        {
+            long capturedUs = Micros(DateTime.UtcNow);
+            lock (ring)
+            {
+                if (streamId != id || !polling) return;
+                polling = false;
+                if (health.Reason == null)
+                {
+                    if (health.LastMs != probedAt) return;
+                    if (data == null) { probedAt = 0; nextPoll = capturedUs / 1000 + 30000; return; }
+                    if (data.Length <= 32 ||
+                        BitConverter.ToDouble(data, data.Length - 40) < (probedAt + 1000) * 1000) return;
+                    health.Silent();
+                    Reset(true);
+                    fromMs = (long)BitConverter.ToDouble(data, 8);
+                    nextPoll = capturedUs / 1000 + 4000;
+                }
+                failed = data == null || data.Length <= 32;
+                if (failed)
+                {
+                    failures = Math.Min(failures + 1, 5);
+                    nextPoll = capturedUs / 1000 + (4000 << failures);
+                    return;
+                }
+                failures = 0;
+                nextPoll = Math.Max(nextPoll, capturedUs / 1000 + 1500);
+                // NT8T v1, ordered [from, until). Advance only past observed
+                // milliseconds, so a partially available history tail can catch up.
+                for (int i = 32; i < data.Length; i += 40)
+                {
+                    long timeUs = (long)BitConverter.ToDouble(data, i);
+                    if (timeUs < fromMs * 1000 || timeUs >= until * 1000) continue;
+                    double price = BitConverter.ToDouble(data, i + 8);
+                    long size = (long)BitConverter.ToDouble(data, i + 16);
+                    double b = BitConverter.ToDouble(data, i + 24), a = BitConverter.ToDouble(data, i + 32);
+                    bool valid = b < a && b != 0 && a != 0 && !double.IsInfinity(b) && !double.IsInfinity(a);
+                    string side = valid ? (price >= a ? "buy" : price <= b ? "sell" : null) : null;
+                    ++seq;
+                    ring[seq % Capacity] = new { type = "trade", seq, timeUs, capturedUs, price, size,
+                        bid = valid ? (double?)b : null, ask = valid ? (double?)a : null, side,
+                        sideSource = side == null ? "unknown" : "quote" };
+                }
+                fromMs = (long)BitConverter.ToDouble(data, data.Length - 40) / 1000 + 1;
+            }
+        }
+
         public object Batch(string symbol, string mode, ref string id, ref long after, bool heartbeat)
         {
             lock (ring)
@@ -83,7 +240,8 @@ namespace Workstation.Nt8
                 id = streamId;
                 var events = new List<object>();
                 while (after < seq && events.Count < 512) events.Add(ring[++after % Capacity]);
-                return new { v = 1, type = "status", mode, symbol, streamId, upstream, subscribed, gap, events };
+                return new { v = 1, type = "status", mode, symbol, streamId, upstream, subscribed, gap, events,
+                    recovery = health == null ? null : health.Reason, rawLagMs = health == null ? 0 : health.LagMs, failed };
             }
         }
     }
@@ -98,14 +256,17 @@ namespace Workstation.Nt8
         readonly string mode;
         readonly Func<string, int, long, long, Feed, CancellationToken, Task<object>> history;
         readonly Func<string, long, long, CancellationToken, Task<byte[]>> ticks;
+        // Full-day downloads can have millions of prints. Keep a separate
+        // bounded queue for current bars and incremental recovery.
         readonly SemaphoreSlim tickSlot = new SemaphoreSlim(1);
+        internal static readonly SemaphoreSlim TailSlots = new SemaphoreSlim(2);
         readonly SemaphoreSlim historySlots = new SemaphoreSlim(3);
         readonly Dictionary<string, Subscription> active = new Dictionary<string, Subscription>();
         HashSet<string> allowed = new HashSet<string>();
 
         sealed class Subscription
         {
-            public readonly Feed Feed = new Feed();
+            public Feed Feed;
             public IDisposable Handle;
             public int Users, Lease;
         }
@@ -267,6 +428,12 @@ namespace Workstation.Nt8
                         DateTime heartbeat = DateTime.MinValue;
                         while (!closed.IsCompleted && !stop.IsCancellationRequested)
                         {
+                            long fromMs, untilMs;
+                            string generation = sub.Feed.BeginPoll(Feed.Micros(DateTime.UtcNow) / 1000, out fromMs, out untilMs);
+                            if (generation != null)
+                            {
+                                var pending = Recover(symbol, sub.Feed, generation, fromMs, untilMs);
+                            }
                             var batch = sub.Feed.Batch(symbol, mode, ref id, ref after, DateTime.UtcNow >= heartbeat);
                             if (batch != null)
                             {
@@ -290,6 +457,32 @@ namespace Workstation.Nt8
             finally { try { response.Close(); } catch (Exception) { } }
         }
 
+        async Task Recover(string symbol, Feed feed, string generation, long from, long until)
+        {
+            byte[] data = null;
+            try
+            {
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                {
+                    if (!await TailSlots.WaitAsync(15000, timeout.Token)) return;
+                    try
+                    {
+                        string current;
+                        feed.Cursor(out current);
+                        if (current != generation) return;
+                        // Time spent queued behind a manual download should not
+                        // age the next sample or consume its network timeout.
+                        until = Math.Max(until, Feed.Micros(DateTime.UtcNow) / 1000 - 500);
+                        timeout.CancelAfter(20000);
+                        data = await ticks(symbol, from, until, timeout.Token);
+                    }
+                    finally { TailSlots.Release(); }
+                }
+            }
+            catch (Exception) { /* Expose failure and retry without releasing suspect raw prints. */ }
+            finally { feed.FinishPoll(generation, until, data); }
+        }
+
         Subscription Acquire(string symbol)
         {
             lock (active)
@@ -299,7 +492,7 @@ namespace Workstation.Nt8
                 if (!active.TryGetValue(symbol, out sub))
                 {
                     if (active.Count >= 32) return null;
-                    sub = new Subscription();
+                    sub = new Subscription { Feed = new Feed(mode == "nt8" && ticks != null) };
                     sub.Handle = attach(symbol, sub.Feed);
                     active.Add(symbol, sub);
                 }

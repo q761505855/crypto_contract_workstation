@@ -25,6 +25,7 @@ interface ResponseData {
   streamId: string | null
   resume?: number
   through: number
+  before?: number | null
 }
 
 export function parseHistory(data: ResponseData, symbol: string, timeframe: string, range: Window) {
@@ -32,6 +33,7 @@ export function parseHistory(data: ResponseData, symbol: string, timeframe: stri
   if (data?.v !== 1 || data.mode !== 'nt8' || data.symbol !== symbol || data.seconds !== range.seconds ||
     !(data.streamId === null || (typeof data.streamId === 'string' && data.streamId.length)) ||
     (data.resume !== undefined && (!Number.isSafeInteger(data.resume) || data.resume < 0 || data.resume > data.through)) ||
+    (data.before != null && (!Number.isSafeInteger(data.before) || data.before < range.from || data.before > range.to)) ||
     !Number.isSafeInteger(data.through) || data.through < 0 || !Array.isArray(data.rows) || data.rows.length > 24000) throw invalid
 
   const candles: MarketCandle[] = []
@@ -60,7 +62,8 @@ export function parseHistory(data: ResponseData, symbol: string, timeframe: stri
   }
   const page = candles.slice(-PAGE)
   return { candles: page, nextTo: (page[0]?.openTime ?? range.from) - 1,
-    streamId: data.streamId, resume: data.resume ?? data.through, through: data.through, coveredUntil: previous + step }
+    streamId: data.streamId, resume: data.resume ?? data.through, through: data.through, coveredUntil: previous + step,
+    before: data.before ?? undefined }
 }
 
 export async function requestHistory(host: string, symbol: string, timeframe: string, range: Window, signal?: AbortSignal) {

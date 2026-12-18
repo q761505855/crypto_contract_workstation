@@ -133,7 +133,8 @@ class Channel {
         }
         this.notify(this.symbol, change.reset, change.invalidateFrom)
       }
-      if (rebuild || previous?.upstream !== batch.upstream || Date.now() - this.lastStatus >= 200) {
+      if (rebuild || previous?.upstream !== batch.upstream || previous.recovery !== batch.recovery ||
+        previous.failed !== batch.failed || Date.now() - this.lastStatus >= 200) {
         this.lastStatus = Date.now()
         this.status('connected')
       }
@@ -148,14 +149,18 @@ class Channel {
     const warning = message || (upstream === 'disconnected' ? 'NT8 上游已断开。'
       : upstream === 'unavailable' ? 'NT8 订阅失败，请检查品种和连接。'
       : upstream === 'waiting' ? '正在等待 NT8 订阅。'
+      : b?.recovery && b.failed ? '未读到新逐笔，正在重试。'
+      : b?.recovery && !last ? '正在用 NT8 历史逐笔补齐行情。'
       : !last ? '等待首笔行情，请检查交易时段和数据权限。'
+      : !b?.recovery && last.capturedUs - last.timeUs >= 5_000_000 ? 'NT8 上游行情延迟，请检查行情连接及插件版本。'
       : age && age > 15000 ? '超过 15 秒未收到新行情。' : '')
     const status: LiveMarketStatus = {
       ...INITIAL_LIVE_STATUS, connection, reconnectAttempt: this.attempt, candleClosed: trades.length ? false : null,
       lastPrice: trades.at(-1)?.price.toString() ?? null, lastMessageTime: last ? Math.floor(last.timeUs / 1000) : null,
-      latencyMs: last ? Math.round((last.capturedUs - last.timeUs) / 1000) : null,
+      latencyMs: last ? Math.round(((b?.recovery ? Date.now() * 1000 : last.capturedUs) - last.timeUs) / 1000) : null,
       warning: [warning, incomplete && '存在缺口，订单流仅统计当前片段。'].filter(Boolean).join(' '),
       nt8: { mode: b?.mode, upstream, subscribed: connection === 'connected' && !!b?.subscribed, bid: quote?.bid, ask: quote?.ask,
+        recovery: b?.recovery, rawLagMs: b?.rawLagMs, failed: b?.failed,
         bidSize: quote?.bidSize, askSize: quote?.askSize, count: trades.length, unknown,
         tradingDay: last && this.stream.venue === 'CME' ? cmeTradingDay(Math.floor(last.timeUs / 1000)) : undefined,
         since: trades.length ? Math.floor(trades[0].timeUs / 1000) : null },
@@ -327,6 +332,11 @@ export class Nt8Market implements ChartPriceMarket {
     const fallback = (warning?: string) => ({ candles: this.liveBars(symbol, timeframe, 0, Date.now()).slice(-499), warning })
     if (this.history === 'unknown' || this.history === 'synthetic' || !symbol) return fallback()
     if (this.history === 'outdated') return fallback('NT8 历史接口未启用，请更新插件并按 F5 编译。')
+    // Start the selected chart's day alongside a slow snapshot. Defer briefly
+    // so switching away from a default product doesn't download its whole day.
+    const warm = setTimeout(() => {
+      if (!signal?.aborted) this.books.get(symbol)?.start()
+    }, 400)
     try {
       const page = await requestHistory(host, symbol, timeframe, historyWindow(timeframe, to), signal)
       signal?.throwIfAborted()
@@ -334,14 +344,15 @@ export class Nt8Market implements ChartPriceMarket {
       if (!last) return fallback('NT8 历史暂无数据，请检查合约及历史权限。')
       if (!page.streamId) return { candles: page.candles }
       const channel = this.channelFor(symbol)
-      channel.stream.seed({ candle: last, streamId: page.streamId, resume: page.resume, through: page.through, coveredUntil: page.coveredUntil })
+      channel.stream.seed({ candle: last, streamId: page.streamId, resume: page.resume, through: page.through,
+        coveredUntil: page.coveredUntil, before: page.before })
       this.releaseIfIdle(channel)
       const tail = channel.stream.bars(timeframe).filter(b => b.openTime >= last.openTime)
       return { candles: tail.length ? [...page.candles.slice(0, -1), ...tail.map(b => ({ ...b }))] : page.candles }
     } catch (error) {
       signal?.throwIfAborted()
       return fallback(error instanceof Error ? error.message : 'NT8 历史读取失败。')
-    }
+    } finally { clearTimeout(warm) }
   }
 
   async loadCandles(_kind: 'trade', symbol: string, timeframe: string, from: number, to: number, { signal }: { signal?: AbortSignal } = {}) {
@@ -364,7 +375,10 @@ export class Nt8Market implements ChartPriceMarket {
   private channelFor(symbol: string) {
     let channel = this.channels.get(symbol)
     if (!channel) {
-      channel = new Channel(symbol, !!this.products.get(symbol)?.cme, (...args) => { for (const notify of this.observers) notify(...args) },
+      channel = new Channel(symbol, !!this.products.get(symbol)?.cme, (...args) => {
+        if (args[1]) void this.books.get(symbol)?.refreshToday()
+        for (const notify of this.observers) notify(...args)
+      },
         () => this.getSymbols({ forceRefresh: true }))
       this.channels.set(symbol, channel)
     }
