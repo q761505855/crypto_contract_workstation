@@ -280,6 +280,76 @@ test('NT8 keeps live trades on a history error and retries the snapshot without 
   expect(sockets).toHaveLength(1)
 })
 
+for (const range of [40, 80]) {
+test(`NT8 ${range} Range keeps the dragged chart in place across delayed and reordered trades`, async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const sockets: WebSocketRoute[] = []
+  let boundary = 0
+  await page.route('http://127.0.0.1:18765/symbols', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', ticks: true, symbols: [{ symbol, tickSize: 0.25, description: 'NQ', kind: 'Future', currency: 'USD', cme: true }] } }))
+  await page.route('http://127.0.0.1:18765/ticks?*', route => {
+    const query = new URL(route.request().url()).searchParams
+    const from = Number(query.get('from')), until = Number(query.get('until'))
+    boundary = until * 1000
+    const rows = Array.from({ length: 600 }, (_, i) => [boundary - (600 - i) * 1000, i % 2 ? 100 : 125, 1, 99, 100])
+    const packet = new Float64Array([81001, from, until, rows.length, ...rows.flat()])
+    return route.fulfill({ headers: { ...headers, 'Access-Control-Expose-Headers': 'X-NT8-Symbol', 'X-NT8-Symbol': encodeURIComponent(symbol) },
+      body: Buffer.from(packet.buffer) })
+  })
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect(page.getByTitle(/NT8 历史逐笔 · 1 天/)).toBeVisible()
+  await page.getByRole('button', { name: '图表周期', exact: true }).click()
+  await page.getByRole('button', { name: '选择周期 ' + range + ' Range', exact: true }).click()
+  await expect.poll(async () => (await chart()).timestamps.length).toBeGreaterThan(400)
+  const mode = page.getByRole('button', { name: '自动价格范围', exact: true })
+  await mode.click()
+  const initial = await chart()
+  const anchor = initial.timestamps.at(-50)!
+  const position = () => page.evaluate(timestamp => {
+    const core = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter.coreChart
+    return core.convertToPixel({ timestamp, value: 100 }, { paneId: 'candle_pane' }) as { x: number; y: number }
+  }, anchor)
+  const before = await position()
+  const box = (await page.locator('[k-line-chart-id] > div > div:first-child > div:first-child').boundingBox())!
+  const x = box.x + box.width / 3, y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 220, y + 40, { steps: 8 })
+  await page.mouse.up()
+  const dragged = await position()
+  expect(dragged.x - before.x).toBeCloseTo(220, 0)
+  expect(dragged.y - before.y).toBeCloseTo(40, 0)
+  let seq = 0
+  const send = (offset: number, price = 101) => sockets.at(-1)!.send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8',
+    symbol, streamId: 'one', subscribed: true, upstream: 'connected', gap: false, events: [{
+      type: 'trade', seq: ++seq, timeUs: boundary + offset, capturedUs: Date.now() * 1000, bid: 99, ask: 100,
+      price, size: 1, side: 'buy', sideSource: 'quote' }] }))
+  send(-1000)
+  send(-2000)
+  send(100)
+  send(50, 102)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(3)
+  expect(await position()).toEqual(dragged)
+  await expect(mode).toHaveAttribute('aria-pressed', 'false')
+  expect((await chart()).debug.sequence).toBe(initial.debug.sequence)
+  send(200, 125)
+  await expect.poll(async () => (await chart()).last?.close).toBe(125)
+  expect(await position()).toEqual(dragged)
+  // Correct a closed bar and force a full reconstruction.
+  send(150, 103)
+  await expect.poll(async () => (await chart()).previous?.volume).toBe(4)
+  expect(await position()).toEqual(dragged)
+  await expect(mode).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: '定位最新', exact: true }).click()
+  await expect.poll(async () => (await chart()).rightmost).toBe(boundary / 1000 + 0.2)
+})
+}
+
 test('NT8 discovers instruments, feeds candles and order flow, switches, and restores the selected contract', async ({ page }) => {
   await connectFixture(page)
   const chart = await installViewportProbe(page)

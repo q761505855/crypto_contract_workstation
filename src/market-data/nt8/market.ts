@@ -109,12 +109,17 @@ class Channel {
       this.state = batch
       const { earliest, rebuild } = change
       if (rebuild || earliest < Infinity) {
-        if (rebuild) this.ranges.clear()
-        const rangeUpdates = new Map([...this.ranges].map(([period, range]) => [period, range.append(this.stream)]))
+        if (change.reset) this.ranges.clear()
+        const rangeUpdates = new Map([...this.ranges].map(([period, range]) => {
+          const rows = rebuild ? range.reorder(this.stream, batch, previousSeq) : range.append(this.stream)
+          if (!rows) this.ranges.delete(period)
+          return [period, rows] as const
+        }))
         for (const listener of this.listeners) {
           if (isRangePeriod(listener.timeframe)) {
-            if (rebuild) listener.onReset?.()
-            else for (const bar of rangeUpdates.get(listener.timeframe) ?? []) listener.onCandle(bar)
+            const rows = rangeUpdates.get(listener.timeframe)
+            if (change.reset || (rangeUpdates.has(listener.timeframe) && !rows)) listener.onReset?.()
+            else for (const bar of rows ?? []) listener.onCandle(bar)
             continue
           }
           const changedAt = change.reset ? earliest : this.stream.firstCandleChange(listener.timeframe, batch, previousSeq)

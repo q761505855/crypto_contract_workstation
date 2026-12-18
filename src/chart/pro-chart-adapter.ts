@@ -832,6 +832,22 @@ export class ProChartAdapter implements ChartAdapterPort {
     return actual
   }
 
+  private refreshLiveRange(core: Chart, candles: KLineData[]): void {
+    // A corrected closed Range bar can change every later bar. Keep any older
+    // pages and measure the view *after* the async read, in case the user panned.
+    const old = core.getDataList()
+    const overlap = old.findIndex(row => row.timestamp === candles[0].timestamp)
+    const rows = overlap > 0 ? old.slice(0, overlap).concat(candles) : candles
+    const right = this.getRightmostVisibleCandleTime()
+    const margin = core.getOffsetRightDistance()
+    const x = (timestamp: number) => (core.convertToPixel({ timestamp }, { paneId: 'candle_pane' }) as { x: number }).x
+    const anchor = right !== null && right < old.at(-1)!.timestamp && right >= rows[0].timestamp ? right : null
+    const before = anchor === null ? margin : x(anchor)
+    core.applyNewData(rows, true)
+    const distance = anchor === null ? core.getOffsetRightDistance() - before : before - x(anchor)
+    if (distance) core.scrollByDistance(distance, 0)
+  }
+
   async reloadData(): Promise<void> {
     const chart = this.requireChart()
     const coreChart = this.coreChart
@@ -854,6 +870,12 @@ export class ProChartAdapter implements ChartAdapterPort {
       throw error
     }
     if (sequence !== this.reloadSequence) return
+    if (!replay && chart.getSymbol().exchange === 'NT8' && isRangePeriod(chart.getPeriod().text) &&
+        candles.length && this.hasCurrentCandles()) {
+      this.ownLastCandle(candles, chart.getSymbol(), chart.getPeriod())
+      this.refreshLiveRange(coreChart, candles)
+      return
+    }
     if (this.isShowingCashCandles() && candles.length) {
       this.positionWhenReady(candles, candles.at(-1)!.timestamp, chart.getPeriod(), sequence, true, true)
     }
