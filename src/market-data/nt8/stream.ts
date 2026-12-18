@@ -181,7 +181,7 @@ export class Nt8Stream {
     }
     if (reset) this.revision++
     if (rebuild) this.series.clear()
-    return { earliest, rebuild, reset, invalidateFrom }
+    return { earliest, previousEnd, rebuild, reset, invalidateFrom }
   }
 
   read(fromUs: number, untilUs: number, numericId = false): BybitTrade[] {

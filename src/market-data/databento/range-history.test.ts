@@ -91,7 +91,7 @@ describe('Databento Range history', () => {
     for (const period of WORKSTATION_TIMEFRAMES) {
       const candles = await market.loadCandles('trade', symbol, period, month - 6 * day, end - 1)
       const first = candles.find(bar => bar.effort && bar.cashPrices)
-      expect(toChartCandle(first!).effortTimeframe).toBe(period)
+      expect(toChartCandle(first!).nqTimeframe).toBe(period)
       expect(first?.effort?.buy.poc).toBe(period === '15s' ? 100 : 100.25)
     }
     const [monthly] = await market.loadRecentCandles(symbol, '1M', end - 1, {})

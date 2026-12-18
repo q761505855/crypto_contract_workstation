@@ -1,22 +1,47 @@
-import { describe, expect, it } from 'vitest'
-import { EffortLevels } from '../market-data/candle-effort'
-import type { RangeChartCandle } from '../market-data/chart-candle'
+import { describe, expect, it, vi } from 'vitest'
+import { toChartCandle, type RangeChartCandle } from '../market-data/chart-candle'
+import { historyWindow, parseHistory } from '../market-data/nt8/history'
 import { calculateIvb } from './ivb'
 import { ivbTooltip } from './ivb-display'
 
 const open = Date.parse('2026-03-09T13:30:00Z')
 const minute = 60_000
 function bars(start = open, side = 1, count = 21): RangeChartCandle[] {
-  const levels = new EffortLevels()
-  levels.add(105, 10, side > 0 ? 'buy' : 'sell')
   return Array.from({ length: count }, (_, i) => ({
     timestamp: start + i * minute, open: 105, high: i >= 15 ? 150 : 110, low: i >= 15 ? 90 : 100,
     close: i >= 19 ? (side > 0 ? 111 : 99) : 105,
-    databentoClosed: true, effortTimeframe: '1m', candleEffort: levels.summarize(100, 110),
+    databentoClosed: true, nqTimeframe: '1m',
   }))
 }
 
 describe('IVB first cash breakout', () => {
+  it('uses NT8 NQ price bars without tick statistics, including the December cash open', ({ onTestFinished }) => {
+    const start = Date.parse('2026-12-18T14:30:00Z')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start + 21 * minute)
+    onTestFinished(() => { clock.mockRestore() })
+    const rows = bars(start).map((b): [number, number, number, number, number, number] =>
+      [b.timestamp, b.open, b.high, b.low, b.close, 12])
+    const symbol = 'NQ 03-27'
+    const { candles } = parseHistory({ v: 1, mode: 'nt8', symbol, seconds: 60, streamId: null, through: 0, rows },
+      symbol, '1m', historyWindow('1m', start + 21 * minute))
+    const chart = candles.map(toChartCandle)
+    expect(chart[0].candleEffort).toBeUndefined()
+    expect(calculateIvb(chart)[19]).toMatchObject({ high: 110, low: 100, breakout: { direction: 1, price: 111 } })
+    for (const other of ['MNQ 03-27', 'ES 03-27']) {
+      expect(calculateIvb(candles.map(c => toChartCandle({ ...c, symbol: other }))).at(-1)).toEqual({})
+    }
+  })
+
+  it('distinguishes premarket crosshairs, forming ranges, missing history and unsupported periods', () => {
+    const indicator = { result: [{}] } as Parameters<typeof ivbTooltip>[0]
+    const status = (bar: RangeChartCandle) => ivbTooltip(indicator, 0, bar)[0].value
+    const data = bars()
+    expect(status({ ...data[0], timestamp: open - minute })).toBe('纽约现金时段外')
+    expect(status({ ...data[14], databentoClosed: false })).toBe('开盘区间形成中')
+    expect(status(data[19])).toContain('09:30')
+    expect(status({ ...data[19], nqTimeframe: '15m' })).toContain('仅支持')
+  })
+
   it('fixes both sides at the opening close, then activates without Delta and ignores all earlier wicks', () => {
     const data = bars(open, -1, 25)
     data[19].close = 111
@@ -73,10 +98,10 @@ describe('IVB first cash breakout', () => {
     }))
     for (const b of data) b.high = Math.max(b.high, b.close)
     const quarters = data.flatMap(b => Array.from({ length: 4 }, (_, i) => ({
-      ...b, effortTimeframe: '15s' as const, timestamp: b.timestamp + i * 15000,
+      ...b, nqTimeframe: '15s' as const, timestamp: b.timestamp + i * 15000,
     })))
     const fives = data.filter((_, i) => i % 5 === 0).map((b, i) => ({
-      ...b, effortTimeframe: '5m' as const, high: Math.max(...data.slice(i * 5, i * 5 + 5).map(bar => bar.high)),
+      ...b, nqTimeframe: '5m' as const, high: Math.max(...data.slice(i * 5, i * 5 + 5).map(bar => bar.high)),
       low: 96, close: data[5 * i + 4].close,
     }))
     for (const minutes of ['15', '30', '60'] as const) {

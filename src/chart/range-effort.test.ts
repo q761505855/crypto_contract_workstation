@@ -8,7 +8,7 @@ import { calculateRangeEffort } from './range-effort'
 const settings = orderFlowSettings('effort')
 const quiet = (index: number): RangeChartCandle => ({
   timestamp: index * 3000, open: 100, high: 110, low: 100, close: 110, volume: 20,
-  effortTimeframe: '40r',
+  nqTimeframe: '40r',
   range: { startUs: index * 3_000_000, endUs: (index + 1) * 3_000_000, startId: index, endId: index + 1 },
   candleEffort: { buy: { volume: 10, poc: 102 }, sell: { volume: 10, poc: 104 },
     highDelta: 0, lowDelta: 0, highBuyPoc: 110, lowSellPoc: 100 },
@@ -107,7 +107,7 @@ describe('NQ Range effort zones', () => {
     const candles = [...baseline, { ...quiet(40), volume: 120,
       candleEffort: { ...quiet(40).candleEffort!, buy: { volume: 100, poc: 108 } } },
     { ...quiet(41), databentoClosed: true, low: 104, close: 105.25, candleEffort: undefined }]
-      .map((bar, index) => ({ ...bar, range: undefined, timestamp: index * 15_000, effortTimeframe: '15s' }))
+      .map((bar, index) => ({ ...bar, range: undefined, timestamp: index * 15_000, nqTimeframe: '15s' }))
     const pressure = { ...settings, mode: 'pressure' as const }
     expect(calculateRangeEffort(candles, pressure)[40].zone).toBeDefined()
     expect(calculateRangeEffort(candles, { ...pressure, bounds: 'poc' })[40].zone).toBeUndefined()
@@ -118,7 +118,7 @@ describe('NQ Range effort zones', () => {
     const timeBars = Array.from({ length: 42 }, (_, index) => {
       const start = timestamp
       timestamp = nextOpenTime(timestamp, timeframe)
-      return { ...quiet(index), range: undefined, effortTimeframe: timeframe, timestamp: start, high: 101, close: 101 }
+      return { ...quiet(index), range: undefined, nqTimeframe: timeframe, timestamp: start, high: 101, close: 101 }
     })
     timeBars[40] = { ...timeBars[40], volume: 120, candleEffort: { ...timeBars[40].candleEffort!, buy: { volume: 100, poc: 101 } } }
     timeBars[41] = { ...timeBars[41], high: 102, close: 102 }
@@ -130,7 +130,7 @@ describe('NQ Range effort zones', () => {
 
   it('confirms a 15-minute imbalance above its own history even below the fixed Range share', () => {
     const bars = Array.from({ length: 42 }, (_, index) => ({
-      ...quiet(index), range: undefined, effortTimeframe: '15m', timestamp: index * 900_000,
+      ...quiet(index), range: undefined, nqTimeframe: '15m', timestamp: index * 900_000,
       volume: 1000, candleEffort: { ...quiet(index).candleEffort!, buy: { volume: 515, poc: 102 }, sell: { volume: 485, poc: 104 } },
     }))
     const history = bars.slice(0, 40)
@@ -140,7 +140,7 @@ describe('NQ Range effort zones', () => {
     expect(calculateRangeEffort([...history, surge], settings)[40].zone).toBeUndefined()
     expect(calculateRangeEffort([...history, surge, next], settings)[40].zone).toMatchObject({ direction: 'up', delta: 86 })
     const ranges = [...history, surge, next].map((bar, index) => ({ ...bar,
-      timestamp: quiet(index).timestamp, range: quiet(index).range, effortTimeframe: '40r',
+      timestamp: quiet(index).timestamp, range: quiet(index).range, nqTimeframe: '40r',
     }))
     expect(calculateRangeEffort(ranges, settings)[40].zone).toBeUndefined()
   })

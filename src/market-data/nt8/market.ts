@@ -139,6 +139,9 @@ class Channel {
           if (change.reset || (rebuild && changedAt < (bars.at(-1)?.openTime ?? 0) * 1000)) listener.onReset?.()
           let i = bars.length - 1
           while (i > 0 && bars[i].openTime * 1000 > changedAt) i--
+          // A new bucket also closes the preceding live or snapshot candle.
+          // Publish that update while it is still the chart's last candle.
+          if (i > 0 && bars[i].openTime * 1000 > change.previousEnd) i--
           for (; i >= 0 && i < bars.length; i++) listener.onCandle({ ...bars[i] })
         }
         this.notify(this.symbol, change.reset, change.invalidateFrom)

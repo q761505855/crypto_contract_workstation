@@ -1,5 +1,7 @@
 import type { Indicator, IndicatorDrawParams, IndicatorTooltipData } from 'klinecharts'
-import type { IvbPoint } from './ivb'
+import type { RangeChartCandle } from '../market-data/chart-candle'
+import { ivbStep, type IvbMinutes, type IvbPoint } from './ivb'
+import { newYorkCashWindows } from './market-session-times'
 import { orderFlowSettings } from './order-flow-preferences'
 
 const defaults = orderFlowSettings('ivb')
@@ -20,7 +22,18 @@ function longStatus(p: Point) {
   return reason + ' · ' + exit.price
 }
 
-export function ivbTooltip(indicator: Indicator<Point>, index: number): IndicatorTooltipData['values'] {
+function pendingStatus(candle: RangeChartCandle | undefined, minutes: IvbMinutes) {
+  const step = ivbStep(candle)
+  if (!candle || !step) return '仅支持 NQ 15s / 1m / 5m'
+  const { timestamp } = candle
+  const [session] = newYorkCashWindows(timestamp, timestamp + 1)
+  if (!session) return '纽约现金时段外'
+  const through = timestamp + (candle.databentoClosed ? step : 0)
+  if (through < session.open + Number(minutes) * 60_000) return '开盘区间形成中'
+  return '需加载纽约 09:30 起的连续 K 线'
+}
+
+export function ivbTooltip(indicator: Indicator<Point>, index: number, candle?: RangeChartCandle): IndicatorTooltipData['values'] {
   const p = indicator.result[index]
   const { minutes, showLevels, rule } = ivbSettings(indicator)
   const b = p?.breakout
@@ -31,7 +44,7 @@ export function ivbTooltip(indicator: Indicator<Point>, index: number): Indicato
     if (showLevels) values.push({ title: '1R 目标 ', value: String(p.upper![0]) })
     return values
   }
-  const values = [{ title: minutes + 'm ', value: !p?.ready ? '需 NQ 美盘 15s / 1m / 5m 完整开盘数据'
+  const values = [{ title: minutes + 'm ', value: !p?.ready ? pendingStatus(candle, minutes)
     : b ? (b.direction > 0 ? '上破' : '下破') + ' · ' + b.price
     : p.sessionEnded ? '收盘未激活' : '等待 5 分钟收盘突破' }]
   if (!p?.ready) return values

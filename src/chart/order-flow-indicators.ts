@@ -602,8 +602,10 @@ export function registerOrderFlowIndicators(): void {
       return calculateIvb(candles, minutes, rule)
     },
     draw: drawIvb,
-    createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) =>
-      flowTooltip(ivbTitle, defaultStyles, indicator.visible, ivbTooltip(indicator, crosshair.dataIndex ?? indicator.result.length - 1), true),
+    createTooltipDataSource: ({ indicator, defaultStyles, crosshair, kLineDataList }) => {
+      const index = crosshair.dataIndex ?? indicator.result.length - 1
+      return flowTooltip(ivbTitle, defaultStyles, indicator.visible, ivbTooltip(indicator, index, kLineDataList[index]), true)
+    },
   })
   registerIndicator<RangeEffortPoint>({
     name: RANGE_EFFORT, shortName: rangeEffortTitle, calcParams: [], figures: [], zLevel: -2,

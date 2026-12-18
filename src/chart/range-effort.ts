@@ -5,7 +5,7 @@ import { isRangePeriod, RANGE_PERIODS } from '../market-data/range-bars'
 import type { orderFlowSettings } from './order-flow-preferences'
 
 type EffortSettings = ReturnType<typeof orderFlowSettings<'effort'>>
-type EffortCandle = RangeChartCandle & Required<Pick<RangeChartCandle, 'candleEffort' | 'effortTimeframe' | 'volume'>>
+type EffortCandle = RangeChartCandle & Required<Pick<RangeChartCandle, 'candleEffort' | 'nqTimeframe' | 'volume'>>
 const lookback = 200
 const warmup = 40
 const swingBars = 4
@@ -61,15 +61,15 @@ interface ZoneOrigin {
 }
 
 function hasEffort(candle: RangeChartCandle): candle is EffortCandle {
-  return !!candle.candleEffort && !!candle.effortTimeframe && !!candle.volume && (!candle.range || candle.range.endId !== undefined)
+  return !!candle.candleEffort && !!candle.nqTimeframe && !!candle.volume && (!candle.range || candle.range.endId !== undefined)
 }
 
 function adjacent(previous: EffortCandle, next: EffortCandle): boolean {
-  if (previous.effortTimeframe !== next.effortTimeframe) return false
+  if (previous.nqTimeframe !== next.nqTimeframe) return false
   if (previous.range && next.range) {
     return previous.range.endUs === next.range.startUs && previous.range.endId === next.range.startId
   }
-  return !previous.range && !next.range && nextOpenTime(previous.timestamp, previous.effortTimeframe) === next.timestamp
+  return !previous.range && !next.range && nextOpenTime(previous.timestamp, previous.nqTimeframe) === next.timestamp
 }
 
 function isUnusual(history: EffortSample[], sample: EffortSample,
@@ -158,7 +158,7 @@ function percentile(values: number[], fraction: number): number {
 
 function historicalStrength(candles: readonly RangeChartCandle[], index: number, low: number, high: number):
   Pick<EffortStrength, 'historical' | 'historicalVolume' | 'strongestDelta' | 'priceVisits'> {
-  const timeframe = candles[index].effortTimeframe
+  const timeframe = candles[index].nqTimeframe
   const lowTick = Math.round(low / NQ_TICK_SIZE)
   const highTick = Math.round(high / NQ_TICK_SIZE)
   const width = highTick - lowTick
@@ -170,7 +170,7 @@ function historicalStrength(candles: readonly RangeChartCandle[], index: number,
   for (let j = Math.max(0, index - lookback); j < index; j++) {
     const bar = candles[j]
     const rows = bar.candleEffort?.priceTotals
-    if (!rows?.length || bar.effortTimeframe !== timeframe || bar.databentoClosed === false) continue
+    if (!rows?.length || bar.nqTimeframe !== timeframe || bar.databentoClosed === false) continue
     const bottom = Math.round(bar.low / NQ_TICK_SIZE)
     const top = Math.round(bar.high / NQ_TICK_SIZE)
     const centerLow = Math.max(bottom, Math.floor((bottom + top - width) / 2))
@@ -255,9 +255,9 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
     }
     pending = undefined
     if (!withEffort) continue
-    const { high, low, candleEffort: effort, effortTimeframe, volume } = candle
+    const { high, low, candleEffort: effort, nqTimeframe, volume } = candle
     const span = high - low
-    const minTicks = isRangePeriod(effortTimeframe) ? RANGE_PERIODS[effortTimeframe] * 0.75 : 1
+    const minTicks = isRangePeriod(nqTimeframe) ? RANGE_PERIODS[nqTimeframe] * 0.75 : 1
     if (span < minTicks * NQ_TICK_SIZE || effort.buy.volume + effort.sell.volume === 0) continue
     const delta = effort.buy.volume - effort.sell.volume
     const sample: EffortSample = { candle, span, volume, delta, absoluteDelta: Math.abs(delta),

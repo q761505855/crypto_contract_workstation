@@ -1,4 +1,5 @@
 import type { KLineData } from 'klinecharts'
+import { isNqEffortSymbol } from './candle-effort'
 import type { MarketCandle } from './models'
 import { isRangePeriod, type RangeCandle } from './range-bars'
 import { nextOpenTime } from './intervals'
@@ -7,7 +8,7 @@ export type RangeChartCandle = KLineData & {
   range?: RangeCandle['range']
   rangeLastTime?: number
   candleEffort?: MarketCandle['effort']
-  effortTimeframe?: string
+  nqTimeframe?: string
   databentoClosed?: boolean
   cashPrices?: MarketCandle['cashPrices']
 }
@@ -28,8 +29,12 @@ export function toChartCandle(candle: MarketCandle): RangeChartCandle {
     low: Number(low),
     close: Number(close),
     ...(range && { range: range.range, rangeLastTime: range.closeTime }),
-    ...((source === 'databento-cme' || source === 'nt8') && { databentoClosed: candle.isClosed }),
-    ...(candle.isClosed && candle.effort && { candleEffort: candle.effort, effortTimeframe: candle.timeframe }),
+    ...((source === 'databento-cme' || source === 'nt8') && {
+      databentoClosed: candle.isClosed,
+      // NT8 time bars identify NQ even when the gateway supplies only OHLCV.
+      ...(isNqEffortSymbol(candle.symbol) && { nqTimeframe: candle.timeframe }),
+    }),
+    ...(candle.isClosed && candle.effort && { candleEffort: candle.effort }),
     ...(candle.isClosed && candle.cashPrices !== undefined && { cashPrices: candle.cashPrices }),
     ...(source === 'ctrader'
       ? { volume: tickVolume, volumeKind: 'quotes', ctraderClosed: candle.isClosed }

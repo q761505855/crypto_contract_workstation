@@ -4,6 +4,10 @@ import { newYorkCashWindows } from './market-session-times'
 
 const minute = 60_000
 const periods = new Map([['15s', 15_000], ['1m', minute], ['5m', 5 * minute]])
+export function ivbStep(candle?: RangeChartCandle) {
+  return periods.get(candle?.nqTimeframe ?? '')
+}
+
 export type IvbMinutes = '15' | '30' | '60'
 export type IvbRule = 'confirmed' | 'long1R'
 type Bar = Pick<RangeChartCandle, 'timestamp' | 'open' | 'high' | 'low' | 'close'>
@@ -120,19 +124,18 @@ export function calculateIvb(candles: readonly RangeChartCandle[], duration: Ivb
   for (const { open, close } of newYorkCashWindows(candles[0].timestamp, candles.at(-1)!.timestamp + 1)) {
     while (index < candles.length && candles[index].timestamp < open) index++
     const first = candles[index]
-    const step = periods.get(first?.effortTimeframe ?? '')
+    const step = ivbStep(first)
     if (!step || first.timestamp !== open) continue
     const update = ivbSession(open, close, step, duration, rule)
     let point: IvbPoint | undefined
     let expected = open
     for (; index < candles.length && candles[index].timestamp < close; index++) {
       const bar = candles[index]
-      if (bar.timestamp !== expected) break
-      if (bar.databentoClosed === false) {
+      if (bar.timestamp !== expected || bar.nqTimeframe !== first.nqTimeframe) break
+      if (!bar.databentoClosed) {
         if (point) points[index] = point
         break
       }
-      if (!bar.candleEffort || bar.effortTimeframe !== first.effortTimeframe) break
       point = update(bar)
       if (point) points[index] = point
       expected += step
