@@ -61,7 +61,31 @@ interface ZoneOrigin {
 }
 
 function hasEffort(candle: RangeChartCandle): candle is EffortCandle {
-  return !!candle.candleEffort && !!candle.nqTimeframe && !!candle.volume && (!candle.range || candle.range.endId !== undefined)
+  return candle.databentoClosed !== false && !!candle.candleEffort && !!candle.nqTimeframe && !!candle.volume &&
+    (!candle.range || candle.range.endId !== undefined)
+}
+
+function validSample({ high, low, candleEffort, nqTimeframe }: EffortCandle) {
+  const minTicks = isRangePeriod(nqTimeframe) ? RANGE_PERIODS[nqTimeframe] * 0.75 : 1
+  return high - low >= minTicks * NQ_TICK_SIZE && candleEffort.buy.volume + candleEffort.sell.volume > 0
+}
+
+export function effortHint(candles: readonly RangeChartCandle[], index: number, readBar?: (bar: RangeChartCandle) => RangeChartCandle) {
+  const current = candles[index]
+  if (!current) return
+  if (!current.nqTimeframe) return '仅支持 NQ / MNQ'
+  if (current.databentoClosed === false) index--
+  let count = 0
+  for (let i = index; i >= 0; i--) {
+    const bar = readBar?.(candles[i]) ?? candles[i]
+    if (!hasEffort(bar)) {
+      if (i === index) return readBar ? '逐笔不完整，请检查「下载成交数据」' : '缺少完整逐笔成交'
+      continue
+    }
+    if (i === index && !bar.candleEffort.buy.volume && !bar.candleEffort.sell.volume) return '缺少可靠的买卖方向'
+    if (validSample(bar) && ++count >= warmup) return
+  }
+  return `有效历史柱 ${count} / ${warmup}`
 }
 
 function adjacent(previous: EffortCandle, next: EffortCandle): boolean {
@@ -254,11 +278,9 @@ export function calculateRangeEffort(candles: readonly RangeChartCandle[], setti
       }
     }
     pending = undefined
-    if (!withEffort) continue
-    const { high, low, candleEffort: effort, nqTimeframe, volume } = candle
+    if (!withEffort || !validSample(candle)) continue
+    const { high, low, candleEffort: effort, volume } = candle
     const span = high - low
-    const minTicks = isRangePeriod(nqTimeframe) ? RANGE_PERIODS[nqTimeframe] * 0.75 : 1
-    if (span < minTicks * NQ_TICK_SIZE || effort.buy.volume + effort.sell.volume === 0) continue
     const delta = effort.buy.volume - effort.sell.volume
     const sample: EffortSample = { candle, span, volume, delta, absoluteDelta: Math.abs(delta),
       highBuying: Math.max(0, effort.highDelta), lowSelling: Math.max(0, -effort.lowDelta), abnormalDelta: false }

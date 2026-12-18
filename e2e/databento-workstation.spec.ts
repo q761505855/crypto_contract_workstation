@@ -233,9 +233,9 @@ test('NQ Range effort draws premarket green and red zones even with cash candles
   await expect.poll(async () => (await chart()).timestamps.length).toBe(baselineBars + 5)
 
   const menu = page.locator('.klinecharts-pro-indicator-modal-list')
-  const toggle = menu.getByRole('button', { name: 'NQ 成交力度区', exact: true })
-  const gear = menu.getByRole('button', { name: 'NQ 成交力度区设置', exact: true })
-  const settings = page.getByRole('dialog', { name: 'NQ 成交力度区设置' })
+  const toggle = menu.getByRole('button', { name: 'NQ / MNQ 成交力度区', exact: true })
+  const gear = menu.getByRole('button', { name: 'NQ / MNQ 成交力度区设置', exact: true })
+  const settings = page.getByRole('dialog', { name: 'NQ / MNQ 成交力度区设置' })
   await host.getByText('指标', { exact: true }).click()
   await expect(menu.getByText('多级别行情背景', { exact: true })).toHaveCount(0)
   await toggle.click()
@@ -326,9 +326,9 @@ test('NQ IVB activates only the first breakout, updates the range and restores s
     coreChart.scrollToRealTime(0)
   })
   const menu = page.locator('.klinecharts-pro-indicator-modal-list')
-  const toggle = menu.getByRole('button', { name: 'NQ 开盘突破（IVB）', exact: true })
-  const gear = menu.getByRole('button', { name: 'NQ 开盘突破（IVB）设置', exact: true })
-  const settings = page.getByRole('dialog', { name: 'NQ 开盘突破（IVB）设置' })
+  const toggle = menu.getByRole('button', { name: 'NQ / MNQ 开盘突破（IVB）', exact: true })
+  const gear = menu.getByRole('button', { name: 'NQ / MNQ 开盘突破（IVB）设置', exact: true })
+  const settings = page.getByRole('dialog', { name: 'NQ / MNQ 开盘突破（IVB）设置' })
   await host.getByText('指标', { exact: true }).click()
   await toggle.click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
@@ -358,6 +358,14 @@ test('NQ IVB activates only the first breakout, updates the range and restores s
   await expect.poll(() => signalAt(81)).toBeNull()
   await expect.poll(() => signalAt(82)).toMatchObject({ direction: 1, price: 26022, targets: [26044] })
   await expect(page.locator('html')).toHaveAttribute('data-ivb-exit', '到时退出 · 26012')
+  for (const period of ['40 Range', '80 Range', '1d', '1w', '1M']) {
+    await page.getByRole('button', { name: '图表周期', exact: true }).click()
+    await page.getByRole('button', { name: '选择周期 ' + period, exact: true }).click()
+    await expect.poll(async () => (await chart()).period).toBe(period.replace(' Range', 'r'))
+    await expect.poll(async () => signalAt((await chart()).timestamps.length - 1)).toMatchObject({
+      direction: 1, price: 26022, targets: [26044], time: open + 83 * 60000,
+    })
+  }
   await page.reload()
   await host.getByText('指标', { exact: true }).click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -410,7 +418,7 @@ test('NQ time candles show effort zones and both Range periods show elapsed mark
   await expect.poll(async () => (await chart()).timestamps.length).toBe(minutes * 4)
   const menu = page.locator('.klinecharts-pro-indicator-modal-list')
   await host.getByText('指标', { exact: true }).click()
-  await menu.getByRole('button', { name: 'NQ 成交力度区', exact: true }).click()
+  await menu.getByRole('button', { name: 'NQ / MNQ 成交力度区', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   const effortZone = (index: number) => page.evaluate(time => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -1082,7 +1090,7 @@ test('loads the supplied CME sample in Chromium', async ({ page }) => {
   const before = await chart()
   expect(before.period).toBe('15m')
   await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
-  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ 成交力度区', exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ / MNQ 成交力度区', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   await expect.poll(() => page.evaluate(async time => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter

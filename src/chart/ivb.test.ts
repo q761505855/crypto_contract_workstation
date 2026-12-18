@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Datafeed } from '@klinecharts/pro'
 import { toChartCandle, type RangeChartCandle } from '../market-data/chart-candle'
+import { alignOpenTime, WORKSTATION_TIMEFRAMES } from '../market-data/intervals'
 import { historyWindow, parseHistory } from '../market-data/nt8/history'
 import { calculateIvb } from './ivb'
 import { ivbTooltip } from './ivb-display'
+import { IvbHistory } from './ivb-history'
 
 const open = Date.parse('2026-03-09T13:30:00Z')
 const minute = 60_000
@@ -27,19 +30,23 @@ describe('IVB first cash breakout', () => {
     const chart = candles.map(toChartCandle)
     expect(chart[0].candleEffort).toBeUndefined()
     expect(calculateIvb(chart)[19]).toMatchObject({ high: 110, low: 100, breakout: { direction: 1, price: 111 } })
-    for (const other of ['MNQ 03-27', 'ES 03-27']) {
+    for (const other of ['MNQ 03-27', 'MNQ.FUT', 'MNQH7']) {
+      expect(calculateIvb(candles.map(c => toChartCandle({ ...c, symbol: other })))).toEqual(calculateIvb(chart))
+    }
+    for (const other of ['MES 03-27', 'ES 03-27', 'MNQH7-MNQM7']) {
       expect(calculateIvb(candles.map(c => toChartCandle({ ...c, symbol: other }))).at(-1)).toEqual({})
     }
   })
 
-  it('distinguishes premarket crosshairs, forming ranges, missing history and unsupported periods', () => {
+  it('distinguishes premarket crosshairs, forming ranges, missing history and unsupported symbols', () => {
     const indicator = { result: [{}] } as Parameters<typeof ivbTooltip>[0]
     const status = (bar: RangeChartCandle) => ivbTooltip(indicator, 0, bar)[0].value
     const data = bars()
     expect(status({ ...data[0], timestamp: open - minute })).toBe('纽约现金时段外')
     expect(status({ ...data[14], databentoClosed: false })).toBe('开盘区间形成中')
     expect(status(data[19])).toContain('09:30')
-    expect(status({ ...data[19], nqTimeframe: '15m' })).toContain('仅支持')
+    expect(status({ ...data[19], nqTimeframe: '15m' })).toContain('09:30')
+    expect(status({ ...data[19], nqTimeframe: undefined })).toContain('仅支持')
   })
 
   it('fixes both sides at the opening close, then activates without Delta and ignores all earlier wicks', () => {
@@ -137,6 +144,90 @@ describe('IVB first cash breakout', () => {
     expect(ivbTooltip(indicator, 209)).toContainEqual({ title: 'T1 ', value: '116.75 收盘未达' })
     data[209].databentoClosed = false
     expect(calculateIvb(data)[209].sessionEnded).toBeUndefined()
+  })
+})
+
+describe('IVB across chart periods', () => {
+  function setup(timeframe: string, rows = bars()) {
+    const context = { symbol: { ticker: 'MNQ 03-27' }, timeframe, until: open + 20 * minute, sessionId: 'test' }
+    const read = vi.fn(async (_symbol, _period, from: number, to: number) =>
+      rows.filter(b => b.timestamp >= from && b.timestamp <= to))
+    const history = new IvbHistory({ getHistoryKLineData: read } as unknown as Datafeed, () => context)
+    return { context, read, history }
+  }
+  const visible = { from: 0, to: 20 }
+
+  it.each(['40r', '80r'])('uses the last closed minute at each %s boundary and respects replay rewind', async timeframe => {
+    const { context, read, history } = setup(timeframe)
+    const data = [15 * minute - 1, 20 * minute - 1, 20 * minute, 21 * minute].map((end, i) => ({
+      ...bars()[0], timestamp: open + end - 1, nqTimeframe: timeframe,
+      range: { startId: i, startUs: (open + end - 1) * 1000, endUs: (open + end) * 1000 },
+    }))
+    expect(await history.load(data, visible, '15', 'confirmed')).toBe(true)
+    expect(read).toHaveBeenCalledWith(context.symbol, expect.objectContaining({ text: '1m' }), open,
+      context.until - 1, false, expect.any(AbortSignal))
+    const current = () => history.calculate(data, '15', 'confirmed')
+    const reference = calculateIvb(bars())
+    expect(current()).toEqual([{}, reference[18], reference[19], reference[19]])
+    expect(await history.load(data, visible, '15', 'confirmed')).toBe(false)
+    context.until += minute
+    expect(current().at(-1)).toEqual(reference[19])
+    await history.load(data, visible, '15', 'confirmed')
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1].slice(2, 4)).toEqual([open + 20 * minute, context.until - 1])
+    expect(current().at(-1)).toEqual(reference[20])
+    context.until -= 2 * minute
+    expect(current().at(-1)).toEqual(reference[18])
+    context.symbol = { ticker: 'NQ 03-27' }
+    expect(current().at(-1)).toEqual({})
+  })
+
+  it.each(WORKSTATION_TIMEFRAMES)('matches the confirmed one-minute result on %s', async timeframe => {
+    const { context, history } = setup(timeframe)
+    const bar = { ...bars()[0], timestamp: alignOpenTime(context.until - 1, timeframe, 'floor'), nqTimeframe: timeframe }
+    // Even a native period can open with only a late slice of the cash session.
+    expect(await history.load([bar], visible, '15', 'confirmed')).toBe(true)
+    expect(history.calculate([bar], '15', 'confirmed')[0]).toEqual(calculateIvb(bars())[19])
+  })
+
+  it('keeps complete native sessions local and never fills a missing minute with a later price', async () => {
+    const incomplete = bars()
+    incomplete.splice(6, 1)
+    const { context, history, read } = setup('1m', incomplete)
+    expect(await history.load(bars(), visible, '15', 'confirmed')).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    context.timeframe = '1h'
+    const data = [{ ...bars()[0], nqTimeframe: '1h' }]
+    await history.load(data, visible, '15', 'confirmed')
+    expect(history.calculate(data, '15', 'confirmed')).toEqual([{}])
+    expect(await history.load(data, visible, '15', 'confirmed')).toBe(false)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['1w', '1M'])('chooses the last complete session in %s and refreshes when the rule changes', async timeframe => {
+    const tomorrow = open + 86400000
+    const first = bars(open, 1, 390)
+    const { context, history } = setup(timeframe, [...first, ...bars(tomorrow, -1, 10)])
+    context.until = tomorrow + 65 * minute
+    const data = [{ ...first[0], timestamp: alignOpenTime(open, timeframe, 'floor'), nqTimeframe: timeframe }]
+    for (const [minutes, rule] of [['60', 'confirmed'], ['30', 'long1R']] as const) {
+      expect(await history.load(data, visible, minutes, rule)).toBe(true)
+      expect(await history.load(data, visible, minutes, rule)).toBe(true)
+      expect(await history.load(data, visible, minutes, rule)).toBe(false)
+      const result = history.calculate(data, minutes, rule)
+      expect(result[0]).toEqual(calculateIvb(first, minutes, rule).at(-1))
+      const indicator = { result, extendData: { minutes, rule } } as Parameters<typeof ivbTooltip>[0]
+      expect(ivbTooltip(indicator, 0, data[0])[0].title).toContain('2026-03-09')
+    }
+  })
+
+  it('ignores an obsolete response after leaving the chart', async () => {
+    const { history } = setup('30m')
+    const data = [{ ...bars()[0], nqTimeframe: '30m' }]
+    const pending = history.load(data, visible, '15', 'confirmed')
+    history.reset()
+    expect(await pending).toBe(false)
+    expect(history.calculate(data, '15', 'confirmed')).toEqual([{}])
   })
 })
 

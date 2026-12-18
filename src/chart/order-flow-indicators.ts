@@ -4,7 +4,8 @@ import type { CvdCandle, FootprintRow, VwapPoint } from './order-flow-metrics'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, orderFlowSettings, ivbTitle, rangeEffortTitle, vwapBands, type FootprintType } from './order-flow-preferences'
 import { calculateIvb, type IvbPoint } from './ivb'
 import { drawIvb, ivbSettings, ivbTooltip } from './ivb-display'
-import { calculateRangeEffort, type EffortZone } from './range-effort'
+import { calculateRangeEffort, effortHint, type EffortZone } from './range-effort'
+import type { RangeChartCandle } from '../market-data/chart-candle'
 
 export const footprintTitle = '足迹图（Footprint）'
 const volumeDeltaTitle = '成交量 Delta'
@@ -23,8 +24,9 @@ function* visibleEffortZones(result: readonly RangeEffortPoint[], { from, to }: 
   }
 }
 
-function effortSettings(indicator: Indicator<RangeEffortPoint>) {
-  return (indicator.extendData as typeof defaultEffort | undefined) ?? defaultEffort
+type EffortDisplay = typeof defaultEffort & { readBar?: (bar: RangeChartCandle) => RangeChartCandle }
+function effortSettings(indicator: Indicator<RangeEffortPoint>): EffortDisplay {
+  return (indicator.extendData as EffortDisplay | undefined) ?? defaultEffort
 }
 
 function effortCashPriceRange(indicator: Indicator<RangeEffortPoint>, visibleRange: VisibleRange) {
@@ -598,8 +600,8 @@ export function registerOrderFlowIndicators(): void {
   registerIndicator<Partial<IvbPoint>>({
     name: IVB, shortName: ivbTitle, calcParams: [], figures: [], zLevel: -1, useSourceData: true,
     calc: (candles, indicator) => {
-      const { minutes, rule } = ivbSettings(indicator)
-      return calculateIvb(candles, minutes, rule)
+      const { minutes, rule, history } = ivbSettings(indicator)
+      return history ? history.calculate(candles, minutes, rule) : calculateIvb(candles, minutes, rule)
     },
     draw: drawIvb,
     createTooltipDataSource: ({ indicator, defaultStyles, crosshair, kLineDataList }) => {
@@ -611,11 +613,15 @@ export function registerOrderFlowIndicators(): void {
     name: RANGE_EFFORT, shortName: rangeEffortTitle, calcParams: [], figures: [], zLevel: -2,
     useSourceData: true,
     getCashPriceRange: effortCashPriceRange,
-    calc: (candles, indicator) => calculateRangeEffort(candles, effortSettings(indicator)),
+    calc: (candles, indicator) => {
+      const settings = effortSettings(indicator)
+      return calculateRangeEffort(settings.readBar ? candles.map(settings.readBar) : candles, settings)
+    },
     draw: drawRangeEffort,
     drawForeground: drawEffortStrength,
-    createTooltipDataSource: ({ indicator, defaultStyles, crosshair }) => {
-      const strength = (indicator.result[crosshair.dataIndex ?? -1] as RangeEffortPoint | undefined)?.zone?.strength
+    createTooltipDataSource: ({ indicator, defaultStyles, crosshair, kLineDataList }) => {
+      const index = crosshair.dataIndex ?? kLineDataList.length - 1
+      const strength = (indicator.result[index] as RangeEffortPoint | undefined)?.zone?.strength
       const values: IndicatorTooltipData['values'] = strength ? [
         { title: '强度 ', value: String(strength.score) },
         { title: '触发柱 ', value: String(strength.formation) },
@@ -623,6 +629,10 @@ export function registerOrderFlowIndicators(): void {
         { title: '历史同区成交 ', value: `${formatFlowAmount(strength.historicalVolume)} 张` },
         { title: '单柱最大绝对 Delta ', value: `${strength.strongestDelta > 0 ? '+' : ''}${formatFlowAmount(strength.strongestDelta)}` },
       ] : []
+      if (!strength && indicator.visible) {
+        const hint = effortHint(kLineDataList, index, effortSettings(indicator).readBar)
+        if (hint) values.push({ title: '', value: hint })
+      }
       return flowTooltip(rangeEffortTitle, defaultStyles, indicator.visible, values, true)
     },
   })

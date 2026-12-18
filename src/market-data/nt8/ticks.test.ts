@@ -4,6 +4,7 @@ import { decodeTicks, initialTickDay, Nt8TickBook } from './ticks'
 import { Nt8Stream, type Batch } from './stream'
 import { Nt8ReplayMarket } from './replay'
 import { Nt8LiveRange } from './live-range'
+import { nt8TimeEffort } from './time-effort'
 
 const symbol = 'NQ 03-27'
 const start = Date.UTC(2026, 0, 5)
@@ -80,7 +81,35 @@ describe('NT8 historical ticks', () => {
     expect(book.covers(start * 1000, now * 1000 + 2, stream)).toBe(true)
   })
 
-  it('restores missing days and shares prints across time, Range, tick replay and a live handoff', async () => {
+  it('matches closed time bars across the tick cutoff, counting unknown volume and rejecting incomplete bars', async () => {
+    const cutoff = start + 30000
+    vi.spyOn(Date, 'now').mockReturnValue(cutoff)
+    const rows = [[start * 1000, 101, 4, 100, 101], [cutoff * 1000 - 1, 100, 3, 100, 100]]
+    vi.stubGlobal('fetch', async () => new Response(packet(start, cutoff, rows), {
+      headers: { 'X-NT8-Symbol': encodeURIComponent(symbol) },
+    }))
+    const book = new Nt8TickBook('localhost', symbol, false, 0.25, vi.fn())
+    await book.download('2026-01-05', '2026-01-05')
+    const stream = new Nt8Stream(symbol)
+    const events: Batch['events'] = [-1, 0, 30_000_000].map((offset, i) => ({
+      type: 'trade', price: 100, size: 2, timeUs: cutoff * 1000 + offset, capturedUs: cutoff * 1000,
+      bid: 100, ask: 101, seq: i + 1, side: 'sell', sideSource: 'quote',
+    }))
+    stream.accept({ v: 1, type: 'status', mode: 'nt8', symbol, streamId: 'a', subscribed: true, upstream: 'connected', gap: false, events })
+    const bar = { timestamp: start, open: 101, high: 101, low: 100, close: 100, volume: 9, nqTimeframe: '1m', databentoClosed: true }
+    const controller = new AbortController()
+    const load = (volume: number) => nt8TimeEffort([{ ...bar, volume }, { ...bar, timestamp: start + 60000, volume: 2 }],
+      '1m', book, stream, controller.signal)
+    const [first, next] = await load(9)
+    expect(first.candleEffort).toMatchObject({ buy: { volume: 4, poc: 101 }, sell: { volume: 2, poc: 100 },
+      priceTotals: new Float64Array([400, 5, -2, 404, 9, 2]) })
+    expect(next.candleEffort?.sell.volume).toBe(2)
+    expect((await load(10))[0].candleEffort).toBeUndefined()
+    controller.abort()
+    await expect(load(9)).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it.each([symbol, 'MNQ 03-27'])('restores %s days and shares prints across time, Range, tick replay and a live handoff', async symbol => {
     const t = start * 1000
     const rows = [[t, 100, 1, 99, 100], [t, 101, 4, 100, 102], [t, 111, 3, 111, 112], [t + 12000000, 110, 2, 109, 110]]
     const fetch = vi.fn(async (url: string) => {
@@ -100,7 +129,8 @@ describe('NT8 historical ticks', () => {
     await expect(market.prepareReplay(symbol, start - day, signal)).rejects.toThrow('下载成交数据')
     await market.prepareReplay(symbol, start, signal)
     expect(await market.loadCandles('trade', symbol, '15s', start, start)).toMatchObject([
-      { source: 'nt8', high: '111', low: '100', close: '110', volume: '10', tradeCount: 4, isClosed: true },
+      { source: 'nt8', high: '111', low: '100', close: '110', volume: '10', tradeCount: 4, isClosed: true,
+        effort: { buy: { volume: 3 }, sell: { volume: 3 } } },
     ])
     expect((await market.loadTicks(symbol, start, start)).map(tick => tick.price)).toEqual(['100', '101', '111'])
     expect((await book.readHour(t, t + 1)).map(row => row.id)).toEqual(['0', '2'])
@@ -108,7 +138,8 @@ describe('NT8 historical ticks', () => {
     const partial = await market.loadRangeCandles(symbol, '40r', { ...query, cursor: { until: start + 1, tickIndex: 1 } })
     expect(partial.candles).toMatchObject([{ close: '101', volume: '5', isClosed: false, range: { endId: 2 } }])
     const full = await market.loadRangeCandles(symbol, '40r', query)
-    expect(full.candles).toMatchObject([{ volume: '5', isClosed: true }, { volume: '5', range: { startId: 2 } }])
+    expect(full.candles).toMatchObject([{ volume: '5', isClosed: true, effort: { buy: { volume: 1 } } },
+      { volume: '5', range: { startId: 2 } }])
     const range = new Nt8LiveRange(book, '40r')
     await range.seed(full.candles.at(-1))
     const stream = new Nt8Stream(symbol)

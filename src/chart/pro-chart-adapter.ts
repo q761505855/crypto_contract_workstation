@@ -65,6 +65,7 @@ import { formatDisplayTime } from '../format-display-time'
 import { CANDLE_VOLUME_PROFILE, CVD, FOOTPRINT, IVB, RANGE_EFFORT, VISIBLE_VOLUME_PROFILE, VOLUME_DELTA, VWAP, type OrderFlowGroup, type OrderFlowPreferences } from './order-flow-preferences'
 import { BIG_TRADES } from './order-flow'
 import { CashCandleHistory } from './cash-candle-history'
+import { IvbHistory } from './ivb-history'
 import { candleIntersectsCash, isCashChart } from './new-york-cash'
 
 type OrderFlowChartOptions = ChartProOptions & {
@@ -238,6 +239,7 @@ export class ProChartAdapter implements ChartAdapterPort {
   private simulationOverlaySession?: string
   private candleReadout?: CandleReadout
   private cashHistory?: CashCandleHistory
+  private ivbHistory?: IvbHistory
   private drawings?: DrawingOverlays
   private orderFlow?: OrderFlowChart
   private source?: CombinedBybitSource
@@ -325,8 +327,13 @@ export class ProChartAdapter implements ChartAdapterPort {
       }
       this.source = new CombinedBybitSource(orderFlowCloud, (reset, affected) => this.orderFlow?.refresh(reset, affected),
         undefined, undefined, undefined, localTradeMarket, nt8)
+      this.ivbHistory = new IvbHistory(feed, () => {
+        const replay = feed.getReplayContext?.()
+        return { symbol: this.getSymbol(), timeframe: this.getPeriod().text, sessionId: replay?.sessionId,
+          until: replay ? replayConfirmedUntil(replay) : Date.now() }
+      }, nt8)
       this.orderFlow = new OrderFlowChart(this.coreChart, this.source, () => this.getPeriod().text, () => this.hasCurrentCandles(),
-        options.symbol.exchange === 'OKX' || !!nt8, () => getOrderFlowLotSize?.(this.getSymbol().ticker))
+        options.symbol.exchange === 'OKX' || !!nt8, () => getOrderFlowLotSize?.(this.getSymbol().ticker), this.ivbHistory)
       this.source.select(options.symbol, feed.getReplayContext?.() ?? null)
       this.stopCursor = feed.subscribeReplayCursor?.(context => this.source?.select(this.getSymbol(), context))
     }
@@ -652,6 +659,7 @@ export class ProChartAdapter implements ChartAdapterPort {
     this.historyAbort.abort()
     this.historyAbort = new AbortController()
     this.cashHistory?.reset()
+    this.ivbHistory?.reset()
   }
 
   private selectionKey(symbol: SymbolInfo, period: Period): string {
@@ -727,7 +735,7 @@ export class ProChartAdapter implements ChartAdapterPort {
       signal?.throwIfAborted()
       if (!earlier.length) return candles
       const effort = this.coreChart?.getIndicatorByPaneId('candle_pane', RANGE_EFFORT) as Indicator | null | undefined
-      return effort?.visible && candles.some((candle: RangeChartCandle) => candle.candleEffort) ? [...earlier, ...candles] : earlier
+      return effort?.visible && candles.some((candle: RangeChartCandle) => candle.nqTimeframe) ? [...earlier, ...candles] : earlier
     } catch {
       signal?.throwIfAborted()
       return candles

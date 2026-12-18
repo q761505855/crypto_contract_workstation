@@ -4,6 +4,8 @@ import type { BybitTrade } from '../market-data/bybit/trades'
 import { BYBIT_DAY_MS } from '../market-data/bybit/trades'
 import { DATABENTO_CHART_PRICE_PRECISION, DATABENTO_PRICE_PRECISION } from '../market-data/models'
 import { chartCandleBounds, type RangeChartCandle } from '../market-data/chart-candle'
+import { nt8TimeEffort } from '../market-data/nt8/time-effort'
+import type { IvbHistory } from './ivb-history'
 import { isRangePeriod } from '../market-data/range-bars'
 import type { CombinedBybitSource, TradeRange } from '../market-data/bybit/combined-source'
 import { BIG_TRADES, CANDLE_PROFILE_LINE_HEIGHT, DEFAULT_BIG_TRADE_NOTIONAL, VolumeProfileLevels, bigTradeMode, bigTradeThresholdUnits,
@@ -79,6 +81,8 @@ export class OrderFlowChart {
   private flowSource?: string
   private updating?: TradeRange
   private flowOperation?: AbortController
+  private effortOperation?: AbortController
+  private effortBars = new WeakMap<RangeChartCandle, RangeChartCandle>()
   private flowPaint?: number
   private flowPending = false
   private readonly flowInvalidations: TradeRange[] = []
@@ -115,7 +119,7 @@ export class OrderFlowChart {
 
   constructor(private readonly chart: Chart, private readonly feed: CombinedBybitSource, private readonly timeframe: () => string,
     private readonly hasCurrentCandles: () => boolean = () => true, private readonly nativePriceVolume = false,
-    private readonly getLotSize: () => number | undefined = () => undefined) {
+    private readonly getLotSize: () => number | undefined = () => undefined, private readonly ivbHistory?: IvbHistory) {
     this.createIndicator = chart.createIndicator
     this.overrideIndicator = chart.overrideIndicator
     this.removeIndicator = chart.removeIndicator
@@ -136,6 +140,7 @@ export class OrderFlowChart {
       const bubble = (!pane || pane === CANDLE_PANE) && (!name || name === BIG_TRADES) ? this.bubbleIndicator() : undefined
       this.removeIndicator.apply(chart, args)
       if (bubble && !this.bubbleIndicator()) this.settings = this.withBubblePreferences(bubble)
+      if ((!name || name === IVB) && !this.mainIndicator(IVB)) this.ivbHistory?.reset()
       this.schedule()
     }
     this.cashOnly = isCashChart(chart)
@@ -219,15 +224,64 @@ export class OrderFlowChart {
   }
 
   private applyCandlePreferences(): void {
-    for (const [name, group] of [[RANGE_EFFORT, 'effort'], [IVB, 'ivb']] as const) {
-      if (this.mainIndicator(name)) {
-        const extendData = { ...orderFlowSettings(group, this.settings), ...(name === IVB && { axisInset: this.profileAxisInset }) }
-        this.overrideIndicator.call(this.chart, { name, extendData }, CANDLE_PANE)
-      }
+    this.applyIvb()
+    this.applyEffort()
+  }
+
+  private applyIvb(): void {
+    if (this.mainIndicator(IVB)) {
+      const extendData = { ...orderFlowSettings('ivb', this.settings), axisInset: this.profileAxisInset, history: this.ivbHistory }
+      this.overrideIndicator.call(this.chart, { name: IVB, extendData }, CANDLE_PANE)
+    }
+  }
+
+  private async updateIvb(): Promise<void> {
+    if (!this.ivbHistory || !this.mainIndicator(IVB)?.visible) return
+    const { minutes, rule } = orderFlowSettings('ivb', this.settings)
+    if (await this.ivbHistory.load(this.chart.getDataList(), this.chart.getVisibleRange(), minutes, rule)) {
+      this.applyIvb()
+      this.schedule()
+    }
+  }
+
+  private applyEffort(): void {
+    if (!this.mainIndicator(RANGE_EFFORT)) return
+    const extendData = { ...orderFlowSettings('effort', this.settings),
+      ...(this.feed.nt8 && { readBar: (bar: RangeChartCandle) => this.effortBars.get(bar) ?? bar }) }
+    this.overrideIndicator.call(this.chart, { name: RANGE_EFFORT, extendData }, CANDLE_PANE)
+  }
+
+  private async updateNt8Effort(): Promise<void> {
+    const { nt8, mapping, replaying } = this.feed
+    if (!nt8 || !mapping || replaying || this.effortOperation || !this.mainIndicator(RANGE_EFFORT)?.visible) return
+    const timeframe = this.timeframe()
+    if (isRangePeriod(timeframe)) return
+    const pending = this.chart.getDataList().filter((bar: RangeChartCandle) =>
+      bar.nqTimeframe === timeframe && bar.databentoClosed && !bar.candleEffort && !this.effortBars.has(bar))
+    if (!pending.length) return
+    const operation = this.effortOperation = new AbortController()
+    try {
+      const bars = await nt8TimeEffort(pending, timeframe, this.feed.nt8Ticks, nt8.stream(mapping.symbol), operation.signal)
+      if (operation.signal.aborted || !this.hasCurrentCandles() || this.timeframe() !== timeframe) return
+      pending.forEach((bar, index) => this.effortBars.set(bar, bars[index]))
+      this.applyEffort()
+      this.schedule() // Include candles that closed during the history scan.
+    } catch (error) {
+      if (!operation.signal.aborted) console.warn('NT8 成交力度区读取失败', error)
+    } finally {
+      if (this.effortOperation === operation) this.effortOperation = undefined
     }
   }
 
   refresh(reset = false, affected?: TradeRange): void {
+    if (reset && (!affected || affected.replaceArchive)) this.ivbHistory?.reset()
+    // Corrected candles arrive as new objects. Keep already reconciled bars
+    // when the live ring buffer evicts trades, but rescan on a new tick download.
+    if (reset && this.feed.nt8 && (!affected || affected.replaceArchive)) {
+      this.effortOperation?.abort()
+      this.effortOperation = undefined
+      this.effortBars = new WeakMap()
+    }
     if (affected?.historyPage) {
       if (this.flowSource === this.feed.archiveCacheKey) {
         this.flow?.acceptHistory(affected, this.feed)
@@ -309,6 +363,8 @@ export class OrderFlowChart {
   }
 
   dispose(): void {
+    this.ivbHistory?.reset()
+    this.effortOperation?.abort()
     this.chart.unsubscribeAction(dataReady, this.resize)
     this.chart.unsubscribeAction(visibleRangeChange, this.resize)
     this.chart.createIndicator = this.createIndicator
@@ -365,6 +421,8 @@ export class OrderFlowChart {
     this.timer = window.setTimeout(() => {
       this.timer = undefined
       if (!this.hasCurrentCandles()) return
+      void this.updateNt8Effort()
+      void this.updateIvb()
       for (const [id, request] of this.profiles) void this.updateProfile(id, request)
       void this.updateFlow()
     }, 150)

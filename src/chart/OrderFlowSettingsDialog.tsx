@@ -213,12 +213,12 @@ export function OrderFlowSettingsDialog({ group, preferences, cme = false, nt8 =
         : group === 'visibleProfile' ? '当前可见 K 线高低价差' : '框选区间成交高低价差'}的 {VOLUME_PROFILE_ROW_SIZE_PERCENT}%。三种成交分布共用价值区比例。</p>}
       {group === 'footprint' && <p className="order-flow-hint">放大图表可查看价位数值。缺少历史逐笔时，可从图表工具栏下载。</p>}
       {group === 'vwap' && <p className="order-flow-hint">按逐笔成交量加权，每个 UTC 自然日重新累计。各组上下轨的距离和配色可单独调整。</p>}
-      {group === 'ivb' && <p className="order-flow-hint">NQ 美盘 15 秒、1 分钟或 5 分钟图，纽约 09:30 起算。
+      {group === 'ivb' && <p className="order-flow-hint">NQ / MNQ 支持所有时间周期和 40／80 Range，纽约 09:30 起算。Range 等周期自动使用已收的 1 分钟线。
         {values.rule === 'long1R'
           ? '报告使用 30 分钟区间。区间结束后首次触及上沿记为入场，下沿止损，目标为上沿加一个区间宽度。纽约 15:00 或提前收市时结束。按已收柱标记，同柱顺序不明时不判输赢。仅供复盘，不下单。'
           : '首次 5 分钟收盘突破只激活该侧 T1–T3，从下一根柱开始统计到现金收盘。回中线不失效，反向突破不换边。'}
       </p>}
-      {group === 'effort' && <p className="order-flow-hint">适用于 Databento-CME 的 NQ 所有图表周期，覆盖全部已加载时段。至少需要 40 根有效历史柱，默认等下一根收柱确认后画在触发柱。</p>}
+      {group === 'effort' && <p className="order-flow-hint">支持 NT8 和 Databento-CME 的 NQ / MNQ 时间图和 Range 图。至少需要 40 根有逐笔买卖方向的有效历史柱，默认等下一根收柱确认后画在触发柱。{nt8 && '可通过「下载成交数据」补齐历史逐笔。'}</p>}
       {groupSections.map((section, index) => {
         const open = expanded[section.title]
         const bodyId = `${formId}-${index}`

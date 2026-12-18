@@ -519,10 +519,61 @@ test('NT8 manages positions, OCO exits, chart actions, fills and stale close req
   expect(requests).toHaveLength(4)
 })
 
-test('NT8 NQ IVB draws from minute history and confirms the live breakout only on rollover', async ({ page }) => {
+for (const history of [true, false]) {
+test(`NT8 IVB follows MNQ across both Range charts with ${history ? 'minute history' : 'ticks only'}`, async ({ page }) => {
+  await connectFixture(page)
+  await installViewportProbe(page)
+  const symbol = 'MNQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const host = 'http://127.0.0.1:18765'
+  const open = Date.parse('2026-12-18T14:30:00Z')
+  const minute = 60000
+  await page.clock.setFixedTime(open + 25.5 * minute)
+  const rows = Array.from({ length: 300 }, (_, i) =>
+    [open + (i - 274) * minute, 26010, i >= 293 ? 26035 : 26030, 26000, i >= 293 ? 26031 : 26010, 4])
+  await page.route(host + '/symbols', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', history, ticks: true,
+      symbols: [{ symbol, tickSize: 0.25, description: 'MNQ', currency: 'USD', kind: 'Future', cme: true }] } }))
+  await page.route(host + '/history?*', route => {
+    const query = new URL(route.request().url()).searchParams
+    return route.fulfill({ headers, json: { v: 1, mode: 'nt8', symbol, seconds: 60, streamId: 'a', through: 0,
+      rows: rows.filter(([t]) => t >= Number(query.get('from')) && t <= Number(query.get('to'))) } })
+  })
+  await page.route(host + '/ticks?*', route => {
+    const query = new URL(route.request().url()).searchParams
+    const from = Number(query.get('from')), until = Number(query.get('until'))
+    const ticks = rows.flatMap(([t, o, h, l, c]) => [o, h, l, c].map((p, i) =>
+      [(t + i * 15000) * 1000, p, 1, p - 0.25, p])).filter(([t]) => t >= from * 1000 && t < until * 1000)
+    const packet = new Float64Array([81001, from, until, ticks.length, ...ticks.flat()])
+    return route.fulfill({ headers: { ...headers, 'Access-Control-Expose-Headers': 'X-NT8-Symbol', 'X-NT8-Symbol': encodeURIComponent(symbol) },
+      body: Buffer.from(packet.buffer) })
+  })
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, () => {})
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect(page.getByTitle(/NT8 历史逐笔 · 1 天/)).toBeVisible()
+  await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ / MNQ 开盘突破（IVB）', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  for (const period of history ? ['40 Range', '80 Range', '15m'] : ['40 Range', '80 Range']) {
+    await page.getByRole('button', { name: '图表周期', exact: true }).click()
+    await page.getByRole('button', { name: '选择周期 ' + period, exact: true }).click()
+    await expect.poll(() => page.evaluate(() => {
+      const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+      const ivb = coreChart.getIndicatorByPaneId('candle_pane', 'IVB') as import('klinecharts').Indicator
+      const data = coreChart.getDataList()
+      return { period: data.at(-1)?.nqTimeframe, point: ivb?.result[data.length - 1] }
+    })).toMatchObject({ period: period.replace(' Range', 'r'), point: { high: 26030, low: 26000, mid: 26015,
+      breakout: { price: 26031, time: open + 20 * minute } } })
+  }
+})
+}
+
+for (const root of ['NQ', 'MNQ']) {
+test(`NT8 ${root} IVB draws from minute history and confirms the live breakout only on rollover`, async ({ page }) => {
   await connectFixture(page)
   const chart = await installViewportProbe(page)
-  const symbol = 'NQ 03-27'
+  const symbol = root + ' 03-27'
   const headers = { 'Access-Control-Allow-Origin': '*' }
   const open = Date.parse('2026-12-18T14:30:00Z')
   const minute = 60000
@@ -538,7 +589,7 @@ test('NT8 NQ IVB draws from minute history and confirms the live breakout only o
   await page.getByLabel('行情来源').selectOption('nt8')
   await expect.poll(async () => (await chart()).last?.timestamp).toBe(open + 18 * minute)
   await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
-  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ 开盘突破（IVB）', exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ / MNQ 开盘突破（IVB）', exact: true }).click()
   await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
   const latest = () => page.evaluate(() => {
     const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
@@ -559,6 +610,66 @@ test('NT8 NQ IVB draws from minute history and confirms the live breakout only o
   trade(2)
   await expect.poll(latest).toMatchObject({ breakout: { direction: 1, price: 111, time: open + 20 * minute } })
 })
+
+test(`NT8 ${root} time effort alone uses tick history and waits for the next closed minute`, async ({ page }) => {
+  await connectFixture(page)
+  const chart = await installViewportProbe(page)
+  const symbol = root + ' 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const start = Date.parse('2026-12-18T10:00:00Z')
+  const minute = 60000
+  await page.clock.setFixedTime(start + 299.5 * minute)
+  const host = 'http://127.0.0.1:18765'
+  const rows = Array.from({ length: 300 }, (_, i) => {
+    const low = 26000 + i
+    const volume = i === 260 || i === 298 ? 205 : 10
+    return [start + i * minute, low, low + 1, low, low + 1, volume]
+  })
+  await page.route(host + '/symbols', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', history: true, ticks: true,
+      symbols: (root === 'NQ' ? [symbol, 'MNQ 03-27'] : [symbol]).map(name =>
+        ({ symbol: name, tickSize: 0.25, description: name, currency: 'USD', kind: 'Future', cme: true })) } }))
+  await page.route(host + '/history?*', route => route.fulfill({ headers,
+    json: { v: 1, mode: 'nt8', symbol: new URL(route.request().url()).searchParams.get('symbol'), seconds: 60, streamId: 'a', through: 0, rows } }))
+  await page.route(host + '/ticks?*', route => {
+    const query = new URL(route.request().url()).searchParams
+    const contract = query.get('symbol')!
+    const ticks = rows.flatMap(([time, low, high, , , volume]) => {
+      const sell = contract.startsWith('MNQ') && volume > 10 ? 10 : 5
+      return [time * 1000, low, volume - sell, low - 0.25, low,
+        (time + 1000) * 1000, high, sell, high, high + 0.25]
+    })
+    const packet = new Float64Array([81001, Number(query.get('from')), Number(query.get('until')), ticks.length / 5, ...ticks])
+    return route.fulfill({ headers: { ...headers, 'Access-Control-Expose-Headers': 'X-NT8-Symbol', 'X-NT8-Symbol': encodeURIComponent(contract) },
+      body: Buffer.from(packet.buffer) })
+  })
+  const sockets: WebSocketRoute[] = []
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, socket => { sockets.push(socket) })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await expect.poll(async () => (await chart()).last?.timestamp).toBe(start + 299 * minute)
+  await page.getByTestId('chart-host').getByText('指标', { exact: true }).click()
+  await page.locator('.klinecharts-pro-indicator-modal-list').getByRole('button', { name: 'NQ / MNQ 成交力度区', exact: true }).click()
+  await page.locator('.klinecharts-pro-modal .close-icon').click({ position: { x: 1, y: 1 } })
+  const zones = () => page.evaluate(() => {
+    const { coreChart } = (window as unknown as { __viewportTestAdapter: { coreChart: import('klinecharts').Chart } }).__viewportTestAdapter
+    const indicator = coreChart.getIndicatorByPaneId('candle_pane', 'RANGE_EFFORT') as import('klinecharts').Indicator
+    return indicator?.result.flatMap((row, i) => row.zone ? [[i, row.zone.direction, row.zone.delta]] : [])
+  })
+  const delta = root === 'NQ' ? 195 : 185
+  await expect.poll(zones).toEqual([[260, 'up', delta]])
+  const timeUs = (start + 300 * minute) * 1000
+  sockets[0].send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8', symbol, streamId: 'a', subscribed: true,
+    upstream: 'connected', gap: false, events: [{ type: 'trade', seq: 1, price: 26300, size: 1, timeUs,
+      capturedUs: timeUs, bid: 26299.75, ask: 26300, side: 'buy', sideSource: 'quote' }] }))
+  await expect.poll(zones).toEqual([[260, 'up', delta], [298, 'up', delta]])
+  if (root === 'NQ') {
+    await page.getByTestId('chart-host').getByText(symbol, { exact: true }).first().click()
+    await page.getByTestId('symbol-picker').getByRole('button', { name: '选择 MNQ 03-27' }).click()
+    await expect.poll(zones).toEqual([[260, 'up', 185]])
+  }
+})
+}
 
 test('NT8 marks delayed recovery, excludes the covered tail and keeps equal fills at the cutoff', async ({ page }) => {
   await connectFixture(page)

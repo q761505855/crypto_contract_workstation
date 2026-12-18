@@ -8,9 +8,9 @@ export const VWAP = 'VWAP'
 export const VISIBLE_VOLUME_PROFILE = 'VISIBLE_VOLUME_PROFILE'
 export const CANDLE_VOLUME_PROFILE = 'CANDLE_VOLUME_PROFILE'
 export const IVB = 'IVB'
-export const ivbTitle = 'NQ 开盘突破（IVB）'
+export const ivbTitle = 'NQ / MNQ 开盘突破（IVB）'
 export const RANGE_EFFORT = 'RANGE_EFFORT'
-export const rangeEffortTitle = 'NQ 成交力度区'
+export const rangeEffortTitle = 'NQ / MNQ 成交力度区'
 export const PROFILE = 'VOLUME_PROFILE_SETTINGS'
 export const MAX_VISIBLE_BUBBLES = 1000
 

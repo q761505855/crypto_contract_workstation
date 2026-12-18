@@ -20,8 +20,7 @@ function archiveMarket(symbol: string, orders: Record<string, Parameters<typeof 
 }
 
 describe('Databento Range history', () => {
-  it('joins UTC files within one session and only reveals the selected trades in replay', async () => {
-    const symbol = 'NQZ6'
+  it.each(['NQZ6', 'MNQZ6'])('joins UTC files for %s and only reveals the selected trades in replay', async symbol => {
     const day = '2026-11-24'
     const midnight = Date.parse(day)
     const orders: Record<string, Parameters<typeof tradeDbn>[0]> = {
@@ -67,8 +66,7 @@ describe('Databento Range history', () => {
     expect(larger.candles[1].effort).toBeUndefined()
   })
 
-  it('calculates NQ effort in every timed period and merges price levels before scoring higher bars', async () => {
-    const symbol = 'NQZ6'
+  it.each(['NQZ6', 'MNQZ6'])('calculates %s effort in every timed period and merges price levels before scoring higher bars', async symbol => {
     const day = 86_400_000
     const month = Date.UTC(2026, 10, 1)
     const end = Date.UTC(2026, 11, 1)

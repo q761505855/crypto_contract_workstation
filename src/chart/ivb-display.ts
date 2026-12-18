@@ -1,12 +1,13 @@
 import type { Indicator, IndicatorDrawParams, IndicatorTooltipData } from 'klinecharts'
 import type { RangeChartCandle } from '../market-data/chart-candle'
 import { ivbStep, type IvbMinutes, type IvbPoint } from './ivb'
+import { ivbBarEnd, type IvbHistory } from './ivb-history'
 import { newYorkCashWindows } from './market-session-times'
 import { orderFlowSettings } from './order-flow-preferences'
 
 const defaults = orderFlowSettings('ivb')
 type Point = Partial<IvbPoint>
-type DisplaySettings = typeof defaults & { axisInset?: () => number }
+type DisplaySettings = typeof defaults & { axisInset?: () => number; history?: IvbHistory }
 export function ivbSettings(indicator: Indicator<Point>): DisplaySettings {
   return (indicator.extendData as DisplaySettings | undefined) ?? defaults
 }
@@ -22,29 +23,31 @@ function longStatus(p: Point) {
   return reason + ' · ' + exit.price
 }
 
-function pendingStatus(candle: RangeChartCandle | undefined, minutes: IvbMinutes) {
-  const step = ivbStep(candle)
-  if (!candle || !step) return '仅支持 NQ 15s / 1m / 5m'
+function pendingStatus(candle: RangeChartCandle | undefined, minutes: IvbMinutes, history?: IvbHistory) {
+  if (!candle?.nqTimeframe) return '仅支持 NQ / MNQ'
   const { timestamp } = candle
-  const [session] = newYorkCashWindows(timestamp, timestamp + 1)
+  const end = Math.min(ivbBarEnd(candle), history?.until ?? Infinity)
+  const session = [...newYorkCashWindows(timestamp, end)].at(-1)
   if (!session) return '纽约现金时段外'
-  const through = timestamp + (candle.databentoClosed ? step : 0)
+  const through = candle.databentoClosed || !ivbStep(candle) ? end : timestamp
   if (through < session.open + Number(minutes) * 60_000) return '开盘区间形成中'
-  return '需加载纽约 09:30 起的连续 K 线'
+  return ivbStep(candle) ? '需加载纽约 09:30 起的连续 K 线' : '需加载纽约 09:30 起的连续 1 分钟线'
 }
 
 export function ivbTooltip(indicator: Indicator<Point>, index: number, candle?: RangeChartCandle): IndicatorTooltipData['values'] {
   const p = indicator.result[index]
-  const { minutes, showLevels, rule } = ivbSettings(indicator)
+  const { minutes, showLevels, rule, history } = ivbSettings(indicator)
   const b = p?.breakout
+  const day = p?.ready && (candle?.nqTimeframe === '1w' || candle?.nqTimeframe === '1M')
+    ? new Date(p.ready).toISOString().slice(0, 10) + ' ' : ''
   if (rule === 'long1R' && p?.ready) {
-    const values = [{ title: minutes + 'm 仅多 ', value: longStatus(p) },
+    const values = [{ title: day + minutes + 'm 仅多 ', value: longStatus(p) },
       { title: '上沿 / 止损 ', value: p.high + ' / ' + p.low }]
     if (b) values.push({ title: '模拟入场 ', value: String(b.price) })
     if (showLevels) values.push({ title: '1R 目标 ', value: String(p.upper![0]) })
     return values
   }
-  const values = [{ title: minutes + 'm ', value: !p?.ready ? pendingStatus(candle, minutes)
+  const values = [{ title: day + minutes + 'm ', value: !p?.ready ? pendingStatus(candle, minutes, history)
     : b ? (b.direction > 0 ? '上破' : '下破') + ' · ' + b.price
     : p.sessionEnded ? '收盘未激活' : '等待 5 分钟收盘突破' }]
   if (!p?.ready) return values
@@ -63,7 +66,7 @@ export function ivbTooltip(indicator: Indicator<Point>, index: number, candle?: 
   return values
 }
 
-export function drawIvb({ indicator, visibleRange, ctx, xAxis, yAxis, bounding, barSpace }: IndicatorDrawParams<Point>) {
+export function drawIvb({ indicator, visibleRange, ctx, xAxis, yAxis, bounding, barSpace, kLineDataList }: IndicatorDrawParams<Point>) {
   const { showLevels, showZone, axisInset, rule } = ivbSettings(indicator)
   const long = rule === 'long1R'
   const { result } = indicator
@@ -85,7 +88,9 @@ export function drawIvb({ indicator, visibleRange, ctx, xAxis, yAxis, bounding, 
       i++
     }
     const left = Math.max(0, xAxis.convertToPixel(start) - barSpace.bar / 2)
-    const right = Math.min(limit, xAxis.convertToPixel(i - 1) + barSpace.bar / 2)
+    const projected = !ivbStep(kLineDataList[start])
+    const barRight = xAxis.convertToPixel(i - 1) + barSpace.bar / 2
+    const right = Math.min(limit, projected && i === result.length ? Math.max(barRight, left + 116) : barRight)
     if (right <= left) continue
     const labelPositions: number[] = []
     function line(x: number, price: number, title: string, color: string, dashed = false, endX = right, label = true) {
@@ -113,9 +118,10 @@ export function drawIvb({ indicator, visibleRange, ctx, xAxis, yAxis, bounding, 
     }
     const last = result[i - 1]
     const b = last.breakout
-    const from = result[start - 1]?.ready === p.ready ? left : xAxis.convertToPixel(start) + barSpace.bar / 2
-    const activation = !b ? right : result[start - 1]?.breakout ? left
-      : Math.min(right, xAxis.convertToPixel(signalAt) + barSpace.bar / 2)
+    const previous = result[start - 1]?.ready === p.ready ? result[start - 1] : undefined
+    const from = previous || projected ? left : xAxis.convertToPixel(start) + barSpace.bar / 2
+    const activation = !b ? right : previous?.breakout ? left
+      : Math.min(right, xAxis.convertToPixel(signalAt) + (projected ? 0 : barSpace.bar / 2))
     if (showLevels && activation > from) {
       // Keep the preceding preview neutral in replay.
       for (const levels of [p.upper!, p.lower!]) {
@@ -124,14 +130,14 @@ export function drawIvb({ indicator, visibleRange, ctx, xAxis, yAxis, bounding, 
     }
     let message = long && last.sessionEnded ? longStatus(last) : ''
     if (b && signalAt >= 0) {
-      if (!result[signalAt - 1]?.breakout) {
+      if (!previous?.breakout) {
         const y = yAxis.convertToPixel(b.price)
         ctx.fillStyle = b.direction > 0 ? up : down
         ctx.beginPath()
         ctx.arc(activation, y, 3.5, 0, Math.PI * 2)
         ctx.fill()
       }
-      if (exitAt >= 0 && !result[exitAt - 1]?.exit && last.exit && last.exit.reason !== 'ambiguous') {
+      if (exitAt >= 0 && !previous?.exit && last.exit && last.exit.reason !== 'ambiguous') {
         const x = xAxis.convertToPixel(exitAt) + barSpace.bar / 2
         const y = yAxis.convertToPixel(last.exit.price)
         ctx.fillStyle = last.exit.reason === 'stop' ? down : last.exit.reason === 'target' ? up : '#f0c578'

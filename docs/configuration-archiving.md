@@ -47,7 +47,7 @@ NT8 回放会话以 `marketSource: "nt8"` 保存原生合约、非空且无重�
 | 配置 | 本地键与读写入口 | `BackupPreferences` 字段 | 云端文件 |
 | --- | --- | --- | --- |
 | 行情 REST 地址 | `marketData.binanceBaseUrl`；`market-data/runtime.ts` | `binanceRestBaseUrl` | `config/preferences.json` |
-| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、线性回归、回归通道、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、成交量 Delta、CVD 和 NQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
+| 指标选择、参数、样式、副图布局（含 RSI 水平线、全部颜色透明度、KC、线性回归、回归通道、TTM Squeeze、TTM Wave A/B/C、Pivots 分组色与上期线、市场开收盘逐市场显隐与午间时间开关、足迹图的数值与图形内容、大单气泡的阈值、最大显示数量、半径、形状、数字与动态样式、框选／可见范围／逐根 K 线成交分布的关键价位、配色与 Delta 开关、逐根分布的顶部统计开关、VWAP 的轨道计算和样式、成交量 Delta、CVD 和 NQ / MNQ 成交力度区） | `chart.indicators.v1`；`chart/indicator-preferences.ts` | `chartIndicators` | `config/preferences.json` |
 | 收藏产品列表 | `marketData.favoriteSymbols`；`market-data/favorites.ts` | `favoriteSymbols` | `config/favorites.json` |
 | 盈亏比计算模式、固定亏损的账户资金与亏损百分比（兼容旧固定金额） | `chart.riskReward.v1`；`chart/risk-reward-preferences.ts` | `riskReward` | `config/preferences.json` |
 | 固定周期列表（含 15s、40 Range、80 Range） | `chart.pinnedPeriods.v1`；`chart/period-preferences.ts` | `pinnedPeriods` | `config/preferences.json` |
@@ -107,9 +107,11 @@ Schema 1 及云端文件路径保持原格式。旧档缺少订单流设置或�
 
 足迹图的数值内容沿用 `chartIndicators.orderFlow.footprint.type`，图形内容使用可选的同组字段 `plotType`。图形可选 `bidAsk`、`volume`、`delta`、`volumeDelta` 或 `matchText`。旧档缺少 `plotType` 时保留本机值，本机无值时图形跟随数值，延续旧版显示组合。显式 `matchText` 恢复跟随模式，空字符串、`null` 和未知值在写入前拒绝。两项沿用足迹图设置组进行本地、应用配置／完整 JSON 和 GitHub 应用配置往返。
 
-NQ 开盘突破（IVB）的选择与显隐保存在 `chartIndicators.main` 的 `IVB` 条目，只允许一个，`calcParams` 为空数组，`styles` 为 null。`chartIndicators.orderFlow.ivb` 下的 `rule` 接受 `confirmed`（默认，双向收盘确认）或 `long1R`（触及上沿，仅多 1R）。`minutes` 独立保存区间时长（字符串 `15`、`30` 或 `60`，默认 `15`）。`showLevels`（目标线）和 `showZone`（目标附近阴影）默认开启。Schema 1 本机读写、配置与完整 JSON、GitHub 应用配置上传、比较和拉取均走统一校验。旧档的 `model` 只接受历史值 `classic`、`edge`、`locations`，校验后丢弃，不再导出。缺组或缺字段沿用本机值，无本机值时取默认。显式 false 不变，主图空列表会清空，旧列表不会自动添加 IVB。非法值、重复项和副图条目在任何写入前拒绝。手动恢复后按提示刷新，自动恢复会重建界面。行情、激活、触及与退出状态、回测明细和显示尺寸不写入配置。
+NQ 与 MNQ 共用开盘突破和成交力度区的设置。两个指标的存档名称、字段和默认值不变。切换合约时按对应行情重新计算，逐笔缓存和力度区计算结果不存档。
 
-NQ 成交力度区的选择和显隐保存在 `chartIndicators.main` 的 `RANGE_EFFORT` 条目。主图只允许一个条目，`calcParams` 为空数组，`visible: false` 原样恢复。设置保存在 `chartIndicators.orderFlow.effort`。`mode` 接受 `confirmed`（默认）或 `pressure`，`bounds` 接受 `candle`（默认）或 `poc`，`percentile` 接受 70–99 的整数（默认 82），`extendBars` 接受 0–80 的整数（默认 20），0 表示仅覆盖触发柱。旧档缺少设置组或某个字段时保留本机对应值，本机无值时使用默认值。恢复已有指标列表时按列表应用，显式空列表清空，旧列表缺少该指标时不主动添加。缺少整个 `chartIndicators` 时保留本机配置。空值或非法值在写入前拒绝。
+NQ / MNQ 开盘突破（IVB）的选择与显隐保存在 `chartIndicators.main` 的 `IVB` 条目，只允许一个，`calcParams` 为空数组，`styles` 为 null。`chartIndicators.orderFlow.ivb` 下的 `rule` 接受 `confirmed`（默认，双向收盘确认）或 `long1R`（触及上沿，仅多 1R）。`minutes` 独立保存区间时长（字符串 `15`、`30` 或 `60`，默认 `15`）。`showLevels`（目标线）和 `showZone`（目标附近阴影）默认开启。Schema 1 本机读写、配置与完整 JSON、GitHub 应用配置上传、比较和拉取均走统一校验。旧档的 `model` 只接受历史值 `classic`、`edge`、`locations`，校验后丢弃，不再导出。缺组或缺字段沿用本机值，无本机值时取默认。显式 false 不变，主图空列表会清空，旧列表不会自动添加 IVB。非法值、重复项和副图条目在任何写入前拒绝。手动恢复后按提示刷新，自动恢复会重建界面。行情、激活、触及与退出状态、回测明细和显示尺寸不写入配置。
+
+NQ / MNQ 成交力度区的选择和显隐保存在 `chartIndicators.main` 的 `RANGE_EFFORT` 条目。主图只允许一个条目，`calcParams` 为空数组，`visible: false` 原样恢复。设置保存在 `chartIndicators.orderFlow.effort`。`mode` 接受 `confirmed`（默认）或 `pressure`，`bounds` 接受 `candle`（默认）或 `poc`，`percentile` 接受 70–99 的整数（默认 82），`extendBars` 接受 0–80 的整数（默认 20），0 表示仅覆盖触发柱。旧档缺少设置组或某个字段时保留本机对应值，本机无值时使用默认值。恢复已有指标列表时按列表应用，显式空列表清空，旧列表缺少该指标时不主动添加。缺少整个 `chartIndicators` 时保留本机配置。空值或非法值在写入前拒绝。
 
 已移除的多级别行情背景在旧配置中的标识为 `MARKET_REGIME`。读取本机配置、导入 JSON 或从 GitHub 恢复配置时，先按原格式校验，再移除该条目。新的配置／完整 JSON 导出和 GitHub 配置上传使用校验后的指标列表。旧配置保留其余指标，非法条目在导入或恢复写入前拒绝。
 

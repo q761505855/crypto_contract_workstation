@@ -333,7 +333,7 @@ export class CTraderReplayDatafeed implements Datafeed {
       }
       const first = bars[0]
       if (first === undefined) return undefined
-      const forming = { ...toChartCandle(first), timestamp: open, ctraderClosed: false }
+      const forming = { ...toChartCandle({ ...first, timeframe, openTime: open, isClosed: false }), ctraderClosed: false }
       for (const bar of bars.slice(1)) {
         forming.high = Math.max(forming.high, Number(bar.high))
         forming.low = Math.min(forming.low, Number(bar.low))

@@ -3,7 +3,7 @@ import type { RangeChartCandle } from '../market-data/chart-candle'
 import { EffortLevels } from '../market-data/candle-effort'
 import { nextOpenTime } from '../market-data/intervals'
 import { orderFlowSettings } from './order-flow-preferences'
-import { calculateRangeEffort } from './range-effort'
+import { calculateRangeEffort, effortHint } from './range-effort'
 
 const settings = orderFlowSettings('effort')
 const quiet = (index: number): RangeChartCandle => ({
@@ -17,6 +17,15 @@ const baseline = Array.from({ length: 40 }, (_, index) => quiet(index))
 const strength = (score: number) => ({ score, formation: score, historical: 0, historicalVolume: 0, strongestDelta: 0, priceVisits: 0 })
 
 describe('NQ Range effort zones', () => {
+  it('distinguishes missing ticks, unreliable sides and the effective sample count', () => {
+    const missing = { ...quiet(39), candleEffort: undefined }
+    expect(effortHint([missing], 0, bar => bar)).toContain('下载成交数据')
+    expect(effortHint([missing], 0, () => ({ ...missing, candleEffort: new EffortLevels().summarize(100, 110) })))
+      .toContain('买卖方向')
+    expect(effortHint([...baseline.slice(0, 39), { ...missing, databentoClosed: false }], 39)).toBe('有效历史柱 39 / 40')
+    expect(effortHint(baseline, 39)).toBeUndefined()
+  })
+
   it('identifies high-price absorption even when the full bar delta says buy', () => {
     const absorbed = { ...quiet(40), close: 100, volume: 120,
       candleEffort: { buy: { volume: 90, poc: 109 }, sell: { volume: 30, poc: 104 },
