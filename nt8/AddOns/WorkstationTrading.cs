@@ -418,18 +418,18 @@ namespace Workstation.Nt8
                 if (!valid()) return Reject("账户、委托、持仓或实时盘口已变化，请重新核对。");
                 var pending = cancel ? Orders(route).SingleOrDefault(o => o.Name == r.cancel && Role(o) == "entry" && o.IsLimit && Working(o)) : null;
                 if (cancel && pending == null) return Reject("找不到可撤销的工作台限价单。");
-                if (r.live)
+                if (r.RequiresConfirmation())
                 {
                     string detail = cancel ? String.Format("撤销 {0} {1} 张 @ {2} · {3}", pending.OrderAction, pending.Quantity, pending.LimitPrice, pending.Name)
                         : risk ? "更改全仓保护（必要时先撤再挂）"
-                        : reduce ? "市价减仓 " + r.quantity + " 张，平仓前撤销工作台保护"
-                        : String.Format("{0} {1} 张 · {2} · Day", r.action == "buy" ? "买入" : "卖出", r.quantity, r.kind == "market" ? "市价" : "限价 " + r.price);
-                    if (risk || attached) detail += String.Format("\nGTC 止盈 {0} · 止损 {1}（0 表示无）\n双单 OCO，数量跟随净仓", r.takeProfit, r.stopLoss);
+                        : "市价减仓 " + r.quantity + " 张，平仓前撤销工作台保护";
+                    if (risk) detail += String.Format("\nGTC 止盈 {0} · 止损 {1}（0 表示无）\n双单 OCO，数量跟随净仓", r.takeProfit, r.stopLoss);
                     if (!Confirm(a, symbol, origin, detail + "\n当前净仓 " + r.position + " 张")) return Reject("已取消实盘指令。");
                 }
                 lock (route)
                 {
-                    if (!valid() || DateTime.UtcNow - t.Created > TimeSpan.FromSeconds(40)) return Reject("确认超时或交易状态已变化，未发送。");
+                    if (!valid() || DateTime.UtcNow - t.Created > TimeSpan.FromSeconds(r.RequiresConfirmation() ? 40 : 10))
+                        return Reject("指令超时或交易状态已变化，未发送。");
                     if (cancel)
                     {
                         if (!Working(pending)) return Reject("订单已不可撤销。");

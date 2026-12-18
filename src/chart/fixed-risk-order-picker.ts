@@ -9,8 +9,8 @@ export type ChartOrderPlacement = {
   submit(price: number): void
   cancel(): void
 } & (
-  { stage: 'entry'; needsStop: boolean; preview(price: number): LimitEntry | LimitOrderPreview } |
-  { stage: 'stop'; entry?: LimitEntry; preview(price: number): FixedRiskOrderPreview }
+  { stage: 'entry'; needsStop: boolean; fillOnly?: boolean; preview(price: number): LimitEntry | LimitOrderPreview } |
+  { stage: 'stop'; entry?: LimitEntry; direct?: '实盘' | '模拟'; preview(price: number): FixedRiskOrderPreview }
 )
 
 const paneId = 'candle_pane'
@@ -35,7 +35,10 @@ export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: Chart
   cancel.textContent = '取消选点'
   const confirm = document.createElement('button')
   confirm.type = 'button'
-  confirm.textContent = placement.stage === 'entry' && placement.needsStop ? '下一步' : isLimit ? '确认挂单' : '确认开仓'
+  const fillOnly = placement.stage === 'entry' && placement.fillOnly
+  const direct = placement.stage === 'stop' && placement.direct
+  confirm.textContent = fillOnly ? '填入限价' : direct ? direct + '下单' :
+    placement.stage === 'entry' && placement.needsStop ? '下一步' : isLimit ? '确认挂单' : '确认开仓'
   confirm.hidden = true
   toolbar.append(status, confirm, cancel)
   surface.append(toolbar)
@@ -43,7 +46,9 @@ export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: Chart
   let touchPrice: number | undefined
   let pointerType = ''
   let submitted = false
-  status.textContent = placement.stage === 'entry' ? '选择入场限价 · 左键确认 · Esc 退出'
+  status.textContent = fillOnly ? '左键填入限价 · Esc 退出'
+    : direct ? direct + ' · 左键选止损即下单 · Esc 退出'
+    : placement.stage === 'entry' ? '选择入场限价 · 左键确认 · Esc 退出'
     : placement.entry ? `限价 ${placement.entry.price} · 选择止损位 · 左键挂单 · Esc 退出`
     : '选择止损位 · 左键确认 · Esc 退出'
 
@@ -77,7 +82,7 @@ export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: Chart
         const entry = placement.preview(price)
         const name = entry.side === 'long' ? '买入限价' : '卖出限价'
         const size = 'count' in entry ? ` · ${entry.count} ${entry.unit} · 保证金 ${amount(entry.requiredMargin)}`
-          : placement.needsStop ? ' · 点击后选择止损' : ' · 点击后核对订单'
+          : placement.needsStop ? ' · 点击后选择止损' : ' · 点击填入限价'
         drawLine({ id: entryId, side: 'right', price: Number(entry.price), name, color: '#87bbff' })
         status.textContent = `${name} ${entry.price}${size}`
         surface.removeAttribute('data-unavailable')
@@ -97,7 +102,8 @@ export function pickOrderPrice(chart: Chart, pane: HTMLElement, placement: Chart
       } else removeLine(profitId)
       const summary = order.unavailable ??
         `${side} ${order.count} ${order.unit}（最多 ${order.maxCount} ${order.unit}） · 止损 ${order.stopLossPrice} · 本单预计亏损 ${amount(order.estimatedLoss)}`
-      status.textContent = (placement.entry ? `限价 ${placement.entry.price} · ` : '') + summary + profit
+      const hint = direct && !order.unavailable ? direct + (pointerType === 'touch' ? ' · ' : ' · 点击即下单 · ') : ''
+      status.textContent = hint + (placement.entry ? `限价 ${placement.entry.price} · ` : '') + summary + profit
       surface.toggleAttribute('data-unavailable', order.unavailable !== null)
       return order.unavailable === null
     } catch (reason) {

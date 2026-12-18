@@ -277,7 +277,7 @@ test('NT8 ' + root + ' Range replays downloaded ticks, simulates orders, restore
 })
 }
 
-test('NT8 account selection, limit and cancellation, separate live confirmation and disconnect', async ({ page }) => {
+test('NT8 submits sim and live entries directly, confirms cancellation and clears disconnected accounts', async ({ page }) => {
   await connectFixture(page)
   const base = 'http://127.0.0.1:18765'
   const symbol = 'NQ 03-27'
@@ -296,7 +296,7 @@ test('NT8 account selection, limit and cancellation, separate live confirmation 
   await page.route(base + '/orders?*', route => {
     const body = route.request().postDataJSON()
     requests.push(body)
-    if (body.live) return route.fulfill({ headers, json: { error: '已取消实盘指令。' } })
+    if (body.live) return route.fulfill({ headers, json: { id: 'CCW-' + body.ticket } })
     const id = body.cancel ?? 'CCW-' + body.ticket
     if (body.cancel) orders.length = 0
     else orders.push({ ...body, id, filled: 0, state: 'Working', canCancel: true })
@@ -321,12 +321,14 @@ test('NT8 account selection, limit and cancellation, separate live confirmation 
   await panel.getByLabel('限价', { exact: true }).fill('98.1')
   await expect(panel.getByText('模拟 · 限价买入')).toBeDisabled()
   await panel.getByLabel('限价', { exact: true }).fill('98.25')
-  await panel.getByText('模拟 · 限价买入').click()
-  expect(requests).toHaveLength(0)
-  await page.getByText('确认模拟下单').click()
+  await panel.getByText('模拟 · 限价买入').dblclick()
   await expect(panel).toContainText('挂单中')
+  await expect(page.getByRole('dialog', { name: '模拟交易确认' })).toHaveCount(0)
+  expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({ account: 'sim', live: false, kind: 'limit', price: 98.25, quantity: 1, action: 'buy' })
   await panel.getByRole('button', { name: '撤单' }).click()
+  await expect(page.getByText('确认撤单')).toBeVisible()
+  expect(requests).toHaveLength(1)
   await page.getByText('确认撤单').click()
   await expect(panel.getByText('挂单中')).toHaveCount(0)
   expect(requests[1]).toMatchObject({ account: 'sim', action: 'cancel', cancel: 'CCW-' + requests[0].ticket })
@@ -336,15 +338,60 @@ test('NT8 account selection, limit and cancellation, separate live confirmation 
   await account.selectOption('live')
   await panel.getByRole('button', { name: '空', exact: true }).click()
   await panel.getByText('实盘 · 市价卖出').click()
-  await expect(page.getByRole('dialog', { name: '实盘交易确认' })).toContainText('Test2')
-  expect(requests).toHaveLength(2)
-  await page.getByText('请求实盘下单').click()
-  await expect(panel).toContainText('已取消实盘指令')
+  await expect(panel).toContainText('已发送到 NT8')
+  await expect(page.getByRole('dialog', { name: '实盘交易确认' })).toHaveCount(0)
   expect(requests[2]).toMatchObject({ live: true, account: 'live', kind: 'market', action: 'sell', price: 0 })
   online = false
   await expect(account).toHaveValue('')
   await expect(panel.getByText('实盘 · 市价卖出')).toHaveCount(0)
   expect(requests).toHaveLength(3)
+})
+
+test('NT8 aligns every fill and ledger row with its headers on desktop and mobile', async ({ page }) => {
+  await connectFixture(page)
+  const base = 'http://127.0.0.1:18765'
+  const symbol = 'NQ 03-27'
+  const headers = { 'Access-Control-Allow-Origin': '*' }
+  const now = Date.now()
+  const executions = [28078, 28078, 28069, 28068.75].map((price, i) => ({
+    price, time: now - (3 - i) * 1000, quantity: 1, commission: 0, fee: 0,
+    action: i < 2 ? 'buy' : 'sell', role: i < 2 ? 'entry' : 'stop',
+  }))
+  await page.route(base + '/symbols', route => route.fulfill({ headers, json: {
+    v: 1, mode: 'nt8', trading: true, ticks: true, symbols: [{ symbol, tickSize: 0.25, kind: 'Future', description: 'NQ', currency: 'USD', cme: true }],
+  } }))
+  await page.route(base + '/ticks?*', route => route.fulfill({ headers, status: 503 }))
+  await page.routeWebSocket(/^ws:\/\/127\.0\.0\.1:18765\/live/, () => {})
+  await page.route(base + '/accounts?*', route => route.fulfill({ headers, json: { symbol, accounts: [{
+    kind: 'sim', name: 'Sim101', connection: 'Test', id: 'sim', ticket: 'test', currency: 'UsDollar',
+    balance: 9635, equity: 9635, openingEquity: 10000, enabled: true, realized: -365, unrealized: 0, position: 0,
+    mark: 28069, average: 0, openedAt: 0, quoteCurrency: 'UsDollar', pointValue: 20, positionPnl: 0, warning: '',
+    executions, orders: [],
+  }] } }))
+  await page.setViewportSize({ width: 2240, height: 980 })
+  await page.goto('/')
+  await page.getByLabel('行情来源').selectOption('nt8')
+  await page.getByLabel('NT8 交易账户').selectOption('sim')
+  const dock = page.getByLabel('NT8 持仓与交易面板')
+  for (const mobile of [false, true]) {
+    if (mobile) {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole('navigation', { name: '工作台快捷操作' }).getByRole('button', { name: /持仓/ }).click()
+    }
+    for (const name of ['成交记录', '账户流水']) {
+      await dock.getByRole('tab', { name }).click()
+      const rows = dock.getByRole('row')
+      await expect(rows).toHaveCount(5)
+      const [header, ...data] = await rows.evaluateAll(items => items.map(row =>
+        Array.from(row.children, (cell, i) => {
+          const range = document.createRange()
+          range.selectNodeContents(cell)
+          const rect = range.getBoundingClientRect()
+          return i === 0 ? rect.left : rect.right
+        })))
+      for (const row of data) expect(row).toEqual(header)
+    }
+  }
 })
 
 test('NT8 manages positions, OCO exits, chart actions, fills and stale close requests', async ({ page }) => {
@@ -364,8 +411,8 @@ test('NT8 manages positions, OCO exits, chart actions, fills and stale close req
   await page.route(base + '/history?*', route => route.fulfill({ headers,
     json: { v: 1, mode: 'nt8', symbol, seconds: 60, streamId: 'one', resume: 0, through: 0, before: now,
       rows: Array.from({ length: 300 }, (_, i) => [Math.floor(now / 60000) * 60000 - (299 - i) * 60000, 99, 110, 91, 101, 12]) } }))
-  await page.route(base + '/accounts?*', route => route.fulfill({ headers, json: { symbol, accounts: [{
-    kind: 'sim', name: 'Sim101', connection: 'Test', id: 'sim', ticket: String(++sequence), currency: 'UsDollar',
+  await page.route(base + '/accounts?*', route => route.fulfill({ headers, json: { symbol, accounts: ['sim', 'paper'].map(kind => ({
+    kind, name: kind === 'sim' ? 'Sim101' : 'Paper', connection: 'Test', id: kind, ticket: String(++sequence), currency: 'UsDollar',
     balance: 10000, equity: 10040, openingEquity: 10000, enabled: true, realized: 0, unrealized: 40, position,
     mark: 101, average: 100, openedAt: now - 60000, quoteCurrency: 'UsDollar', pointValue: 20, positionPnl: 40, warning: '',
     executions: [{ time: now - 60000, price: 100, quantity: 2, commission: 1, fee: 0, action: 'buy', role: 'entry' }],
@@ -373,10 +420,11 @@ test('NT8 manages positions, OCO exits, chart actions, fills and stale close req
       id: key, price, role: key === 'takeProfit' ? 'target' : 'stop', quantity: position, filled: 0, type: key === 'takeProfit' ? 'Limit' : 'StopMarket',
       time: now, action: 'sell', active: true, average: 0, stopLoss: 0, takeProfit: 0, state: 'Working', canCancel: false,
     })),
-  }] } }))
+  })) } }))
   await page.route(base + '/orders?*', route => {
     const body = route.request().postDataJSON()
     requests.push(body)
+    if (body.action === 'buy') position = body.quantity
     if (body.action === 'risk') exits = { takeProfit: body.takeProfit, stopLoss: body.stopLoss }
     if (body.action === 'reduce') position -= body.quantity
     return route.fulfill({ headers, json: { id: 'CCW-' + body.ticket } })
@@ -437,13 +485,38 @@ test('NT8 manages positions, OCO exits, chart actions, fills and stale close req
   await page.getByRole('button', { name: '返回', exact: true }).click()
   exits = { takeProfit: 0, stopLoss: 0 }
   await expect(dock).toContainText('挂单 (0)')
-  await page.getByLabel('最大风险金额', { exact: true }).fill('1000')
+  const panel = page.getByRole('complementary', { name: 'NT8 下单面板' })
+  await panel.getByText('限价单', { exact: true }).click()
+  await panel.getByText('图表选价').click()
+  await page.getByTestId('limit-order-picker').click()
+  await expect(panel.getByLabel('限价', { exact: true })).not.toHaveValue('')
+  expect(requests).toHaveLength(3)
+  await panel.getByText('市价单', { exact: true }).click()
+  const maxLoss = panel.getByLabel('最大风险金额', { exact: true })
+  await maxLoss.fill('1000')
   await page.getByRole('button', { name: '固定风险开仓', exact: true }).click()
   const surface = page.getByTestId('fixed-risk-order-picker')
   const bounds = (await surface.boundingBox())!
   await surface.click({ position: { x: bounds.width / 2, y: bounds.height * .7 } })
-  await expect(page.getByRole('dialog', { name: '模拟交易确认' })).toContainText('止损')
-  expect(requests).toHaveLength(3)
+  await expect.poll(() => requests.length).toBe(4)
+  await expect(page.getByRole('dialog', { name: '模拟交易确认' })).toHaveCount(0)
+  expect(requests[3]).toMatchObject({ account: 'sim', action: 'buy', kind: 'market', position: 0 })
+  expect(requests[3].stopLoss).toBeGreaterThan(0)
+  expect(requests[3].quantity).toBeGreaterThan(0)
+  await expect(dock).toContainText('多仓 · ' + requests[3].quantity + ' 张')
+  await expect(maxLoss).toBeHidden()
+  position = 0
+  await expect(dock).toContainText('当前无持仓')
+  await expect(maxLoss).toHaveValue('1000')
+  await panel.getByText('限价单', { exact: true }).click()
+  await expect(maxLoss).toHaveValue('1000')
+  const account = panel.getByLabel('NT8 交易账户')
+  await account.selectOption('paper')
+  await expect(maxLoss).toHaveValue('')
+  await maxLoss.fill('75.5')
+  await account.selectOption('sim')
+  await expect(maxLoss).toHaveValue('')
+  expect(requests).toHaveLength(4)
 })
 
 test('NT8 marks delayed recovery, excludes the covered tail and keeps equal fills at the cutoff', async ({ page }) => {

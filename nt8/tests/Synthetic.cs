@@ -47,6 +47,18 @@ class Synthetic : IDisposable
     {
         var order = new OrderRequest { ticket = "one", account = "a", action = "buy", kind = "limit", quantity = 1, price = 100.25m };
         if (!order.Valid(.25m) || order.Valid(.5m)) throw new Exception("tick size");
+        foreach (bool live in new[] { false, true })
+        {
+            foreach (var action in new[] { "buy", "sell", "cancel", "risk", "reduce" })
+            {
+                var request = new OrderRequest { action = action, live = live };
+                bool expected = live && (action == "cancel" || action == "risk" || action == "reduce");
+                if (request.RequiresConfirmation() != expected) throw new Exception("confirmation: " + action);
+            }
+        }
+        order.live = true;
+        order.stopLoss = 99;
+        if (!order.Valid(.25m) || order.RequiresConfirmation()) throw new Exception("direct live bracket");
         order.kind = "market";
         if (order.Valid(.25m)) throw new Exception("market price");
         order.price = 0;

@@ -348,6 +348,11 @@ namespace Workstation.Nt8
         public decimal price, takeProfit, stopLoss;
         public bool live;
 
+        public bool RequiresConfirmation()
+        {
+            return live && action != "buy" && action != "sell";
+        }
+
         public bool Valid(decimal tick)
         {
             if (String.IsNullOrEmpty(ticket) || String.IsNullOrEmpty(account)) return false;

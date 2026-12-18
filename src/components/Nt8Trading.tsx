@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SimulationOverlayState } from '../chart/pro-chart-adapter'
 import { activeOrder, cancelOrder, fixedRiskPreview, levels, nt8Overlays, positionRevision, quoteUnit, roundTick } from '../market-data/nt8/positions'
@@ -6,7 +6,7 @@ import { Nt8Dock, orderStates, type DockProps } from './Nt8Dock'
 import type { ChartOrderPlacement } from '../chart/fixed-risk-order-picker'
 import { displayAmount } from '../format-amount'
 import type { LiveMarketStatus } from '../market-data/live-models'
-import { readNt8Accounts, sendNt8Instruction, validLimit, type Nt8Account, type Nt8Instruction } from '../market-data/nt8/trading'
+import { readNt8Accounts, sendNt8Instruction, validLimit, type Nt8Account, type Nt8Entry, type Nt8Instruction, type Nt8Management } from '../market-data/nt8/trading'
 import type { FixedRiskOrderSettings, LimitEntry, PositionSide } from '../simulation/models'
 import { PanelToggle } from './PanelToggle'
 import { FixedRiskOrderFields, OrderAccount, OrderChoices } from './TradingWorkspace'
@@ -87,10 +87,12 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
   const [direction, setDirection] = useState<PositionSide>('long')
   const [kind, setKind] = useState<'market' | 'limit'>('market')
   const [size, setSize] = useState('1')
+  // The risk form unmounts while a position is open. The ticket lasts until the account changes.
+  const [maxLoss, setMaxLoss] = useState('')
   const [price, setPrice] = useState('')
   const [take, setTake] = useState('')
   const [stop, setStop] = useState('')
-  const [confirm, setConfirm] = useState<{ order: Nt8Instruction; revision: string }>()
+  const [confirm, setConfirm] = useState<{ order: Nt8Management; revision: string }>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [uncertain, setUncertain] = useState(false)
@@ -123,12 +125,18 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
   const estimated = !account.openingEquity || account.equity === null
   const pnl = account.openingEquity && account.equity !== null ? account.equity - account.openingEquity
     : account.realized === null || account.unrealized === null ? null : account.realized + account.unrealized
-  const netAfter = account.position + (!order ? 0 : order.action === 'reduce' ? -Math.sign(account.position) * order.quantity
-    : order.action === 'buy' ? order.quantity : -order.quantity)
+  const netAfter = account.position - (order?.action === 'reduce' ? Math.sign(account.position) * order.quantity : 0)
   const revision = positionRevision(account)
-  const request = useCallback((instruction: Nt8Instruction) => {
+  const request = useCallback((instruction: Nt8Management) => {
+    if (busy) return
+    pick(undefined)
     setConfirm({ order: instruction, revision })
-  }, [revision])
+  }, [revision, busy])
+  const canPickRisk = enhanced && ready && account.enabled && !account.position && !account.orders.some(activeOrder)
+  // Chart handlers outlive individual account polls. Use the latest ticket and eligibility at the final click.
+  const sendPicked = useEffectEvent((entry: Nt8Entry) => {
+    if (picker && picker !== 'price' && canPickRisk) void send(entry)
+  })
   const quotes = useRef(book)
   quotes.current = book
 
@@ -144,10 +152,11 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
   useEffect(() => () => onOverlays(), [onOverlays])
   useEffect(() => {
     if (!picker || !tick) return
+    if (picker !== 'price' && !canPickRisk) { pick(undefined); return }
     const rounded = (raw: number) => String(roundTick(raw, tick))
     const cancel = () => pick(undefined)
     if (picker === 'price') {
-      onPick({ stage: 'entry', needsStop: false, currency, cancel, preview: raw => ({ side: direction, price: rounded(raw) }),
+      onPick({ stage: 'entry', needsStop: false, fillOnly: true, currency, cancel, preview: raw => ({ side: direction, price: rounded(raw) }),
         submit: raw => { setPrice(rounded(raw)); cancel() } })
     } else if (limit && !picker.entry) {
       const preview = (raw: number): LimitEntry => {
@@ -166,26 +175,28 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
         if (picker.entry && picker.entry.side !== result.side) throw new Error('止损方向与限价单不符')
         return result
       }
-      onPick({ stage: 'stop', entry: picker.entry, currency, cancel, preview, submit: raw => {
+      onPick({ stage: 'stop', entry: picker.entry, direct: live ? '实盘' : '模拟', currency, cancel, preview, submit: raw => {
         const result = preview(raw)
         if (result.unavailable) return
-        request({ action: result.side === 'long' ? 'buy' : 'sell', kind, quantity: Number(result.count),
+        sendPicked({ action: result.side === 'long' ? 'buy' : 'sell', kind, quantity: Number(result.count),
           price: Number(picker.entry?.price ?? 0), stopLoss: Number(result.stopLossPrice), takeProfit: Number(result.takeProfitPrice) })
         cancel()
       } })
     }
     return () => onPick()
-  }, [picker, tick, currency, direction, onPick, kind, limit, account.pointValue, request])
+  }, [picker, tick, currency, direction, onPick, kind, limit, account.pointValue, canPickRisk, live])
 
-  async function send() {
-    if (!order || blocked || stale || lastTicket.current === account.ticket) return
+  async function send(instruction: Nt8Instruction) {
+    if (blocked || lastTicket.current === account.ticket) return
+    const entry = instruction.action === 'buy' || instruction.action === 'sell'
+    if (entry ? !!confirm || !ready || !account.enabled : stale) return
     lastTicket.current = account.ticket
     setBusy(true)
     setMessage('')
     try {
-      const error = await sendNt8Instruction(symbol, account, order)
-      setMessage(error ?? (cancelling ? '撤单请求已发送，请核对状态。' : '已发送到 NT8，请核对订单状态。'))
-      if (error && (order.action === 'risk' || order.action === 'reduce' || cancelling)) setFeedback(error)
+      const error = await sendNt8Instruction(symbol, account, instruction)
+      setMessage(error ?? (instruction.action === 'cancel' ? '撤单请求已发送，请核对状态。' : '已发送到 NT8，请核对订单状态。'))
+      if (error && !entry) setFeedback(error)
       if (!error) { setTake(''); setStop('') }
     } catch {
       setUncertain(true)
@@ -198,7 +209,6 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
     }
   }
 
-  const hasRisk = order && 'takeProfit' in order
   const currentOrders = account.orders.filter(o => o.role !== 'external' && o.state !== 'Initialized')
   const mismatch = account.orders.some(o => o.active && (o.role === 'stop' || o.role === 'target') &&
     (o.quantity - o.filled !== Math.abs(account.position) || (o.action === 'buy') !== (account.position < 0)))
@@ -207,7 +217,7 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
     <WorkspaceDialog title="请核对 NT8 交易状态" open={!!feedback} onClose={() => setFeedback('')}>
       <p>{account.name} · {symbol}</p><p role="alert">{feedback}</p>
     </WorkspaceDialog>
-    {live && <p className="panel-warning">实盘或未识别账户 · 每笔须在 NT8 确认</p>}
+    {live && <p className="panel-warning">实盘或未识别账户 · 点击即下单，可能影响真实资金</p>}
     <OrderAccount currency={currency} balance={account.balance} equity={account.equity} pnl={pnl} floating={account.unrealized} estimated={estimated} />
     <div className="order-context"><span>已实现盈亏</span><span>{account.realized === null ? '—' : displayAmount(account.realized)}</span></div>
     <div className="order-context"><strong>{symbol}</strong><span>{position(account.position)}</span></div>
@@ -216,27 +226,30 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
     {!!account.position && enhanced && !prices.stopLoss && <p className="panel-warning">当前持仓没有工作台止损单</p>}
     {tick && <>
       <OrderChoices limit={limit} direction={direction} disabled={busy || !!picker} onType={setKind} onSide={setDirection} />
-      <label className="panel-field">合约张数<input type="number" min="1" step="1" value={size} onChange={e => setSize(e.target.value)} /></label>
+      <label className="panel-field">合约张数<input disabled={busy} type="number" min="1" step="1" value={size} onChange={e => setSize(e.target.value)} /></label>
       {limit && <>
-        <label className="panel-field">限价<input type="number" min={tick} step={tick} value={price} onChange={e => setPrice(e.target.value)} /></label>
-        <button type="button" disabled={!!picker && picker !== 'price'} onClick={() => pick(picker ? undefined : 'price')}>{picker === 'price' ? '取消选点' : '图表选价'}</button>
+        <label className="panel-field">限价<input disabled={busy} type="number" min={tick} step={tick} value={price} onChange={e => setPrice(e.target.value)} /></label>
+        <button type="button" disabled={busy || (!!picker && picker !== 'price')} onClick={() => pick(picker ? undefined : 'price')}>{picker === 'price' ? '取消选点' : '图表选价'}</button>
       </>}
       {enhanced && !account.position && <div className="nt8-bracket">
-        <label className="panel-field">止盈价<input type="number" min={tick} step={tick} placeholder="可选" value={take} onChange={e => setTake(e.target.value)} /></label>
-        <label className="panel-field">止损价<input type="number" min={tick} step={tick} placeholder="可选" value={stop} onChange={e => setStop(e.target.value)} /></label>
+        <label className="panel-field">止盈价<input disabled={busy} type="number" min={tick} step={tick} placeholder="可选" value={take} onChange={e => setTake(e.target.value)} /></label>
+        <label className="panel-field">止损价<input disabled={busy} type="number" min={tick} step={tick} placeholder="可选" value={stop} onChange={e => setStop(e.target.value)} /></label>
       </div>}
+      {!problem && !picker && !!account.position && <div className="order-context"><span>全部成交后预计</span><strong>{position(account.position + (buy ? quantity : -quantity))}</strong></div>}
       <div className="button-row"><button type="button" className={buy ? 'long-button' : 'short-button'}
-        disabled={blocked || !!picker || !!problem} onClick={() => request({ action: buy ? 'buy' : 'sell', kind, quantity, price: limit ? Number(price) : 0,
+        disabled={blocked || !!picker || !!problem} onClick={event => event.detail <= 1 && void send({ action: buy ? 'buy' : 'sell', kind, quantity, price: limit ? Number(price) : 0,
           ...(attached ? { takeProfit: Number(take), stopLoss: Number(stop) } : {}) })}>
         {live ? '实盘' : '模拟'} · {limit ? '限价' : '市价'}{buy ? '买入' : '卖出'}
       </button></div>
     </>}
     {problem && <p className="muted-text">{problem}</p>}
+    {busy && !order && <p role="status">正在发送到 NT8…</p>}
     {message && <p role="status" className={uncertain ? 'panel-error' : 'panel-warning'}>{message}</p>}
     {uncertain && <button type="button" onClick={() => { setMessage(''); setUncertain(false) }}>已在 NT8 核对</button>}
     {enhanced && <>
       {!account.position && <FixedRiskOrderFields currency={quoteUnit(account)} active={!!picker && picker !== 'price'}
-        disabled={blocked || !ready || !account.enabled || !!picker || account.orders.some(activeOrder)}
+        maxLoss={maxLoss} onMaxLossChange={setMaxLoss}
+        disabled={blocked || !canPickRisk || !!picker}
         onStart={settings => pick({ settings })} onCancel={() => pick(undefined)} />}
       <p className="muted-text">保护单按净仓张数调整。风险估算未含费用和滑点。</p>
       <button type="button" className="trade-overlays-toggle" aria-pressed={showMarkers} onClick={toggleMarkers}>交易标记</button>
@@ -250,16 +263,15 @@ function Ticket({ account, symbol, tick, status, onPick, onComplete, dock, dockP
     <WorkspaceDialog open={!!order} title={live ? '实盘交易确认' : '模拟交易确认'} closeDisabled={busy} onClose={() => setConfirm(undefined)}
       actions={<>
         <button type="button" disabled={busy} onClick={() => setConfirm(undefined)}>返回</button>
-        <button type="button" disabled={blocked || stale} onClick={() => void send()}>{busy ? '等待 NT8…' : cancelling ? '确认撤单'
-          : order?.action === 'risk' ? '确认调整保护' : order?.action === 'reduce' ? '确认减仓 / 平仓' : live ? '请求实盘下单' : '确认模拟下单'}</button>
+        <button type="button" disabled={blocked || stale} onClick={() => order && void send(order)}>{busy ? '等待 NT8…' : cancelling ? '确认撤单'
+          : order?.action === 'risk' ? '确认调整保护' : '确认减仓 / 平仓'}</button>
       </>}>
       <p>{accountLabel(account)}</p>
       <p><strong>{symbol}</strong> · {cancelling ? pending && '撤销' + (pending.action === 'buy' ? '买单' : '卖单') + ' ' + pending.quantity + ' 张 @ ' + pending.price :
-        order?.action === 'risk' ? '调整当前净仓保护' : order?.action === 'reduce' ? '市价减仓 ' + order.quantity + ' 张' :
-        order && (order.action === 'buy' ? '买入' : '卖出') + ' ' + order.quantity + ' 张 · Day · ' + (order.kind === 'limit' ? '限价 ' + order.price : '市价')}</p>
+        order?.action === 'risk' ? '调整当前净仓保护' : order && '市价减仓 ' + order.quantity + ' 张'}</p>
       {!cancelling && <p>当前{position(account.position)} · 全部成交后预计{position(netAfter)}</p>}
-      {hasRisk && <p>止盈 {order.takeProfit || '无'} · 止损 {order.stopLoss || '无'} · GTC<br />
-        {order.action === 'risk' ? '增删保护腿时会先撤后挂，期间可能没有保护。' : '入场成交后由本机插件提交保护单，请保持 NT8 运行。'}
+      {order?.action === 'risk' && <p>止盈 {order.takeProfit || '无'} · 止损 {order.stopLoss || '无'} · GTC<br />
+        增删保护腿时会先撤后挂，期间可能没有保护。
         两单同时设置时使用 OCO，数量跟随净仓。</p>}
       {order?.action === 'reduce' && !netAfter && <p>先撤工作台保护单，再市价平仓。其余挂单继续有效。</p>}
       {live && <p className="panel-warning">可能影响真实资金。请在 NT8 本机弹窗中再次核对并确认。</p>}

@@ -2,15 +2,15 @@ import Decimal from 'decimal.js'
 import type { SimulationOverlayState } from '../../chart/pro-chart-adapter'
 import type { FixedRiskOrderPreview, FixedRiskOrderSettings, PositionSide } from '../../simulation/models'
 import { classifyRiskPrice } from '../../simulation/risk-price'
-import type { Nt8Account, Nt8Instruction, Nt8Order, Protection } from './trading'
+import type { Nt8Account, Nt8Management, Nt8Order, Protection } from './trading'
 
-export type RequestOrder = (order: Nt8Instruction) => void
+export type RequestOrder = (order: Nt8Management) => void
 export const activeOrder = (o: Nt8Order) => o.active ?? o.canCancel
 export const roundTick = (price: number, tick: number) => new Decimal(price).div(tick).round().mul(tick).toNumber()
 export const quoteUnit = (a: Nt8Account) => a.quoteCurrency === 'UsDollar' ? 'USD' : a.quoteCurrency ?? ''
-export const closeOrder = (quantity: number): Nt8Instruction => ({ action: 'reduce', quantity, kind: 'market', price: 0 })
-export const riskOrder = (prices: Protection): Nt8Instruction => ({ action: 'risk', quantity: 0, kind: 'oco', price: 0, ...prices })
-export const cancelOrder = (o: Nt8Order): Nt8Instruction => ({ action: 'cancel', cancel: o.id, quantity: 0, price: 0 })
+export const closeOrder = (quantity: number): Nt8Management => ({ action: 'reduce', quantity, kind: 'market', price: 0 })
+export const riskOrder = (prices: Protection): Nt8Management => ({ action: 'risk', quantity: 0, kind: 'oco', price: 0, ...prices })
+export const cancelOrder = (o: Nt8Order): Nt8Management => ({ action: 'cancel', cancel: o.id, quantity: 0, price: 0 })
 export const levels = (a: Nt8Account): Protection => ({
   takeProfit: a.orders.find(o => o.active && o.role === 'target')?.price ?? 0,
   stopLoss: a.orders.find(o => o.active && o.role === 'stop')?.price ?? 0,

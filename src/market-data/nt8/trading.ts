@@ -54,10 +54,11 @@ export interface Nt8Account {
 }
 
 export type Protection = { takeProfit: number; stopLoss: number }
-export type Nt8Instruction = { action: 'cancel'; cancel: string; price: 0; quantity: 0 } |
+export type Nt8Management = { action: 'cancel'; cancel: string; price: 0; quantity: 0 } |
   { action: 'reduce'; kind: 'market'; price: 0; quantity: number } |
-  ({ action: 'risk'; kind: 'oco'; price: 0; quantity: 0 } & Protection) |
-  ({ action: 'buy' | 'sell'; kind: 'market' | 'limit'; price: number; quantity: number } & Partial<Protection>)
+  ({ action: 'risk'; kind: 'oco'; price: 0; quantity: 0 } & Protection)
+export type Nt8Entry = { action: 'buy' | 'sell'; kind: 'market' | 'limit'; price: number; quantity: number } & Partial<Protection>
+export type Nt8Instruction = Nt8Management | Nt8Entry
 
 const url = (path: string, symbol: string) => 'http://' + nt8Host + '/' + path + '?symbol=' + encodeURIComponent(symbol)
 const options = { credentials: 'omit', cache: 'no-store', redirect: 'error' } as const

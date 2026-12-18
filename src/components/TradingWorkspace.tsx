@@ -85,14 +85,15 @@ export function AccountStrip({ state, currency = 'USDT', onClose }: { state: Sim
   </>
 }
 
-export function FixedRiskOrderFields({ currency, disabled, active, onStart, onCancel }: {
+export function FixedRiskOrderFields({ currency, maxLoss, onMaxLossChange, disabled, active, onStart, onCancel }: {
   currency: string
+  maxLoss: string
+  onMaxLossChange(value: string): void
   disabled: boolean
   active: boolean
   onStart(settings: FixedRiskOrderSettings): void
   onCancel(): void
 }) {
-  const [maxLoss, setMaxLoss] = useState('')
   const [preferences, setPreferences] = useState(loadFixedRiskOrderPreferences)
   const [ratio, setRatio] = useState(preferences.takeProfitRatio)
   const [error, setError] = useState('')
@@ -120,7 +121,7 @@ export function FixedRiskOrderFields({ currency, disabled, active, onStart, onCa
   return <div className="fixed-risk-order-fields">
     <label className="panel-field">最大风险金额{currency ? `（${currency}）` : ''}
       <input aria-label="最大风险金额" type="number" inputMode="decimal" min="0" step="any" value={maxLoss}
-        disabled={active} onChange={event => setMaxLoss(event.target.value)} />
+        disabled={active} onChange={event => onMaxLossChange(event.target.value)} />
     </label>
     <label className="fixed-risk-order-toggle">
       <input type="checkbox" checked={preferences.takeProfitEnabled} disabled={active}
@@ -157,6 +158,7 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
   const [mode, setMode] = useState<'margin' | 'quantity'>('margin')
   const [execution, setExecution] = useState<'market' | 'limit'>('market')
   const [value, setValue] = useState('100')
+  const [maxLoss, setMaxLoss] = useState('')
   const [preview, setPreview] = useState<OrderPreview | null>(null)
   useEffect(() => { if (requestedSide) { setDirection(requestedSide); setPreview(null) } }, [requestedSide])
   const state = simulation.state
@@ -224,6 +226,7 @@ export function SimulationOrder({ session, simulation, requestedSide, selectingO
         ...(terms ? [] : [['预估强平价', preview.estimatedLiquidationPrice]]),
       ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{amount}</dd></div>)}</dl>}
       <FixedRiskOrderFields key={session.id} currency={currency} active={selectingOrder}
+        maxLoss={maxLoss} onMaxLossChange={setMaxLoss}
         disabled={simulation.busy || state.sessionId !== session.id || cmeFee === null || (terms !== undefined && terms.tradingMode !== 0)}
         onStart={settings => onFixedRiskStart(settings, limit)} onCancel={onCancelSelection} />
     </>}
