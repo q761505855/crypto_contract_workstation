@@ -259,9 +259,9 @@ test('NT8 keeps live trades on a history error and retries the snapshot without 
   await page.goto('/')
   await page.getByLabel('行情来源').selectOption('nt8')
   await expect.poll(() => sockets.length).toBe(1)
-  const send = (seq: number) => sockets[0].send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8', symbol,
+  const send = (seq: number, time = at) => sockets[0].send(JSON.stringify({ v: 1, type: 'status', mode: 'nt8', symbol,
     streamId: 'a', subscribed: true, upstream: 'connected', gap: false,
-    events: [{ type: 'trade', seq, price: 101, size: 3, timeUs: at * 1000, capturedUs: at * 1000,
+    events: [{ type: 'trade', seq, price: 101, size: 3, timeUs: time * 1000, capturedUs: at * 1000,
       bid: 100, ask: 101, side: 'buy', sideSource: 'quote' }] }))
   send(1)
   await expect.poll(async () => (await chart()).last?.volume).toBe(3)
@@ -270,6 +270,13 @@ test('NT8 keeps live trades on a history error and retries the snapshot without 
   expect((await chart()).last).toMatchObject({ open: 99, volume: 12 })
   send(2)
   await expect.poll(async () => (await chart()).last?.volume).toBe(15)
+  // A delayed feed can lag behind the history snapshot by more than a minute.
+  send(3, at - 70000)
+  send(4, at - 70100)
+  send(5)
+  await expect.poll(async () => (await chart()).last?.volume).toBe(18)
+  await expect(page.getByTestId('nt8-strip')).toContainText('实时成交 5 笔')
+  expect(attempts).toBe(2)
   expect(sockets).toHaveLength(1)
 })
 

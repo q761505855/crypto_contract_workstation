@@ -20,6 +20,15 @@ NT8 插件和后续 NinjaScript 代码在这里维护。工作站前端适配器
 | [bridge.ps1](bridge.ps1) | 编译、测试、运行合成服务、安装插件源码 |
 | [verify-live.ps1](verify-live.ps1) | 只读检查正在运行的 NT8 插件，拒绝合成网关 |
 
+## 在 GitHub Pages 线上版直接看本机行情
+
+1. 确认供数方允许本机网页使用行情。首次使用或从仅支持本机版的旧插件升级时，按上面的步骤同步源码并编译。之后日常使用只需打开 NT8 并连接行情源。
+2. 在运行 NT8 的同一台电脑上，用新版 Edge 或 Chrome 打开[线上工作台](https://q761505855.github.io/crypto_contract_workstation/)，选择「行情来源 → NT8」。无需运行 `start-dev.bat`。
+3. 如果浏览器询问是否允许访问本机设备或本地网络，确认站点是 `https://q761505855.github.io` 后允许访问。曾经拒绝时，可在地址栏旁的站点权限中检查该项，再刷新页面。详见 [Edge 本地网络访问说明](https://learn.microsoft.com/en-us/deployedge/ms-edge-local-network-access)和 [Chrome 本地网络访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)。
+4. 确认底栏出现「上游已连接」及买一、卖一，交易活跃时实时成交笔数会增加。若本机版可用而线上版无法连接，先检查站点权限和插件版本。浏览器不支持该连接时仍可用本机版。
+
+浏览器直接从本机插件读取目录、历史 K 线、逐笔和实时行情，GitHub Pages 仅托管页面。另一台电脑或手机打开同一网址时会访问那台设备自己的回环地址。浏览器站点权限由设备管理，不随工作台配置存档或恢复。
+
 ## 用脚本检查真实行情
 
 首次把源码复制到 AddOns 后，在 NT8 控制中心选择「新建 → NinjaScript 编辑器」，按 F5。已经打开编辑器时，外部保存源码也可触发自动编译，见 [NinjaScript 开发 FAQ](https://vendor-support.ninjatrader.com/s/article/NinjaScript-Developer-FAQ?language=en_US)。本项目的独立编译只检查兼容性，不能将插件加载到运行中的 NT8。
@@ -83,7 +92,7 @@ CVD 保持原有 UTC 日切或连续累计设置，与下载日期的分界独�
 
 ## 本机协议和边界
 
-只监听 `127.0.0.1:18765`，只允许来自 HTTP 的 localhost 或 127.0.0.1 开发页（5173 / 4173）。不提供远程访问或 GitHub Pages 直连。来源检查只能约束浏览器，不能替代远程身份认证。
+只监听 `127.0.0.1:18765`。HTTP 和 WebSocket 均检查 Host 和来源，允许 `https://q761505855.github.io` 及 HTTP 的 localhost 或 127.0.0.1 开发页（5173 / 4173）。工作台前端还检查线上路径 `/crypto_contract_workstation/`。浏览器发送的 Origin 不含路径，同一个 GitHub Pages 域名下的其他项目也在网关信任范围内。仅在信任该域名下的内容时允许访问。网关不向局域网或公网开放，来源检查不能替代远程身份认证。
 
 - `GET /symbols` 返回版本、模式和目录。产品名称使用 NT8 原生名称（例如 `NQ 03-27`），保留月份、类别、币种和最小变动单位。只允许订阅目录内产品。
 - 目录里的 `history: true` 表示支持 `GET /history?symbol=...&seconds=60&from=...&to=...`。请求起止时间均为 UTC 毫秒，按开盘时间含两端过滤。15 秒、一分钟、一小时的单次请求分别限制为 2、16、180 天。返回 `rows` 每行依次为开盘毫秒、开高低收和成交量。最近一页同时返回 `streamId`、请求开始时的 `resume` 和收到快照时的 `through`。工作站按序补收请求期间的成交，已覆盖时间段内截至 `through` 的成交不重复计量。网关序号与供应商历史快照没有共同的逐笔编号，交接柱仍可能有偏差。

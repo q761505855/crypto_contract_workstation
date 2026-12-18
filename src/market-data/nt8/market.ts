@@ -11,7 +11,13 @@ import { Nt8TickBook, type TickStatus } from './ticks'
 import { Nt8Stream, parseBatch, type Batch } from './stream'
 
 const host = '127.0.0.1:18765'
-const offline = '未连接本机 NT8 网关，请启动插件或合成行情服务。'
+const pagesOrigin = 'https://q761505855.github.io'
+const localOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173']
+function offline() {
+  return location.origin === pagesOrigin
+    ? '未连接本机 NT8。请允许网站访问本机设备，确认已启动 NT8 并安装支持线上版的插件。'
+    : '未连接本机 NT8 网关，请启动插件或合成行情服务。'
+}
 type Subscriber = Parameters<ChartPriceMarket['subscribe']>[0]
 type FlowListener = (symbol: string, reset: boolean, invalidateFrom: number) => void
 
@@ -77,18 +83,19 @@ class Channel {
     }
     let socket: WebSocket
     try { socket = new WebSocket('ws://' + host + '/live?' + query) }
-    catch { this.reconnect(offline); return }
+    catch { this.reconnect(offline()); return }
     this.socket = socket
     const watch = () => {
       clearTimeout(this.watchdog)
       this.watchdog = setTimeout(() => this.reconnect('NT8 心跳超时，正在重连。'), 6000)
     }
     watch()
-    socket.onclose = () => { if (this.socket === socket) this.reconnect(offline) }
+    socket.onclose = () => { if (this.socket === socket) this.reconnect(offline()) }
     socket.onmessage = event => {
       if (this.socket !== socket) return
       let batch: Batch
       let change
+      const previousSeq = this.stream.seq
       try {
         batch = parseBatch(event.data, this.symbol)
         change = this.stream.accept(batch)
@@ -110,11 +117,13 @@ class Channel {
             else for (const bar of rangeUpdates.get(listener.timeframe) ?? []) listener.onCandle(bar)
             continue
           }
+          const changedAt = change.reset ? earliest : this.stream.firstCandleChange(listener.timeframe, batch, previousSeq)
+          if (!change.reset && changedAt === Infinity) continue
           const bars = this.stream.bars(listener.timeframe)
           // A late print in the current bucket only needs a candle repaint.
-          if (change.reset || (rebuild && earliest < (bars.at(-1)?.openTime ?? 0) * 1000)) listener.onReset?.()
+          if (change.reset || (rebuild && changedAt < (bars.at(-1)?.openTime ?? 0) * 1000)) listener.onReset?.()
           let i = bars.length - 1
-          while (i > 0 && bars[i].openTime * 1000 > earliest) i--
+          while (i > 0 && bars[i].openTime * 1000 > changedAt) i--
           for (; i >= 0 && i < bars.length; i++) listener.onCandle({ ...bars[i] })
         }
         this.notify(this.symbol, change.reset, change.invalidateFrom)
@@ -168,7 +177,7 @@ class Channel {
         if (!symbols.some(p => p.symbol === this.symbol)) { this.reconnect('此设备没有该 NT8 产品，请重新选品。'); return }
         this.retry = undefined
         this.connect()
-      } catch { this.reconnect(offline) }
+      } catch { this.reconnect(offline()) }
     }, Math.min(500 * 2 ** this.attempt, 8000))
   }
 
@@ -183,7 +192,7 @@ export class Nt8Market implements ChartPriceMarket {
   readonly source = 'nt8'
   readonly supportsLiveRange = true
   readonly replay = new Nt8ReplayMarket(symbol => this.ticks(symbol), symbol => this.ensureBook(symbol))
-  private history: 'available' | 'synthetic' | 'outdated' = 'outdated'
+  private history: 'unknown' | 'available' | 'synthetic' | 'outdated' = 'unknown'
   private readonly tickSizes = new Map<string, number>()
   private readonly books = new Map<string, Nt8TickBook>()
   private catalog?: Promise<MarketSymbol[]>
@@ -193,8 +202,9 @@ export class Nt8Market implements ChartPriceMarket {
 
   async getSymbols({ forceRefresh, signal }: { forceRefresh?: boolean; signal?: AbortSignal } = {}) {
     signal?.throwIfAborted()
-    if (!['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'].includes(location.origin))
-      throw new Error('NT8 仅支持本机工作台，请用 start-dev.bat 打开 localhost:5173。')
+    const pages = location.origin === pagesOrigin && location.pathname.startsWith('/crypto_contract_workstation/')
+    if (!pages && !localOrigins.includes(location.origin))
+      throw new Error('当前网址不支持 NT8，请打开工作台的 GitHub Pages 页面或本机 localhost:5173。')
     if (forceRefresh) this.catalog = undefined
     if (!this.catalog) {
       const pending = this.fetchCatalog().then(items => {
@@ -216,20 +226,21 @@ export class Nt8Market implements ChartPriceMarket {
 
   private async fetchCatalog(): Promise<MarketSymbol[]> {
     const response = await fetch('http://' + host + '/symbols', { credentials: 'omit', cache: 'no-store',
-      signal: AbortSignal.timeout(8000) }).catch(() => { throw new Error(offline) })
-    if (!response.ok) throw new Error(offline)
+      // Leave time to answer the browser's first local device permission prompt.
+      signal: AbortSignal.timeout(location.origin === pagesOrigin ? 30000 : 8000) }).catch(() => { throw new Error(offline()) })
+    if (!response.ok) throw new Error(offline())
     const value = await response.json()
     if (value?.v !== 1 || !Array.isArray(value.symbols)) throw new Error('NT8 产品目录无效')
-    this.history = value.mode === 'synthetic' ? 'synthetic' : value.history === true ? 'available' : 'outdated'
     const items: MarketSymbol[] = []
     for (const item of value.symbols) {
       try { items.push(product(item)) } catch { /* Unsupported NT8 instrument names are not selectable. */ }
     }
+    if (!items.length) throw new Error('NT8 未返回可用品种。')
+    this.history = value.mode === 'synthetic' ? 'synthetic' : value.history === true ? 'available' : 'outdated'
     this.tickSizes.clear()
     if (value.mode === 'nt8' && value.ticks === true) {
       for (const item of value.symbols) if (item?.tickSize > 0) this.tickSizes.set(item.symbol, item.tickSize)
     }
-    if (!items.length) throw new Error('NT8 未返回可用品种。')
     return items
   }
 
@@ -241,7 +252,8 @@ export class Nt8Market implements ChartPriceMarket {
   watchTicks(symbol: string, listener: (status: TickStatus) => void) {
     const book = this.ensureBook(symbol)
     if (!book) {
-      if (this.history !== 'synthetic') listener({ busy: false, summary: '', message: '历史逐笔需要更新 NT8 插件并按 F5 编译' })
+      if (this.products.has(symbol) && this.history !== 'synthetic')
+        listener({ busy: false, summary: '', message: '历史逐笔需要更新 NT8 插件并按 F5 编译' })
       return
     }
     const stop = book.watch(listener)
@@ -308,7 +320,7 @@ export class Nt8Market implements ChartPriceMarket {
 
   async loadLatestCandles(symbol: string, timeframe: string, to: number, { signal }: { signal?: AbortSignal }) {
     const fallback = (warning?: string) => ({ candles: this.liveBars(symbol, timeframe, 0, Date.now()).slice(-499), warning })
-    if (this.history === 'synthetic') return fallback()
+    if (this.history === 'unknown' || this.history === 'synthetic' || !symbol) return fallback()
     if (this.history === 'outdated') return fallback('NT8 历史接口未启用，请更新插件并按 F5 编译。')
     try {
       const page = await requestHistory(host, symbol, timeframe, historyWindow(timeframe, to), signal)

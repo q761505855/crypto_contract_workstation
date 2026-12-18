@@ -45,6 +45,12 @@ class Synthetic : IDisposable
 
     static void Verify()
     {
+        foreach (var origin in new[] { "https://q761505855.github.io", "http://localhost:5173",
+            "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173" })
+            if (!Gateway.AllowsOrigin(origin)) throw new Exception("Blocked workstation origin: " + origin);
+        foreach (var origin in new[] { null, "null", "http://q761505855.github.io", "https://other.github.io",
+            "https://q761505855.github.io.example.org", "https://q761505855.github.io:1234", "http://localhost:5174" })
+            if (Gateway.AllowsOrigin(origin)) throw new Exception("Unexpected origin allowed: " + origin);
         var feed = new Feed();
         feed.Status("connected", true);
         long t = Feed.Micros(DateTime.UtcNow), after = 0;

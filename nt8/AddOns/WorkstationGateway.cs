@@ -136,6 +136,13 @@ namespace Workstation.Nt8
             }
         }
 
+        internal static bool AllowsOrigin(string origin)
+        {
+            return origin == "https://q761505855.github.io" ||
+                origin == "http://127.0.0.1:5173" || origin == "http://localhost:5173" ||
+                origin == "http://127.0.0.1:4173" || origin == "http://localhost:4173";
+        }
+
         async Task Handle(HttpListenerContext context)
         {
             var request = context.Request;
@@ -143,12 +150,24 @@ namespace Workstation.Nt8
             var origin = request.Headers["Origin"];
             try
             {
-                if ((origin != "http://127.0.0.1:5173" && origin != "http://localhost:5173" &&
-                     origin != "http://127.0.0.1:4173" && origin != "http://localhost:4173")
-                    || request.HttpMethod != "GET" || request.UserHostName != "127.0.0.1:18765")
+                if (!AllowsOrigin(origin) || request.UserHostName != "127.0.0.1:18765")
+                { response.StatusCode = 403; return; }
+                var path = request.Url.AbsolutePath;
+                // Older Chromium clients may preflight a public-to-loopback GET.
+                if (request.HttpMethod == "OPTIONS" && request.Headers["Access-Control-Request-Method"] == "GET" &&
+                    request.Headers["Access-Control-Request-Private-Network"] == "true" &&
+                    (path == "/symbols" || path == "/history" || path == "/ticks" || path == "/live"))
+                {
+                    response.Headers["Access-Control-Allow-Origin"] = origin;
+                    response.Headers["Access-Control-Allow-Methods"] = "GET";
+                    response.Headers["Access-Control-Allow-Private-Network"] = "true";
+                    response.StatusCode = 204;
+                    return;
+                }
+                if (request.HttpMethod != "GET")
                 { response.StatusCode = 403; return; }
                 var json = new JavaScriptSerializer { MaxJsonLength = 16777216 };
-                if (request.Url.AbsolutePath == "/symbols")
+                if (path == "/symbols")
                 {
                     var symbols = catalog().Where(p => p.tickSize > 0).GroupBy(p => p.symbol).Select(g => g.First()).ToArray();
                     var next = new HashSet<string>(symbols.Select(p => p.symbol));
@@ -161,7 +180,7 @@ namespace Workstation.Nt8
                     return;
                 }
                 string symbol = request.QueryString["symbol"];
-                if (request.Url.AbsolutePath == "/ticks")
+                if (path == "/ticks")
                 {
                     response.Headers["Access-Control-Allow-Origin"] = origin;
                     response.Headers["Cache-Control"] = "no-store";
@@ -193,7 +212,7 @@ namespace Workstation.Nt8
                     finally { tickSlot.Release(); }
                     return;
                 }
-                if (request.Url.AbsolutePath == "/history")
+                if (path == "/history")
                 {
                     response.Headers["Access-Control-Allow-Origin"] = origin;
                     response.Headers["Cache-Control"] = "no-store";
@@ -234,7 +253,7 @@ namespace Workstation.Nt8
                     return;
                 }
                 long after;
-                if (request.Url.AbsolutePath != "/live" || !request.IsWebSocketRequest ||
+                if (path != "/live" || !request.IsWebSocketRequest ||
                     !long.TryParse(request.QueryString["after"] ?? "0", out after) || after < 0)
                 { response.StatusCode = 400; return; }
                 var sub = Acquire(symbol);

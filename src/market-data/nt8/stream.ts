@@ -94,14 +94,24 @@ export class Nt8Stream {
     this.series.delete(timeframe)
   }
 
-  private appendTrade(bars: MarketCandle[], timeframe: string, trade: Trade) {
+  private coveredBySnapshot(timeframe: string, trade: Trade) {
     const base = this.snapshots.get(timeframe)
-    if (base) {
-      const ms = Math.floor(trade.timeUs / 1000)
-      // Replayed trades still belong in order flow, but the historical OHLCV already covers them.
-      if (ms < base.candle.openTime || (ms < base.coveredUntil && trade.seq <= base.through)) return
+    if (!base) return false
+    const ms = Math.floor(trade.timeUs / 1000)
+    return ms < base.candle.openTime || (ms < base.coveredUntil && trade.seq <= base.through)
+  }
+
+  // Delayed prints still count for order flow, but cannot change a newer historical snapshot.
+  firstCandleChange(timeframe: string, batch: Batch, after: number) {
+    let first = Infinity
+    for (const e of batch.events) {
+      if (e.type === 'trade' && e.seq > after && !this.coveredBySnapshot(timeframe, e)) first = Math.min(first, e.timeUs)
     }
-    append(bars, this.symbol, timeframe, trade)
+    return first
+  }
+
+  private appendTrade(bars: MarketCandle[], timeframe: string, trade: Trade) {
+    if (!this.coveredBySnapshot(timeframe, trade)) append(bars, this.symbol, timeframe, trade)
   }
 
   bars(timeframe: string): MarketCandle[] {
